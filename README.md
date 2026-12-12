@@ -2,13 +2,13 @@
 
 A free VST3 instrument that plays the MOS 6581 and 8580 sound chips of the Commodore 64.
 
-Status: early development. The plugin plays the chip and has a pixel editor with a
-monitor, a keyboard and factory patches. It has only been tested in REAPER on Linux, and
+Status: early development. The plugin plays the chip and has its own pixel-art interface with
+an oscilloscope, a keyboard and factory patches. It has only been tested in REAPER on Linux, and
 there is nothing to download yet.
 
 The sound comes from [undead-sid](https://github.com/wistrand/undead-sid), a clean-room
 model of the SID chip written without reading or running any existing emulator. This
-repository adds what a DAW needs around it: the plugin wrapper, an editor, and packaged
+repository adds what a DAW needs around it: the plugin wrapper, the interface, and packaged
 builds for Windows, macOS and Linux.
 
 The goal: download one archive, copy one plugin bundle, rescan, and play. No installer, no
@@ -22,7 +22,7 @@ account, no sample packs, no internet connection.
 - Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
 - Pitch bend
 - 6581 or 8580, selectable
-- A pixel editor, and a build without it for hosts that show their own controls
+- Its own pixel-art interface, and a build without it for hosts that show their own controls
 
 ## Web page
 
