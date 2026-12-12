@@ -1,0 +1,19 @@
+# undead-sid-vst3: the UndeadSID VST3 instrument.
+# External crates are budgeted in agent_docs/plan.md and reviewed in agent_docs/dependencies.md.
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/wistrand/undead-sid-vst3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+# Not panic = "abort": on Linux the editor window has its own thread, and a panic there
+# should end that thread, not the DAW.
+strip = "symbols"

@@ -1,0 +1,95 @@
+# Gotchas and findings
+
+Append traps as they are diagnosed.
+
+## Traps
+
+- **`vst3-sys` is not `vst3`.** `vst3-sys` (RustAudio) is GPLv3 and would force the plugin
+  to GPL. The crate to use is `vst3` from coupler-rs (vst3-rs), MIT OR Apache-2.0.
+- **`vst3` before 0.3.0 needs the Steinberg SDK and libclang at build time.** It generated
+  its bindings in a build script from `VST3_SDK_DIR`. From 0.3.0 the bindings ship in the
+  crate. Always pin 0.3.0 or later.
+- **The VST 3 SDK is MIT only from 3.8.** Earlier versions were GPLv3 or
+  Steinberg-proprietary. Advice and code samples older than October 2025 assume the old
+  terms.
+- **"VST" is a trademark with its own rules.** The MIT license does not cover it. Never put
+  "VST" in the product or company name; the product is "UndeadSID".
+- **A local `[patch]` to `../undead-sid` must never be committed.** A committed path
+  override breaks every build that does not have the sibling checkout, CI included.
+- **The macOS entry points are lowercase: `bundleEntry` and `bundleExit`.** Linux uses
+  `ModuleEntry`/`ModuleExit` and Windows `InitDll`/`ExitDll`. The `gain` example in
+  `vst3` 0.3.0 exports `BundleEntry`/`BundleExit`, which SDK-based hosts reject with
+  "Bundle does not export the required 'bundleEntry' function". Checked against
+  `macmain.cpp` and `module_mac.mm` in the SDK; not yet tested on a Mac.
+- **Some SDK constants are C macros and missing from the bindings.** `kVstAudioEffectClass`
+  is the string `"Audio Module Class"` and `kVstComponentControllerClass` is
+  `"Component Controller Class"`. `lib.rs` spells them out.
+- **Hosts classify the plugin from `PClassInfo2::subCategories`.** The factory must
+  implement `IPluginFactory2` and report `Instrument|Synth`, or hosts list it as an effect.
+  Inferred from the SDK documentation. REAPER 7.86 on Linux accepts the current factory; whether it needs the sub category was not tested.
+- **`vst3` and `com-scrape-types` ship incomplete license files.** See
+  [dependencies.md](dependencies.md). Keep `THIRD-PARTY-NOTICES.md` in every archive.
+- **Zip a macOS bundle with `ditto`, not `zip`.** Inferred: plain zip can drop the
+  attributes the ad-hoc signature depends on. `scripts/package-macos.sh` does this.
+- **A check build must not write `Cargo.lock` from path overrides.** A lock file made with
+  a `[patch]` to local sources has no registry checksums. Let the first plain
+  `cargo build` create it.
+- **Never use `SidRunner::advance_to_cycle` to skip time before rendering.** It leaves the
+  runner's sample position behind its cycle count; `process` then clocks one chip cycle
+  per sample until it catches up, which sounds like 0.4 s of silence and a slow first
+  note. Render and discard instead, as `sid-instrument` does at construction.
+- **`SidRunner`'s queue starts with no capacity.** The first `enqueue` allocates unless
+  `reserve_events` was called. `sid-instrument` reserves at construction.
+- **Writing the 6581 volume register thumps.** The model has a large mixer DC scaled by
+  the volume nibble. The instrument sets volume once at construction, renders the step
+  away, and never touches it again.
+- **Replace an installed module by rename, never by copying over it.** A host that has
+  the `.so` loaded maps the file; overwriting it in place can crash the host. Copy to a
+  temporary name in the same folder and `mv`. The host keeps the old code until the
+  plugin is reloaded, usually by restarting the host.
+- **The `sid-instrument` path dependency also changes `Cargo.lock`.** The lock file has
+  path entries for `sid-core` and `sid-instrument` until the dependency is a git revision.
+- **Hosts call `getState` and `setState` while `process` runs.** Never borrow the audio
+  engine from them. They go through `Processor::shared` (atomics); `process` picks up a
+  load at its next call. The same goes for `setActive`, which only sets a flag.
+- **Never build the plugin with `panic = "abort"`.** On Linux `baseview` runs the editor
+  window on its own thread; with unwinding a panic there ends that thread, with abort it
+  ends the DAW.
+- **`baseview` needs the host window as a `raw-window-handle` type and does not re-export
+  the crate.** On X11 the VST3 parent pointer is the window ID itself, passed as
+  `XcbWindowHandle`.
+- **The editor never calls the host from its window thread.** `IComponentHandler` is
+  main-thread only. Gestures go into `sid_editor::Shared` and `view.rs` drains them from
+  the host's `IRunLoop` timer.
+- **`softbuffer`'s default features pull Wayland and KMS.** Keep
+  `default-features = false` with `x11` and `x11-dlopen`.
+- **Always keep the `TimerHandle` that `baseview`'s `create_timer` returns.** Its docs
+  call it a weak handle, but on X11 the timer stops firing once it is dropped. The editor
+  then repaints only on expose: clicks apply and the picture stays stale.
+- **Never read the monitor address from a message of another process.** `link.rs` sends a
+  raw `Arc<Monitor>` address from processor to controller and checks the process ID
+  before using it.
+- **Never let the audio thread wait on the monitor.** It only stores into atomics.
+- **Always present pixels with the top byte set on Linux.** A top-level `baseview` window
+  can get a 32-bit X11 visual, where a zero top byte is transparent: the standalone
+  window showed blank white under a Wayland compositor. Inferred cause; the fix is in
+  `window.rs` `draw`. A plugin child window (24-bit visual) never showed it.
+- **Changes reach the instrument at the start of a render call.** For a sample-accurate
+  note or automation point the wrapper must end one `Instrument::render` there and start
+  the next, as `process` does. Applying an event and rendering the whole block puts it at
+  the block start, and timing then varies with the host's buffer size.
+- **VST3 has no pitch-bend event.** The wheel arrives only if the controller implements
+  `IMidiMapping` and maps `kPitchBend` to a parameter (`PITCH_BEND`). `state::decode`
+  resets that parameter, or a project saved mid-bend reopens out of tune.
+- **Parameter indices moved when parameters were added; IDs did not.** Never store or
+  compare a parameter index across builds. Saved state and hosts use IDs.
+- **Never end a drag on focus loss while the mouse button is down.** Inside a host the
+  click that starts the drag can also move keyboard focus, and `baseview` reports every
+  X11 focus-out. Inferred from knobs failing to follow in REAPER only.
+- **Always retake `docs/screenshot.png` from the running program, never from the
+  `render_panel` example** (its values and monitor are made up):
+  `undead-sid --silent --title UndeadSID-shot --patch 1 --hold 48,55,63`, then
+  `magick import -window UndeadSID-shot docs/screenshot.png`. The title matters: with the
+  default one, `import` can capture another UndeadSID window that is open.
+- **`docs/style.css` copies the color variables of `undead-sid/docs/style.css`.** Change
+  them there first and keep the two in step.

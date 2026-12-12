@@ -1,0 +1,39 @@
+# UndeadSID
+
+A free VST3 instrument that plays the MOS 6581 and 8580 sound chips of the Commodore 64.
+
+Status: early development. The plugin plays the chip and has a pixel editor with a
+monitor, a keyboard and factory patches. It has only been tested in REAPER on Linux, and
+there is nothing to download yet.
+
+The sound comes from [undead-sid](https://github.com/wistrand/undead-sid), a clean-room
+model of the SID chip written without reading or running any existing emulator. This
+repository adds what a DAW needs around it: the plugin wrapper, an editor, and packaged
+builds for Windows, macOS and Linux.
+
+The goal: download one archive, copy one plugin bundle, rescan, and play. No installer, no
+account, no sample packs, no internet connection.
+
+## Planned features
+
+- One chip per instance: three voices and one shared filter
+- Triangle, saw, pulse and noise per voice, with pulse width and ADSR
+- Low-pass, band-pass and high-pass filter with cutoff and resonance, per-voice routing
+- Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
+- Pitch bend
+- 6581 or 8580, selectable
+- A pixel editor, and a build without it for hosts that show their own controls
+
+## Web page
+
+<https://wistrand.github.io/undead-sid-vst3/>, built from `docs/`.
+
+## Plan
+
+See [agent_docs/plan.md](agent_docs/plan.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
+
+VST is a registered trademark of Steinberg Media Technologies GmbH.

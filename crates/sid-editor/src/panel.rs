@@ -1,0 +1,440 @@
+//! The panel: where every control is, how it is drawn and what a click at a point hits.
+//!
+//! Pure drawing and geometry in logical pixels, with no window: it can be rendered into
+//! any buffer (the `render_panel` example writes a PNG). The window handler owns the
+//! pointer state and calls this.
+//!
+//! Layout follows "Editor design" in agent_docs/plan.md: header, three voice rows, the
+//! shared filter and a footer that shows the value being edited. The monitor has its grid
+//! and bar outlines only: audio data does not reach the editor yet.
+
+use sid_draw::{text_width, Bitmap, Canvas, Color};
+
+use crate::monitor::{Frame, SCOPE_COLUMNS};
+use crate::{EditorParams, HEIGHT, WIDTH};
+
+// The dark color scale of the undead-sid pages (docs/style.css in the undead-sid
+// repository), one color per voice.
+pub const BG: Color = 0x000E_0D1A;
+pub const PANEL: Color = 0x0017_162A;
+pub const BORDER: Color = 0x002F_2C55;
+pub const TEXT: Color = 0x00E8_E6F5;
+pub const MUTED: Color = 0x009A_96BD;
+pub const ACCENT: Color = 0x008B_7FF0;
+pub const ACCENT_2: Color = 0x00B5_ACFF;
+const VOICE_COLORS: [Color; 3] = [0x00FF_9E64, 0x007E_E0A2, 0x006C_C5FF];
+
+const W: i32 = WIDTH as i32;
+const H: i32 = HEIGHT as i32;
+
+const KNOB_RADIUS: i32 = 11;
+/// A knob is grabbed by its label too: 47 wide in the 52 between knob columns, and down
+/// past the label's 7 rows.
+const KNOB_PAD_X: i32 = 9;
+const KNOB_PAD_BOTTOM: i32 = 11;
+/// A knob turns from seven o'clock to five o'clock.
+const SWEEP_START: f32 = 225.0;
+const SWEEP: f32 = 270.0;
+
+const HEADER_Y: i32 = 8;
+const ROW_Y: [i32; 3] = [56, 114, 172];
+const ROW_H: i32 = 56;
+const FILTER_Y: i32 = 232;
+const MOD_Y: i32 = 290;
+/// Knob columns of the modulation row: the six above and two more to their left.
+const MOD_X: [i32; 8] = [72, 124, 176, 228, 280, 332, 384, 436];
+const FOOTER_Y: i32 = 396;
+
+// The keyboard: seven octaves and a top C, MIDI notes 24 (C1) to 108 (C8).
+const KEYS_Y: i32 = 352;
+const KEYS_X: i32 = 15;
+const WHITE_KEYS: i32 = 50;
+const WHITE_W: i32 = 9;
+const WHITE_H: i32 = 36;
+const BLACK_W: i32 = 5;
+const BLACK_H: i32 = 22;
+const LOWEST_NOTE: i32 = 24;
+const WHITE_SEMITONES: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+
+fn white_note(index: i32) -> u8 {
+    (LOWEST_NOTE + 12 * (index / 7) + WHITE_SEMITONES[(index % 7) as usize]) as u8
+}
+
+/// Whether a black key sits between white key `index` and the next one.
+fn has_black(index: i32) -> bool {
+    index + 1 < WHITE_KEYS && !matches!(index % 7, 2 | 6)
+}
+
+fn black_x(index: i32) -> i32 {
+    KEYS_X + (index + 1) * WHITE_W - BLACK_W / 2 - 1
+}
+/// Knob columns shared by the voice rows and the filter row.
+const KNOB_X: [i32; 6] = [176, 228, 280, 332, 384, 436];
+const BUTTON_X: i32 = 44;
+const MONITOR: [i32; 4] = [184, 12, 160, 36];
+/// The scope inside the monitor: its width in columns, and its height either side of
+/// the center line.
+const SCOPE_W: i32 = SCOPE_COLUMNS as i32 + 2;
+pub const SCOPE_HALF: i32 = 15;
+const BAR_H: i32 = 18;
+
+// The undead-sid logo (docs/logo.svg in the undead-sid repository), redrawn on a 30x30
+// pixel grid: its 240-unit artboard divided by eight, strokes two pixels wide.
+const LOGO_SIZE: i32 = 30;
+const LOGO_CORNER: i32 = 6;
+const LOGO_BACK: Color = ACCENT;
+const LOGO_LEAD: Color = 0x004B_419F;
+const LOGO_INK: Color = BG;
+
+/// The logo with its top left at `(x, y)`: a pulse wave on a rounded square.
+fn draw_logo(canvas: &mut Canvas, x: i32, y: i32) {
+    let (size, r) = (LOGO_SIZE, LOGO_CORNER);
+    canvas.fill_rect(x + r, y, size - 2 * r, size, LOGO_BACK);
+    canvas.fill_rect(x, y + r, size, size - 2 * r, LOGO_BACK);
+    for (cx, cy) in [(r, r), (size - 1 - r, r), (r, size - 1 - r), (size - 1 - r, size - 1 - r)] {
+        canvas.fill_circle(x + cx, y + cy, r, LOGO_BACK);
+    }
+    // The lead-in, then the pulse: up, across, down, across, up, across.
+    canvas.fill_rect(x + 4, y + 14, 7, 2, LOGO_LEAD);
+    for (rx, ry, rw, rh) in [(11, 10, 2, 6), (11, 10, 6, 2), (15, 10, 2, 11), (15, 19, 7, 2), (20, 10, 2, 11), (20, 10, 6, 2)] {
+        canvas.fill_rect(x + rx, y + ry, rw, rh, LOGO_INK);
+    }
+}
+
+#[rustfmt::skip]
+const WAVE_ICONS: [[u32; 5]; 4] = [
+    // Triangle, saw, pulse, noise: 12 bits wide.
+    [0b000100000001, 0b001010000010, 0b010001000100, 0b100000101000, 0b000000010000],
+    [0b000010000100, 0b000110001100, 0b001010010100, 0b010010100100, 0b100011000100],
+    [0b111100011110, 0b100100010010, 0b100100010010, 0b100100010010, 0b100111110011],
+    [0b100101000101, 0b010001010100, 0b101010001001, 0b001001010010, 0b100010100101],
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Knob,
+    /// A button that sets the parameter to this plain step.
+    Radio(u32),
+    /// A button that flips a two-state parameter.
+    Toggle,
+    /// A button that steps to the previous (-1) or next (1) factory patch.
+    Patch(i32),
+}
+
+/// What a button shows.
+#[derive(Clone, Copy)]
+enum Face {
+    Text(&'static str),
+    Wave(usize),
+}
+
+#[derive(Clone, Copy)]
+pub struct Control {
+    /// Index into the shared value table.
+    pub param: usize,
+    pub kind: Kind,
+    /// Hit rectangle, in logical pixels.
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    face: Face,
+    color: Color,
+    /// For a pulse-width knob: the waveform parameter that decides whether it is dimmed.
+    dim_unless_pulse: Option<usize>,
+    /// How far the grab area reaches beyond the rectangle: to each side, and below it
+    /// over the label. Zero for buttons.
+    pad_x: i32,
+    pad_bottom: i32,
+}
+
+pub struct Panel {
+    pub controls: Vec<Control>,
+    pub params: EditorParams,
+}
+
+fn knob(param: usize, cx: i32, cy: i32, label: &'static str, color: Color) -> Control {
+    let half = KNOB_RADIUS + 3;
+    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, dim_unless_pulse: None, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
+}
+
+fn button(param: usize, kind: Kind, x: i32, y: i32, w: i32, face: Face, color: Color) -> Control {
+    Control { param, kind, x, y, w, h: 15, face, color, dim_unless_pulse: None, pad_x: 0, pad_bottom: 0 }
+}
+
+impl Panel {
+    pub fn new(params: EditorParams) -> Panel {
+        let map = params.map;
+        let mut controls = Vec::new();
+
+        // Header: chip model and master level.
+        controls.push(button(map.model, Kind::Radio(0), 352, HEADER_Y + 6, 30, Face::Text("6581"), TEXT));
+        controls.push(button(map.model, Kind::Radio(1), 384, HEADER_Y + 6, 30, Face::Text("8580"), TEXT));
+        controls.push(knob(map.level, 444, HEADER_Y + 18, "LEVEL", TEXT));
+
+        for (row, voice) in map.voices.iter().enumerate() {
+            let (y, color) = (ROW_Y[row], VOICE_COLORS[row]);
+            for wave in 0..4 {
+                controls.push(button(voice.wave, Kind::Radio(wave as u32), BUTTON_X + wave * 24, y + 14, 22, Face::Wave(wave as usize), color));
+            }
+            let knobs = [(voice.tune, "TUNE"), (voice.width, "WIDTH"), (voice.attack, "ATK"), (voice.decay, "DEC"), (voice.sustain, "SUS"), (voice.release, "REL")];
+            for (column, (param, label)) in knobs.into_iter().enumerate() {
+                let mut control = knob(param, KNOB_X[column], y + 20, label, color);
+                if column == 1 {
+                    control.dim_unless_pulse = Some(voice.wave);
+                }
+                controls.push(control);
+            }
+            // Whether this voice goes through the shared filter.
+            controls.push(button(voice.filter, Kind::Toggle, BUTTON_X, y + 34, 46, Face::Text("FILTER"), color));
+        }
+
+        let filters = [(map.low_pass, "LP"), (map.band_pass, "BP"), (map.high_pass, "HP")];
+        for (i, (param, label)) in filters.into_iter().enumerate() {
+            controls.push(button(param, Kind::Toggle, BUTTON_X + i as i32 * 32, FILTER_Y + 14, 30, Face::Text(label), TEXT));
+        }
+        controls.push(knob(map.cutoff, KNOB_X[0], FILTER_Y + 20, "CUTOFF", TEXT));
+        controls.push(knob(map.resonance, KNOB_X[1], FILTER_Y + 20, "RES", TEXT));
+
+        // Modulation, shared by the three voices, and the pitch wheel's range.
+        let modulation = [
+            (map.vibrato_rate, "VIB RATE"),
+            (map.vibrato_depth, "VIB DEP"),
+            (map.vibrato_delay, "VIB DLY"),
+            (map.sweep_rate, "PWM RATE"),
+            (map.sweep_depth, "PWM DEP"),
+            (map.arp, "ARP"),
+            (map.arp_speed, "ARP SPD"),
+            (map.bend_range, "BEND"),
+        ];
+        for (column, (param, label)) in modulation.into_iter().enumerate() {
+            controls.push(knob(param, MOD_X[column], MOD_Y + 20, label, TEXT));
+        }
+
+        if !params.patches.is_empty() {
+            for (i, step) in [-1, 1].into_iter().enumerate() {
+                controls.push(button(usize::MAX, Kind::Patch(step), 12 + i as i32 * 18, FOOTER_Y + 4, 16, Face::Text(""), TEXT));
+            }
+        }
+
+        Panel { controls, params }
+    }
+
+    /// The control at a logical position, if any.
+    pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
+        self.controls.iter().position(|c| x >= c.x - c.pad_x && x < c.x + c.w + c.pad_x && y >= c.y && y < c.y + c.h + c.pad_bottom)
+    }
+
+    fn step_of(&self, param: usize, value: f64) -> i64 {
+        (value * self.params.infos.get(param).map_or(1, |info| info.steps.max(1)) as f64).round() as i64
+    }
+
+    /// Whether the current values are exactly those of factory patch `patch`.
+    pub fn matches(&self, patch: usize, value: &dyn Fn(usize) -> f64) -> bool {
+        self.params.patches.get(patch).is_some_and(|p| p.values.iter().all(|(param, want)| self.step_of(*param, value(*param)) == self.step_of(*param, *want)))
+    }
+
+    /// The patch to show: `remembered` if the values are still its own, else any patch
+    /// they happen to equal, else `remembered` (shown as edited).
+    pub fn current_patch(&self, remembered: usize, value: &dyn Fn(usize) -> f64) -> usize {
+        let count = self.params.patches.len();
+        let remembered = if remembered < count { remembered } else { 0 };
+        if self.matches(remembered, value) {
+            return remembered;
+        }
+        (0..count).find(|patch| self.matches(*patch, value)).unwrap_or(remembered)
+    }
+
+    /// The note of the keyboard key at a logical position, if any.
+    pub fn key_at(&self, x: i32, y: i32) -> Option<u8> {
+        if y < KEYS_Y || y >= KEYS_Y + WHITE_H || x < KEYS_X {
+            return None;
+        }
+        let index = (x - KEYS_X) / WHITE_W;
+        if y < KEYS_Y + BLACK_H {
+            // A black key overlaps the white keys on both sides of it.
+            for white in [index - 1, index] {
+                if white >= 0 && has_black(white) && x >= black_x(white) && x < black_x(white) + BLACK_W {
+                    return Some(white_note(white) + 1);
+                }
+            }
+        }
+        (index < WHITE_KEYS).then(|| white_note(index))
+    }
+
+    fn draw_keys(&self, canvas: &mut Canvas, frame: Option<&Frame>, pressed: Option<u8>) {
+        // A key takes the color of the voice playing it; a pressed key no voice took yet
+        // (or with no audio running) shows in the accent color.
+        let color = |note: u8, idle: Color| match frame.and_then(|f| f.notes.iter().position(|n| *n == note)) {
+            Some(voice) => VOICE_COLORS[voice],
+            None if pressed == Some(note) => ACCENT_2,
+            None => idle,
+        };
+        for index in 0..WHITE_KEYS {
+            canvas.fill_rect(KEYS_X + index * WHITE_W, KEYS_Y, WHITE_W - 1, WHITE_H, color(white_note(index), TEXT));
+        }
+        for index in (0..WHITE_KEYS).filter(|index| has_black(*index)) {
+            let x = black_x(index);
+            canvas.fill_rect(x - 1, KEYS_Y, BLACK_W + 2, BLACK_H + 1, BG);
+            canvas.fill_rect(x, KEYS_Y, BLACK_W, BLACK_H, color(white_note(index) + 1, PANEL));
+        }
+    }
+
+    /// Everything that never changes: background, frames, labels, the monitor grid.
+    pub fn draw_static(&self, canvas: &mut Canvas) {
+        canvas.clear(BG);
+        canvas.fill_rect(4, 4, W - 8, H - 8, PANEL);
+        canvas.frame_rect(4, 4, W - 8, H - 8, ACCENT);
+
+        // Header: logo, wordmark, monitor.
+        draw_logo(canvas, 12, HEADER_Y + 3);
+        canvas.text_scaled(52, HEADER_Y + 6, "UNDEAD", TEXT, 2);
+        canvas.text_scaled(52 + 7 * 12, HEADER_Y + 6, "SID", ACCENT_2, 2);
+        canvas.text(52, HEADER_Y + 26, "6581 / 8580", MUTED);
+
+        let [mx, my, mw, mh] = MONITOR;
+        canvas.fill_rect(mx, my, mw, mh, BG);
+        canvas.frame_rect(mx, my, mw, mh, BORDER);
+        // Dotted grid over the waveform area; the envelope bars sit to its right.
+        let scope_w = SCOPE_W;
+        for gx in (mx + 8..mx + scope_w).step_by(8) {
+            for gy in (my + 6..my + mh - 2).step_by(6) {
+                canvas.pixel(gx, gy, BORDER);
+            }
+        }
+        for (i, color) in VOICE_COLORS.iter().enumerate() {
+            let bx = mx + scope_w + 4 + i as i32 * 13;
+            canvas.frame_rect(bx, my + 4, 9, mh - 16, BORDER);
+            canvas.text(bx - 1, my + mh - 10, ["V1", "V2", "V3"][i], *color);
+        }
+
+        for (row, color) in VOICE_COLORS.iter().enumerate() {
+            let y = ROW_Y[row];
+            canvas.hline(8, y - 1, W - 16, BORDER);
+            // The number stays readable without the color.
+            canvas.text_scaled(14, y + 12, ["V1", "V2", "V3"][row], *color, 2);
+            canvas.fill_rect(8, y + 2, 3, ROW_H - 6, *color);
+        }
+        canvas.hline(8, FILTER_Y - 1, W - 16, BORDER);
+        canvas.text(14, FILTER_Y + 4, "FILTER", TEXT);
+        canvas.hline(8, MOD_Y - 1, W - 16, BORDER);
+        canvas.text(14, MOD_Y + 4, "MOD", TEXT);
+        canvas.hline(8, KEYS_Y - 4, W - 16, BORDER);
+        canvas.hline(8, FOOTER_Y - 1, W - 16, BORDER);
+        canvas.text(W - 12 - text_width("PAL"), FOOTER_Y + 8, "PAL", MUTED);
+
+        for control in &self.controls {
+            if let (Kind::Knob, Face::Text(label)) = (control.kind, control.face) {
+                let cx = control.x + control.w / 2;
+                canvas.text(cx - text_width(label) / 2, control.y + control.h + 2, label, TEXT);
+            }
+        }
+    }
+
+    /// Everything that follows the values: knobs, buttons and the footer readout.
+    /// `active` is the control under the pointer or being dragged. Without a `frame` the
+    /// monitor stays empty.
+    /// `pressed` is the keyboard key the pointer holds down.
+    /// `patch` is the factory patch to name in the footer.
+    /// `typing_base` is the note the computer keyboard's Z key plays, marked on the strip.
+    pub fn draw_dynamic(
+        &self,
+        canvas: &mut Canvas,
+        value: &dyn Fn(usize) -> f64,
+        active: Option<usize>,
+        frame: Option<&Frame>,
+        pressed: Option<u8>,
+        patch: usize,
+        typing_base: Option<u8>,
+    ) {
+        if let Some(info) = self.params.patches.get(patch) {
+            let end = canvas.text(52, FOOTER_Y + 8, info.name, TEXT);
+            // The edited mark: the values are no longer the patch's own.
+            if !self.matches(patch, value) {
+                canvas.fill_rect(end + 3, FOOTER_Y + 9, 4, 4, ACCENT_2);
+            }
+        }
+        self.draw_keys(canvas, frame, pressed);
+        // A bar under the octaves the computer keys cover (Z to P: two octaves and a third).
+        if let Some(base) = typing_base {
+            let white = (base as i32 - LOWEST_NOTE) / 12 * 7;
+            let from = white.clamp(0, WHITE_KEYS);
+            let to = (white + 17).clamp(0, WHITE_KEYS);
+            canvas.fill_rect(KEYS_X + from * WHITE_W, KEYS_Y + WHITE_H + 1, (to - from) * WHITE_W - 1, 2, ACCENT);
+        }
+        if let Some(frame) = frame {
+            let [mx, my, _, mh] = MONITOR;
+            let center = my + mh / 2;
+            for (column, (low, high)) in frame.scope.iter().enumerate() {
+                canvas.fill_rect(mx + 1 + column as i32, center - *high as i32, 1, (*high - *low) as i32 + 1, ACCENT_2);
+            }
+            for (voice, level) in frame.envelopes.iter().enumerate() {
+                let height = (*level as i32 * BAR_H + 254) / 255;
+                let bx = mx + SCOPE_W + 4 + voice as i32 * 13;
+                canvas.fill_rect(bx + 1, my + 5 + BAR_H - height, 7, height, VOICE_COLORS[voice]);
+            }
+        }
+
+        for (index, control) in self.controls.iter().enumerate() {
+            if let Kind::Patch(step) = control.kind {
+                let highlighted = active == Some(index);
+                canvas.fill_rect(control.x, control.y, control.w, control.h, BG);
+                canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { MUTED });
+                // An arrowhead, drawn column by column from its tip.
+                let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
+                for i in 0..4 {
+                    canvas.fill_rect(cx + step * (2 - i), cy - i, 1, 2 * i + 1, TEXT);
+                }
+                continue;
+            }
+            let v = value(control.param);
+            let steps = self.params.infos.get(control.param).map_or(1, |i| i.steps.max(1));
+            let step = (v * steps as f64).round() as u32;
+            let highlighted = active == Some(index);
+            match control.kind {
+                Kind::Knob => {
+                    let dimmed = control.dim_unless_pulse.is_some_and(|wave| (value(wave) * 3.0).round() as u32 != 2);
+                    let color = if dimmed { MUTED } else { control.color };
+                    let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
+                    for r in [KNOB_RADIUS + 3, KNOB_RADIUS + 2] {
+                        canvas.arc(cx, cy, r, SWEEP_START, SWEEP_START + SWEEP, BORDER);
+                        if v > 0.0 {
+                            canvas.arc(cx, cy, r, SWEEP_START, SWEEP_START + SWEEP * v as f32, color);
+                        }
+                    }
+                    canvas.fill_circle(cx, cy, KNOB_RADIUS, BG);
+                    canvas.circle(cx, cy, KNOB_RADIUS, if highlighted { TEXT } else { ACCENT });
+                    let (sin, cos) = (SWEEP_START + SWEEP * v as f32).to_radians().sin_cos();
+                    let tip = (KNOB_RADIUS - 3) as f32;
+                    canvas.line(cx, cy, cx + (sin * tip).round() as i32, cy - (cos * tip).round() as i32, TEXT);
+                }
+                Kind::Patch(_) => {}
+                Kind::Radio(_) | Kind::Toggle => {
+                    let on = match control.kind {
+                        Kind::Radio(plain) => step == plain,
+                        _ => step != 0,
+                    };
+                    let (back, ink) = if on { (control.color, BG) } else { (BG, control.color) };
+                    canvas.fill_rect(control.x, control.y, control.w, control.h, back);
+                    canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { control.color });
+                    match control.face {
+                        Face::Text(label) => {
+                            canvas.text(control.x + (control.w - text_width(label)) / 2 + 1, control.y + 4, label, ink);
+                        }
+                        Face::Wave(wave) => {
+                            canvas.bitmap(control.x + 5, control.y + 5, &Bitmap { width: 12, rows: &WAVE_ICONS[wave] }, ink);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Footer: the value of the control in hand.
+        if let Some(control) = active.and_then(|index| self.controls.get(index)) {
+            if let Some(info) = self.params.infos.get(control.param) {
+                let end = canvas.text(200, FOOTER_Y + 8, info.title, TEXT);
+                canvas.text(end + 6, FOOTER_Y + 8, &(self.params.display)(control.param, value(control.param)), ACCENT_2);
+            }
+        }
+    }
+}

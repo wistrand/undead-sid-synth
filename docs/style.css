@@ -1,0 +1,120 @@
+/* The color scale and type of the undead-sid pages (undead-sid/docs/style.css), so the two
+   sites read as one project. Keep the variables in step with that file. */
+:root {
+  color-scheme: dark;
+  --bg: #0e0d1a;
+  --panel: #17162a;
+  --panel-2: #1f1d38;
+  --border: #2f2c55;
+  --text: #e8e6f5;
+  --muted: #9a96bd;
+  --accent: #8b7ff0;
+  --accent-2: #b5acff;
+  --v1: #ff9e64;
+  --v2: #7ee0a2;
+  --v3: #6cc5ff;
+  --warn: #e5b567;
+  --mono: 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f6f5fb;
+    --panel: #ffffff;
+    --panel-2: #efedf9;
+    --border: #d5d1ee;
+    --text: #1c1a33;
+    --muted: #5f5b85;
+    --accent: #4a3bc4;
+    --accent-2: #3e31a2;
+    --v1: #c2590f;
+    --v2: #14804a;
+    --v3: #0b6fb8;
+    --warn: #8a5a00;
+  }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+  font-size: 16px;
+}
+
+a { color: var(--accent-2); }
+a:hover { text-decoration: none; }
+
+.container { max-width: 860px; margin: 0 auto; padding: 0 24px; }
+
+h1, h2, h3, .mono, code, pre, th, kbd { font-family: var(--mono); }
+
+nav { border-bottom: 1px solid var(--border); padding: 14px 0; }
+nav .container { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 24px; }
+nav .brand { font-family: var(--mono); font-weight: 700; color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 10px; }
+nav .links { display: flex; gap: 6px 20px; font-size: 0.9rem; flex-wrap: wrap; }
+nav .links a { text-decoration: none; color: var(--muted); }
+nav .links a:hover { color: var(--text); }
+
+header.hero { padding: 24px 0 16px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+header.hero p { color: var(--muted); max-width: 62ch; margin-top: 14px; font-size: 1.05rem; }
+
+section { padding: 36px 0; border-top: 1px solid var(--border); }
+section h2 { font-size: 1.25rem; margin-bottom: 14px; }
+section h3 { font-size: 0.95rem; margin-bottom: 6px; color: var(--accent-2); }
+section p { margin-bottom: 12px; max-width: 70ch; }
+.muted { color: var(--muted); }
+section ul { margin: 0 0 12px 20px; max-width: 70ch; }
+section li { margin-bottom: 6px; }
+.hint { font-size: 0.9rem; color: var(--muted); margin-top: 10px; }
+
+/* The screenshot is pixel art at twice its size and is shown smaller than that, so it is
+   left to the browser's smooth scaling: hard-edged scaling by a fraction drops pixels. */
+figure.shot {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+}
+figure.shot img { display: block; width: 100%; max-width: 720px; height: auto; margin: 0 auto; border-radius: 4px; }
+figure.shot figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 14px; }
+.v1 { color: var(--v1); }
+.v2 { color: var(--v2); }
+.v3 { color: var(--v3); }
+
+.status-note {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  max-width: 70ch;
+}
+.status-note strong { font-family: var(--mono); color: var(--warn); }
+
+.pipeline { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 18px 0; }
+.stage { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+.stage .crate { font-family: var(--mono); font-size: 0.75rem; color: var(--accent-2); }
+.stage h3 { color: var(--text); margin: 2px 0 6px; }
+.stage p { font-size: 0.88rem; color: var(--muted); margin: 0; }
+@media (max-width: 760px) { .pipeline { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 460px) { .pipeline { grid-template-columns: 1fr; } }
+
+.tablewrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-size: 0.75rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+td:first-child { white-space: nowrap; }
+
+pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.85rem; line-height: 1.55; margin: 12px 0; }
+code { font-size: 0.9em; }
+p code, li code, td code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+kbd { font-size: 0.8em; background: var(--panel-2); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+
+footer { border-top: 1px solid var(--border); padding: 24px 0 40px; color: var(--muted); font-size: 0.85rem; }

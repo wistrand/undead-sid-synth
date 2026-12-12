@@ -1,0 +1,87 @@
+# Dependency review
+
+The record of every external crate the plugin links: what it costs and under which license.
+Update it whenever `Cargo.toml` or `Cargo.lock` changes. The budget and the rules are in
+[plan.md](plan.md) ("Licensing", "Dependency budget").
+
+## Wrapper (`sid-vst3`), reviewed 2026-12-12
+
+Reviewed from the crates.io metadata and the published crate archives, whose SHA-256 sums
+matched the registry checksums below. `Cargo.lock` from the first build (2026-12-12, cargo 1.97.0) lists exactly these two
+crates with the same checksums.
+
+| Crate              | Version | Kind       | License           | Depends on         | Build script | Native libs | Registry SHA-256 (first 16) |
+|--------------------|---------|------------|-------------------|--------------------|--------------|-------------|-----------------------------|
+| `vst3`             | 0.3.0   | direct     | MIT OR Apache-2.0 | `com-scrape-types` | none         | none        | `e31e3fe7a6f028de`          |
+| `com-scrape-types` | 0.1.1   | transitive | MIT OR Apache-2.0 | nothing            | none         | none        | `5ce183b975b8fc73`          |
+
+Both come from https://github.com/coupler-rs/vst3-rs (`vst3` 0.3.0 is commit `2d86c810`).
+
+Findings:
+
+- The bindings in `vst3` 0.3.0 were generated from VST 3 SDK 3.8.0 (`SDKVersionString` in
+  `src/bindings.rs` is `"VST 3.8.0"`), the first MIT-licensed SDK. The headers come from
+  the submodule `coupler-rs/vst3_pluginterfaces` at commit `31d6eeba`, whose `LICENSE.txt`
+  is MIT, copyright 2025 Steinberg Media Technologies GmbH.
+- `bindings.rs` carries no Steinberg copyright notice. `THIRD-PARTY-NOTICES.md` supplies it.
+- `LICENSE-MIT` in `vst3` has no copyright line, and `com-scrape-types` ships no license
+  file at all. Both crates are therefore used under Apache-2.0, with the author named in
+  the notices.
+- Neither crate has a build script or links a native library, so the build needs only
+  Cargo and the platform linker.
+- Size: `vst3` is one 670 kB generated source file. A release build of the milestone 1
+  plugin is about 320 kB on Linux x64 and links only libc, libm and libgcc_s.
+
+Budget: one direct external crate, two in total. Within the plan.
+
+## Editor (`baseview`, `softbuffer`), listed 2026-12-12
+
+From `scripts/dep-review.sh --editor` (user-run): `cargo metadata` on a scratch crate with
+`baseview` at git commit `a6fd6fff` (the commit the plan links; it calls itself 0.4.2) and
+`softbuffer` 0.4.8 with default features. Licenses are the crates' declared fields, not
+read from the licence texts. Counts include build-time crates (proc macros, `cc`,
+`pkg-config`), which are not linked into the plugin.
+
+| Target                   | Crates | Licenses that appear                                                              |
+|--------------------------|--------|-----------------------------------------------------------------------------------|
+| x86_64-unknown-linux-gnu | 64     | MIT, Apache-2.0, Zlib, ISC, Unlicense, Unicode-3.0, Apache-2.0 WITH LLVM-exception |
+| x86_64-pc-windows-msvc   | 30     | MIT, Apache-2.0, Zlib, Unicode-3.0                                                |
+| aarch64-apple-darwin     | 28     | MIT, Apache-2.0, Zlib, Unicode-3.0                                                |
+| x86_64-apple-darwin      | 28     | the same                                                                          |
+
+Findings:
+
+- No GPL, LGPL or MPL crate on any target. Every crate is permissive, and every one offers
+  MIT or Apache-2.0 except `libloading` (ISC) and `gethostname` (Apache-2.0 only).
+- Crates with only MIT, ISC or "Apache-2.0 AND MIT" need their copyright notices in
+  `THIRD-PARTY-NOTICES.md` once linked: on Linux `calloop`, `dlib`, `drm*`, `quick-xml`,
+  `slab`, `tracing*`, `wayland-*`, `x11-dl`, `xcursor`, `xkbcommon-dl`, `libloading`,
+  `dpi`; on macOS `block2`, `objc2`, `objc2-encode`, `objc2-foundation`, `dpi`.
+  Not written yet: do it from the real `Cargo.lock` when the editor is wired in.
+- `unicode-ident` (Unicode-3.0) is a proc-macro dependency, not linked.
+- The Linux tree is the expensive one. About half of it comes from `softbuffer`'s default
+  features (`kms`, `wayland`, `wayland-dlopen`), which a plugin child window does not
+  need: `baseview` is X11-only on Linux. Depend on `softbuffer` with
+  `default-features = false` and only `x11` and `x11-dlopen`, then list the tree again.
+  Inferred from the feature names; not yet tried.
+- `raw-window-handle` resolves to one version (0.6.2) for both crates.
+- `baseview` pins `calloop` to `=0.14.4` and `libloading` to 0.8 for its MSRV (1.82).
+- Native libraries: `baseview` and `softbuffer` load X11, xcb and xkbcommon at run time
+  through `x11-dl`, `dl-libxcb` and `xkbcommon-dl`. Inferred from the feature names; check
+  the built module with `ldd` and on a system without them.
+
+Adopted 2026-12-12 in `crates/sid-editor/Cargo.toml`: `baseview` pinned to commit
+`a6fd6fff`, `softbuffer` 0.4.8 with only `x11` and `x11-dlopen`, and `raw-window-handle`
+0.6.2 as a fourth direct crate (user-approved; already in the tree). With the trimmed
+features the Wayland and KMS crates are not compiled on Linux. The table above is the
+untrimmed listing: rerun `scripts/dep-review.sh` on the workspace and replace it.
+
+Also adopted 2026-12-12: `keyboard-types` 0.8.3 (MIT OR Apache-2.0, rust-windowing) as a
+fifth direct crate of `sid-editor`, user-approved. It was already in the tree through
+`baseview`, depends only on `bitflags`, and left `Cargo.lock` crates and checksums
+unchanged. Always keep it on the version `baseview` uses, or the key event types stop
+matching and the build fails.
+
+Measured on Linux x64 (release, 2026-12-12): the module is 1.2 MB with the editor and
+0.4 MB without. `ldd` shows libc, libm and libgcc_s only in both; X11, xcb and xkbcommon
+are loaded at run time.

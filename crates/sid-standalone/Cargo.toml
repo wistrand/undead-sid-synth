@@ -1,0 +1,19 @@
+[package]
+name = "sid-standalone"
+description = "UndeadSID as a program of its own: the editor window playing the chip without a DAW"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "undead-sid"
+path = "src/main.rs"
+
+# No external crate of its own. Audio goes to a system player program through a pipe
+# (see main.rs); a real audio backend would be a new dependency and needs the user.
+[dependencies]
+sid-vst3 = { path = "../sid-vst3" }
+sid-editor = { path = "../sid-editor" }
+sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }

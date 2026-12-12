@@ -1,0 +1,27 @@
+[package]
+name = "sid-vst3"
+description = "UndeadSID VST3 instrument: host events, audio buffers, automation and project state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# cdylib is the plugin module. rlib lets tests render through the crate without a host.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["gui"]
+# The pixel editor. Without it the plugin has host-generic controls only; IDs, parameters
+# and saved state are the same either way.
+gui = ["dep:sid-editor"]
+
+[dependencies]
+# Exact pin: the version reviewed in agent_docs/dependencies.md. Never use vst3-sys (GPLv3).
+vst3 = "=0.3.0"
+# TEMPORARY path dependency on the sibling checkout. sid-instrument is not yet in a pushed
+# undead-sid commit; once it is, replace this with the pinned git revision
+# (agent_docs/plan.md, "Depending on undead-sid"). Never publish a build from a path.
+sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }
+sid-editor = { path = "../sid-editor", optional = true }

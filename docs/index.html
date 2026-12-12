@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UndeadSID: a SID chip VST3 instrument</title>
+<meta name="description" content="A free VST3 instrument that plays a clean-room model of the Commodore 64 sound chips, MOS 6581 and 8580. Pixel editor, three voices, one filter. Apache 2.0.">
+<meta name="theme-color" content="#0e0d1a">
+<meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://wistrand.github.io/undead-sid-vst3/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%238b7ff0'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%234b419f' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="UndeadSID">
+<meta property="og:title" content="UndeadSID: a SID chip VST3 instrument">
+<meta property="og:description" content="A free VST3 instrument that plays a clean-room model of the Commodore 64 sound chips, MOS 6581 and 8580. Pixel editor, three voices, one filter. Apache 2.0.">
+<meta property="og:url" content="https://wistrand.github.io/undead-sid-vst3/">
+<meta property="og:image" content="https://wistrand.github.io/undead-sid-vst3/screenshot.png">
+<meta property="og:image:width" content="960">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css?v=20261212a">
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <a class="brand" href="#top"><img src="logo.svg" alt="" width="24" height="24">UndeadSID</a>
+    <div class="links">
+      <a href="#editor">Editor</a>
+      <a href="#sound">Sound</a>
+      <a href="#how">How it works</a>
+      <a href="#status">Status</a>
+      <a href="#build">Build</a>
+      <a href="https://wistrand.github.io/undead-sid/">undead-sid</a>
+      <a href="https://github.com/wistrand/undead-sid-vst3">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="container">
+    <h1 class="sr-only">UndeadSID</h1>
+    <p>
+      A free VST3 instrument that plays the sound chips of the Commodore 64, the MOS 6581 and
+      8580. The sound comes from <a href="https://wistrand.github.io/undead-sid/">undead-sid</a>,
+      a chip model written without reading or running any existing emulator. Apache 2.0 license.
+    </p>
+  </div>
+</header>
+
+<main>
+
+<section id="editor">
+  <div class="container">
+    <h2>The editor</h2>
+    <figure class="shot">
+      <img src="screenshot.png" width="960" height="844" alt="The UndeadSID editor. A header with logo, oscilloscope, three envelope bars, chip selector and level knob. Three voice rows in orange, green and blue, each with waveform buttons, a filter switch and six knobs. A filter row, a modulation row, a piano keyboard with three keys lit, and a footer showing the patch Night Drive.">
+      <figcaption>
+        The patch Night Drive holding a C minor chord: <span class="v1">voice 1</span>,
+        <span class="v2">voice 2</span> and <span class="v3">voice 3</span> each took one note,
+        and the keys light in the color of the voice that plays them. Taken from the running
+        program at twice its base size.
+      </figcaption>
+    </figure>
+    <p class="hint">
+      The panel is drawn in whole pixels by the plugin itself, with no GPU and no UI toolkit,
+      and scales to whatever size the host gives its window.
+    </p>
+  </div>
+</section>
+
+<section id="sound">
+  <div class="container">
+    <h2>What it plays</h2>
+    <p>
+      One instance is one chip: three voices and one filter, as in the machine. Each row of
+      the editor is one physical voice, so the three can be set alike for chords or
+      differently, in which case successive notes rotate through three sounds.
+    </p>
+    <div class="tablewrap">
+      <table>
+        <tr><th>Part</th><th>Controls</th></tr>
+        <tr><td>Chip</td><td>6581 or 8580, switchable while playing, and output level</td></tr>
+        <tr><td>Voice, three times</td><td>Triangle, saw, pulse or noise. Tuning in semitones, pulse width, attack, decay, sustain, release, and whether the voice goes through the filter</td></tr>
+        <tr><td>Filter</td><td>Cutoff, resonance, and low-pass, band-pass and high-pass outputs that can be combined</td></tr>
+        <tr><td>Modulation</td><td>Vibrato rate, depth and delay, pulse-width sweep rate and depth, and an arpeggio with six chord shapes. Stepped 50 times a second, as programs on the C64 did it</td></tr>
+        <tr><td>Playing</td><td>MIDI notes and pitch bend from the host, the on-screen keyboard, or the computer keyboard</td></tr>
+        <tr><td>Patches</td><td>24 factory patches written for this project. None is taken from a tune</td></tr>
+      </table>
+    </div>
+    <p>
+      All 40 settings are ordinary host parameters: they can be automated, and they are saved
+      with the DAW project. A fourth note steals the voice that has been held longest.
+    </p>
+    <h3>Computer keyboard</h3>
+    <p>
+      With the editor focused, two rows of keys play notes in the layout trackers use. The
+      bottom row starts at <kbd>Z</kbd> with <kbd>S</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>H</kbd>
+      <kbd>J</kbd> as the black keys. The top row starts an octave higher at <kbd>Q</kbd> with
+      <kbd>2</kbd> <kbd>3</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>7</kbd>. <kbd>-</kbd> and
+      <kbd>=</kbd> move both rows an octave. The bar under the on-screen keyboard shows the
+      range they cover. Other keys, and any key with Ctrl or Alt, go to the DAW.
+    </p>
+  </div>
+</section>
+
+<section id="how">
+  <div class="container">
+    <h2>How it works</h2>
+    <p>
+      The plugin does not synthesize anything itself. It turns notes and settings into
+      writes to the chip's registers and lets the chip model produce the sound.
+    </p>
+    <div class="pipeline">
+      <div class="stage">
+        <div class="crate">sid-vst3</div>
+        <h3>Host</h3>
+        <p>Takes notes, automation and saved state from the DAW, at their exact sample positions.</p>
+      </div>
+      <div class="stage">
+        <div class="crate">sid-instrument</div>
+        <h3>Instrument</h3>
+        <p>Assigns notes to the three voices and writes only the registers that changed.</p>
+      </div>
+      <div class="stage">
+        <div class="crate">sid-core</div>
+        <h3>Chip</h3>
+        <p>The undead-sid model of the 6581 and 8580, clocked once per chip cycle (985,248 Hz).</p>
+      </div>
+      <div class="stage">
+        <div class="crate">sid-editor</div>
+        <h3>Editor</h3>
+        <p>Draws the panel into a pixel buffer and shows the output and envelopes as they play.</p>
+      </div>
+    </div>
+    <ul>
+      <li>The same notes and automation always give the same audio, whatever the buffer size and whether the editor is open.</li>
+      <li>The audio thread never allocates, locks or touches a file.</li>
+      <li>The chip, the instrument and the drawing code have no dependencies. The plugin links five reviewed crates for the VST3 interface and the window, none of them GPL.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="status">
+  <div class="container">
+    <h2>Status</h2>
+    <div class="status-note">
+      <strong>Early development.</strong> There is nothing to download yet.
+    </div>
+    <div class="tablewrap">
+      <table>
+        <tr><th>Platform</th><th>State</th></tr>
+        <tr><td>Linux x64</td><td>Works in REAPER 7.86. No other host has been tried.</td></tr>
+        <tr><td>Windows x64</td><td>Written, never built or run.</td></tr>
+        <tr><td>macOS</td><td>Written, never built or run.</td></tr>
+      </table>
+    </div>
+    <p class="muted">
+      The factory patches have not been tuned by ear yet. PAL timing only.
+    </p>
+  </div>
+</section>
+
+<section id="build">
+  <div class="container">
+    <h2>Build from source</h2>
+    <p>
+      Rust and Cargo are all it takes. For now the build expects the
+      <a href="https://github.com/wistrand/undead-sid">undead-sid</a> repository checked out
+      next to this one.
+    </p>
+<pre>git clone https://github.com/wistrand/undead-sid
+git clone https://github.com/wistrand/undead-sid-vst3
+cd undead-sid-vst3
+cargo build --release -p sid-vst3      # the plugin
+scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
+    <p>
+      Copy the whole <code>UndeadSID.vst3</code> folder to <code>~/.vst3/</code> and rescan
+      in the DAW.
+    </p>
+    <h3>Without a DAW</h3>
+    <p>
+      The same editor runs as a program of its own on Linux, played from the on-screen and
+      computer keyboards. It sends its audio to <code>pw-cat</code>, <code>pacat</code> or
+      <code>aplay</code>, whichever is installed, and has no MIDI input.
+    </p>
+<pre>cargo run --release -p sid-standalone</pre>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="container">
+    UndeadSID is free software under the Apache License 2.0. VST is a registered trademark
+    of Steinberg Media Technologies GmbH.
+  </div>
+</footer>
+
+</body>
+</html>

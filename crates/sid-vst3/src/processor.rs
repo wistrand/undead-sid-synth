@@ -1,0 +1,517 @@
+//! The audio component: one event input bus, one stereo output bus.
+//!
+//! `process` never allocates, locks or touches files. The instrument is built in
+//! `setupProcessing`, which the host calls off the audio thread.
+
+use std::cell::RefCell;
+use std::slice;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+
+use sid_instrument::Instrument;
+use vst3::Steinberg::Vst::*;
+use vst3::Steinberg::*;
+use vst3::{uid, Class, ComPtr, ComRef};
+
+use crate::controller::Controller;
+use crate::params::{self, Settings};
+use crate::state;
+use crate::util::copy_wstring;
+
+/// Samples rendered per instrument call, on the stack.
+const CHUNK: usize = 256;
+/// Parameter queues read per block. More than the parameter count, so none is dropped.
+const MAX_QUEUES: usize = 64;
+
+struct Engine {
+    settings: Settings,
+    /// Set when `settings` changed and the instrument has not been told yet.
+    dirty: bool,
+    /// The `Processor::loads` count this engine has taken its settings from.
+    loads_seen: u32,
+    instrument: Option<Box<Instrument>>,
+    /// Where rendered samples are copied for the editor's monitor. Write-only here.
+    #[cfg(feature = "gui")]
+    monitor: std::sync::Arc<sid_editor::monitor::Monitor>,
+    /// The on-screen keyboard keys already played, one bit per note.
+    #[cfg(feature = "gui")]
+    keys_seen: [u64; 2],
+}
+
+impl Engine {
+    /// Plays what changed on the editor's keyboard since the last block. Like a live
+    /// player, it lands on block boundaries.
+    #[cfg(feature = "gui")]
+    fn apply_keys(&mut self) {
+        let keys = self.monitor.keys();
+        let Some(instrument) = self.instrument.as_deref_mut() else {
+            return;
+        };
+        for (word, (now, seen)) in keys.iter().zip(self.keys_seen.iter_mut()).enumerate() {
+            let mut changed = *now ^ *seen;
+            while changed != 0 {
+                let bit = changed.trailing_zeros();
+                changed &= changed - 1;
+                let note = (word * 64 + bit as usize) as u8;
+                if *now >> bit & 1 == 1 {
+                    instrument.note_on(note);
+                } else {
+                    instrument.note_off(note);
+                }
+            }
+            *seen = *now;
+        }
+    }
+
+    /// Renders `count` samples into every non-null channel, starting at `from`. Advances
+    /// the instrument even with no channels, so its state does not depend on which calls
+    /// carried buffers.
+    unsafe fn render(&mut self, channels: &[*mut Sample32], from: usize, count: usize) {
+        let mut scratch = [0.0f32; CHUNK];
+        let mut done = 0;
+        while done < count {
+            let n = (count - done).min(CHUNK);
+            let block = &mut scratch[..n];
+            match self.instrument.as_deref_mut() {
+                Some(instrument) => {
+                    if self.dirty {
+                        instrument.set_model(self.settings.model);
+                        instrument.set_level(self.settings.level);
+                        instrument.set_patch(&self.settings.patch);
+                        instrument.set_pitch_bend(self.settings.bend);
+                        self.dirty = false;
+                    }
+                    instrument.render(block);
+                    #[cfg(feature = "gui")]
+                    self.monitor.push(
+                        block,
+                        std::array::from_fn(|voice| instrument.envelope(voice)),
+                        std::array::from_fn(|voice| instrument.held_note(voice).unwrap_or(sid_editor::monitor::NO_NOTE)),
+                    );
+                }
+                None => block.fill(0.0),
+            }
+            for channel in channels {
+                if !channel.is_null() {
+                    slice::from_raw_parts_mut(channel.add(from + done), n).copy_from_slice(block);
+                }
+            }
+            done += n;
+        }
+    }
+
+    fn apply_event(&mut self, event: &Event) {
+        let Some(instrument) = self.instrument.as_deref_mut() else {
+            return;
+        };
+        let kind = event.r#type as Event_::EventTypes;
+        if kind == Event_::EventTypes_::kNoteOnEvent {
+            // SAFETY: the type tag says which union member the host wrote.
+            let note = unsafe { event.__field0.noteOn };
+            let pitch = note.pitch.clamp(0, 127) as u8;
+            if note.velocity > 0.0 {
+                instrument.note_on(pitch);
+            } else {
+                instrument.note_off(pitch);
+            }
+        } else if kind == Event_::EventTypes_::kNoteOffEvent {
+            // SAFETY: as above.
+            let note = unsafe { event.__field0.noteOff };
+            instrument.note_off(note.pitch.clamp(0, 127) as u8);
+        }
+    }
+}
+
+pub struct Processor {
+    /// Touched only by `process` and `setupProcessing`, which the host never runs at the
+    /// same time (VST3 threading contract). `process` still uses `try_borrow` and outputs
+    /// nothing rather than panic if a host breaks that.
+    engine: RefCell<Engine>,
+    /// Every parameter's current plain value. Hosts call `getState` and `setState` from
+    /// another thread while audio runs, so those two never touch the engine: they read
+    /// and write here, and `process` keeps it current and picks up loads.
+    shared: [AtomicI32; params::COUNT],
+    /// Counts `setState` loads. `process` reloads `shared` when it changes.
+    loads: AtomicU32,
+    /// Asks `process` to silence the chip before its next sample.
+    reset: AtomicBool,
+    /// The host, to create the message that tells the controller about the monitor.
+    host: RefCell<Option<ComPtr<IHostApplication>>>,
+    #[cfg(feature = "gui")]
+    monitor: std::sync::Arc<sid_editor::monitor::Monitor>,
+}
+
+impl Class for Processor {
+    type Interfaces = (IComponent, IAudioProcessor, IProcessContextRequirements, IConnectionPoint);
+}
+
+impl Processor {
+    /// Never change once a build has been published. DAW projects store it.
+    pub const CID: TUID = uid(0x00D94F8B, 0x429F1643, 0xAD13A283, 0x3C0DBEE0);
+
+    pub fn new() -> Processor {
+        let defaults = params::default_plain();
+        #[cfg(feature = "gui")]
+        let monitor = sid_editor::monitor::Monitor::new();
+        Processor {
+            engine: RefCell::new(Engine {
+                settings: Settings::new(),
+                dirty: true,
+                loads_seen: 0,
+                instrument: None,
+                #[cfg(feature = "gui")]
+                monitor: monitor.clone(),
+                #[cfg(feature = "gui")]
+                keys_seen: [0; 2],
+            }),
+            host: RefCell::new(None),
+            #[cfg(feature = "gui")]
+            monitor,
+            shared: std::array::from_fn(|index| AtomicI32::new(defaults[index])),
+            loads: AtomicU32::new(0),
+            reset: AtomicBool::new(false),
+        }
+    }
+
+    fn shared_plain(&self) -> [i32; params::COUNT] {
+        std::array::from_fn(|index| self.shared[index].load(Ordering::Relaxed))
+    }
+}
+
+impl IPluginBaseTrait for Processor {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
+        *self.host.borrow_mut() = ComRef::from_raw(context).and_then(|context| context.cast::<IHostApplication>());
+        kResultOk
+    }
+
+    unsafe fn terminate(&self) -> tresult {
+        *self.host.borrow_mut() = None;
+        kResultOk
+    }
+}
+
+impl IConnectionPointTrait for Processor {
+    /// The host connects processor and controller once both exist. The only thing said
+    /// over the connection is where the monitor's display data is.
+    unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
+        #[cfg(feature = "gui")]
+        crate::link::send(&self.host.borrow(), other, &self.monitor);
+        let _ = other;
+        kResultOk
+    }
+
+    unsafe fn disconnect(&self, _other: *mut IConnectionPoint) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn notify(&self, _message: *mut IMessage) -> tresult {
+        kResultFalse
+    }
+}
+
+impl IComponentTrait for Processor {
+    unsafe fn getControllerClassId(&self, classId: *mut TUID) -> tresult {
+        if classId.is_null() {
+            return kInvalidArgument;
+        }
+        *classId = Controller::CID;
+        kResultOk
+    }
+
+    unsafe fn setIoMode(&self, _mode: IoMode) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn getBusCount(&self, r#type: MediaType, dir: BusDirection) -> int32 {
+        let is_input = dir as BusDirections == BusDirections_::kInput;
+        match r#type as MediaTypes {
+            MediaTypes_::kAudio if !is_input => 1,
+            MediaTypes_::kEvent if is_input => 1,
+            _ => 0,
+        }
+    }
+
+    unsafe fn getBusInfo(
+        &self,
+        r#type: MediaType,
+        dir: BusDirection,
+        index: int32,
+        bus: *mut BusInfo,
+    ) -> tresult {
+        if bus.is_null() || index != 0 {
+            return kInvalidArgument;
+        }
+        let bus = &mut *bus;
+        let is_input = dir as BusDirections == BusDirections_::kInput;
+
+        match r#type as MediaTypes {
+            MediaTypes_::kAudio if !is_input => {
+                bus.channelCount = 2;
+                copy_wstring("Output", &mut bus.name);
+            }
+            MediaTypes_::kEvent if is_input => {
+                bus.channelCount = 16;
+                copy_wstring("Notes", &mut bus.name);
+            }
+            _ => return kInvalidArgument,
+        }
+        bus.mediaType = r#type;
+        bus.direction = dir;
+        bus.busType = BusTypes_::kMain as BusType;
+        bus.flags = BusInfo_::BusFlags_::kDefaultActive as uint32;
+
+        kResultOk
+    }
+
+    unsafe fn getRoutingInfo(
+        &self,
+        _inInfo: *mut RoutingInfo,
+        _outInfo: *mut RoutingInfo,
+    ) -> tresult {
+        kNotImplemented
+    }
+
+    unsafe fn activateBus(
+        &self,
+        _type: MediaType,
+        _dir: BusDirection,
+        _index: int32,
+        _state: TBool,
+    ) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn setActive(&self, state: TBool) -> tresult {
+        if state == 0 {
+            // No hung note survives a deactivation. Applied by the next process call.
+            self.reset.store(true, Ordering::Release);
+        }
+        kResultOk
+    }
+
+    unsafe fn setState(&self, state: *mut IBStream) -> tresult {
+        // A bad state is rejected whole and the current settings stay.
+        let Ok(plain) = state::read(state) else {
+            return kResultFalse;
+        };
+        for (slot, value) in self.shared.iter().zip(plain) {
+            slot.store(value, Ordering::Relaxed);
+        }
+        // Published after the values, so process sees all of them.
+        self.loads.fetch_add(1, Ordering::Release);
+        kResultOk
+    }
+
+    unsafe fn getState(&self, state: *mut IBStream) -> tresult {
+        if state::write(state, &self.shared_plain()) {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+}
+
+impl IAudioProcessorTrait for Processor {
+    unsafe fn setBusArrangements(
+        &self,
+        _inputs: *mut SpeakerArrangement,
+        numIns: int32,
+        outputs: *mut SpeakerArrangement,
+        numOuts: int32,
+    ) -> tresult {
+        if numIns == 0 && numOuts == 1 && !outputs.is_null() && *outputs == SpeakerArr::kStereo {
+            kResultTrue
+        } else {
+            kResultFalse
+        }
+    }
+
+    unsafe fn getBusArrangement(
+        &self,
+        dir: BusDirection,
+        index: int32,
+        arr: *mut SpeakerArrangement,
+    ) -> tresult {
+        if arr.is_null() || index != 0 || dir as BusDirections != BusDirections_::kOutput {
+            return kInvalidArgument;
+        }
+        *arr = SpeakerArr::kStereo;
+        kResultOk
+    }
+
+    unsafe fn canProcessSampleSize(&self, symbolicSampleSize: int32) -> tresult {
+        if symbolicSampleSize as SymbolicSampleSizes == SymbolicSampleSizes_::kSample32 {
+            kResultTrue
+        } else {
+            kResultFalse
+        }
+    }
+
+    unsafe fn getLatencySamples(&self) -> uint32 {
+        0
+    }
+
+    unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        if setup.is_null() {
+            return kInvalidArgument;
+        }
+        let rate = (*setup).sampleRate;
+        if !(rate >= 8000.0 && rate <= 768_000.0) {
+            return kResultFalse;
+        }
+        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+            return kResultFalse;
+        };
+        // Allocates and settles the chips: allowed here, never in process.
+        engine.instrument = Some(Box::new(Instrument::new(engine.settings.model, rate.round() as u32)));
+        #[cfg(feature = "gui")]
+        self.monitor.set_sample_rate(rate.round() as u32);
+        engine.dirty = true;
+        kResultOk
+    }
+
+    unsafe fn setProcessing(&self, _state: TBool) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn process(&self, data: *mut ProcessData) -> tresult {
+        if data.is_null() {
+            return kInvalidArgument;
+        }
+        let data = &*data;
+        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+            return kResultOk;
+        };
+        let engine = &mut *engine;
+
+        let loads = self.loads.load(Ordering::Acquire);
+        if loads != engine.loads_seen {
+            engine.loads_seen = loads;
+            engine.settings = Settings::from_plain(&self.shared_plain());
+            engine.dirty = true;
+        }
+        if self.reset.swap(false, Ordering::AcqRel) {
+            if let Some(instrument) = engine.instrument.as_deref_mut() {
+                instrument.reset();
+            }
+        }
+
+        #[cfg(feature = "gui")]
+        engine.apply_keys();
+
+        let num_samples = data.numSamples.max(0) as usize;
+
+        // Output channels of the first bus. Empty on a flush call, where the host sends
+        // events or parameter changes without buffers.
+        let channels: &[*mut Sample32] = if data.numOutputs > 0
+            && !data.outputs.is_null()
+            && data.symbolicSampleSize as SymbolicSampleSizes == SymbolicSampleSizes_::kSample32
+        {
+            let bus = &*data.outputs;
+            let pointers = bus.__field0.channelBuffers32;
+            if bus.numChannels > 0 && !pointers.is_null() {
+                slice::from_raw_parts(pointers, bus.numChannels as usize)
+            } else {
+                &[]
+            }
+        } else {
+            &[]
+        };
+
+        // Parameter queues, each with a cursor and the offset of its next point.
+        // Automation points are applied as steps at their sample offsets.
+        let changes = ComRef::from_raw(data.inputParameterChanges);
+        let queue_count = changes.as_ref().map_or(0, |c| c.getParameterCount().max(0) as usize).min(MAX_QUEUES);
+        let mut cursors = [0i32; MAX_QUEUES];
+        let mut next_offsets = [i32::MAX; MAX_QUEUES];
+        let point_offset = |index: usize, cursor: i32| -> i32 {
+            let Some(queue) = changes.as_ref().and_then(|c| ComRef::from_raw(c.getParameterData(index as int32))) else {
+                return i32::MAX;
+            };
+            let (mut offset, mut value) = (0, 0.0);
+            if cursor < queue.getPointCount() && queue.getPoint(cursor, &mut offset, &mut value) == kResultOk {
+                offset
+            } else {
+                i32::MAX
+            }
+        };
+        for index in 0..queue_count {
+            next_offsets[index] = point_offset(index, 0);
+        }
+
+        let events = ComRef::from_raw(data.inputEvents);
+        let event_count = events.as_ref().map_or(0, |e| e.getEventCount());
+        let mut event_index = 0;
+        let mut pending: Option<Event> = None;
+
+        // Walk parameter points and events in sample order, rendering up to each one.
+        // At the same offset parameters go first, so a note starts with the new settings.
+        // Hosts deliver both sorted; an out-of-order item applies at the current position.
+        let mut position = 0;
+        loop {
+            if pending.is_none() {
+                while event_index < event_count {
+                    let mut event: Event = std::mem::zeroed();
+                    let ok = events.as_ref().is_some_and(|e| e.getEvent(event_index, &mut event) == kResultOk);
+                    event_index += 1;
+                    if ok {
+                        pending = Some(event);
+                        break;
+                    }
+                }
+            }
+            let mut queue = None;
+            let mut queue_offset = i32::MAX;
+            for index in 0..queue_count {
+                if next_offsets[index] < queue_offset {
+                    queue_offset = next_offsets[index];
+                    queue = Some(index);
+                }
+            }
+            let event_offset = pending.as_ref().map_or(i32::MAX, |e| e.sampleOffset);
+            if queue.is_none() && pending.is_none() {
+                break;
+            }
+
+            let offset = (queue_offset.min(event_offset).max(0) as usize).min(num_samples);
+            if offset > position {
+                engine.render(channels, position, offset - position);
+                position = offset;
+            }
+
+            match queue {
+                Some(index) if queue_offset <= event_offset => {
+                    if let Some(points) = changes.as_ref().and_then(|c| ComRef::from_raw(c.getParameterData(index as int32))) {
+                        let (mut point_at, mut value) = (0, 0.0);
+                        if points.getPoint(cursors[index], &mut point_at, &mut value) == kResultOk {
+                            if let Some((slot, plain)) = engine.settings.apply(points.getParameterId(), value) {
+                                self.shared[slot].store(plain, Ordering::Relaxed);
+                                engine.dirty = true;
+                            }
+                        }
+                    }
+                    cursors[index] += 1;
+                    next_offsets[index] = point_offset(index, cursors[index]);
+                }
+                _ => {
+                    if let Some(event) = pending.take() {
+                        engine.apply_event(&event);
+                    }
+                }
+            }
+        }
+        engine.render(channels, position, num_samples - position);
+
+        kResultOk
+    }
+
+    unsafe fn getTailSamples(&self) -> uint32 {
+        // The longest release is about 24 s; the host may cut it, and usually asks.
+        kInfiniteTail
+    }
+}
+
+impl IProcessContextRequirementsTrait for Processor {
+    unsafe fn getProcessContextRequirements(&self) -> uint32 {
+        0
+    }
+}

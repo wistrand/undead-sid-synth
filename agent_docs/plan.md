@@ -1,0 +1,230 @@
+# Plan: the UndeadSID VST3 instrument
+
+> Status: milestones 1 to 4 in progress; the editor works in REAPER 7.86 on Linux x64 and nowhere else has been tried. State is saved with the project (format version 1). The plugin plays the chip through
+> `sid-instrument` with 28 host parameters. The as-a-user archive pass of milestone 1 is
+> postponed (user, 2026-12-12). The `sid-instrument` unit tests passed on 2026-12-12, before `Instrument::envelope` was added; the tests in `sid-draw` and `sid-vst3` compile and have never been run. Track progress in the checkboxes
+> under "Milestones".
+
+Proposed v0.1. Free and open source, Rust, Apache 2.0.
+
+A musician should be able to download one archive, copy one plugin bundle, rescan, and play a SID instrument offline. A contributor should be able to build it with Cargo and the platform toolchain.
+
+## Design constraints
+
+- Keep the chip model and instrument free of external crates. Isolate VST3 integration in a separate crate.
+- Target one direct external dependency for the wrapper. Review its transitive dependencies, licenses and build requirements before adopting it.
+- Require no separate runtime downloads, installer, account, internet connection for synthesis, sample packs or background services.
+- Keep paid signing credentials optional. Test the actual downloaded package before advertising platform support.
+
+## Licensing
+
+The `vst3` and SDK rows were confirmed against the published sources on 2026-12-12; the
+record is in [dependencies.md](dependencies.md). The `baseview` and `softbuffer` rows are
+still from web search results only.
+
+| Piece                 | License                      | Note                                                   |
+| --------------------- | ---------------------------- | ------------------------------------------------------ |
+| VST 3 SDK (Steinberg) | MIT since 3.8 (October 2025) | Earlier versions were GPLv3 or Steinberg-proprietary   |
+| `vst3` (vst3-rs)      | MIT OR Apache-2.0            | Bindings ship in the crate from 0.3.0                  |
+| `baseview`            | MIT OR Apache-2.0            |                                                        |
+| `softbuffer`          | MIT OR Apache-2.0            |                                                        |
+
+All four are compatible with this project's Apache-2.0 license.
+
+- Always use `vst3` 0.3.0 or later. From that version the build needs neither the Steinberg SDK nor libclang.
+- Never use `vst3-sys` (RustAudio). It is a different crate and is GPLv3.
+- Always confirm that the bindings in the pinned `vst3` version were generated from SDK 3.8 or later. `vst3` 0.3.0 was generated from 3.8.0.
+- Never put "VST" in the product or company name. Using the name or logo is optional under MIT, but any use must follow Steinberg's usage guidelines. "VST3" as a format description is fine.
+- Always ship a third-party notices file with the copyright notices of the SDK bindings and every linked crate. MIT requires it.
+- The transitive dependencies of `baseview` and `softbuffer` were listed on 2026-12-12: no GPL, LGPL or MPL crate on any target. See [dependencies.md](dependencies.md) for the counts and the notices still to write.
+
+## Architecture
+
+| Crate                  | Repository        | Responsibility                                                     | External dependency target                                                                                          |
+| ---------------------- | ----------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Existing `sid-core`    | `undead-sid`      | Chip, resampling and C64 output path                               | Zero                                                                                                                |
+| New `sid-instrument`   | `undead-sid`      | Notes, voice allocation, patches and register scheduling           | Zero                                                                                                                |
+| New `sid-vst3`         | this repository   | Host events, audio buffers, automation and project state           | [vst3-rs](https://github.com/coupler-rs/vst3-rs) only                                                               |
+| New `sid-draw`         | this repository   | Draw into a caller-owned pixel buffer using embedded bitmap glyphs | Zero                                                                                                                |
+| New `sid-editor`       | this repository   | Child window, input, scaling and framebuffer presentation          | [baseview](https://github.com/RustAudio/baseview) and [softbuffer](https://github.com/rust-windowing/softbuffer) |
+
+**Repository split (decided 2026-12-12).** The plugin lives here, apart from `undead-sid`,
+so that the chip repository keeps a lock file with no external crates, an offline workspace
+build, and a clean-room claim that is quick to check. The plugin also has its own release
+life: per-platform builds, signing, archives. `sid-instrument` is proposed for `undead-sid`
+because it has no dependencies and overlaps `crates/sid-player/src/patch.rs` there. The
+user confirmed that placement on 2026-12-12 and the crate now exists. The alternative considered
+was a `plugin/` directory inside `undead-sid` with its own workspace; rejected because the
+dependency story is harder to explain and releases would share one tag space.
+
+**Depending on `undead-sid`.** Until `sid-instrument` and `SidRunner::reserve_events` are in
+a pushed `undead-sid` commit, `crates/sid-vst3/Cargo.toml` uses a plain path dependency on
+the sibling checkout. Replace it with the pinned revision before the first commit that
+others build, and before any published build. From then on: always pin it by git revision
+in `Cargo.toml`. For local work
+on both, override with a path to the sibling checkout (`../undead-sid`) through a
+`[patch]` section that is never committed.
+
+**Dependency budget.** Aim for three direct external crates across the full plugin and one with the editor disabled. The user approved a fourth on 2026-12-12: `raw-window-handle`, needed to hand the host's window to `baseview`, which does not re-export it. A fifth followed the same day for the same reason: `keyboard-types` 0.8.3, to name key codes. Count transitive crates and native libraries separately for each platform. Check whether host handle conversion needs a direct `raw-window-handle` dependency. Document any additional dependency and its purpose.
+
+**Build options.** Make the custom editor the default through a Cargo feature named `gui`. Keep a build without the editor for testing and hosts that provide generic controls. Both variants use the same plugin ID, parameter IDs and patch format. Install only one at a time.
+
+```sh
+cargo build --release -p sid-vst3
+cargo build --release -p sid-vst3 --no-default-features
+```
+
+These are planned build commands. Packaging the native library into a VST3 bundle is a separate release step.
+
+## Editor design
+
+Use the UNDEAD SID concept as a single panel: 3:2 as first planned, 480x422 since the keyboard strip was added. Draw crisp, stepped edges and bitmap labels in the dark color scale of `undead-sid/docs/style.css` (first planned as cream on charcoal with lavender borders). Pair each voice color with a persistent number so the panel remains readable without color cues.
+
+| Region | Controls and behavior |
+| --- | --- |
+| Header | The undead-sid logo (`docs/logo.svg` in `undead-sid`, redrawn on a 30x30 pixel grid; user, 2026-12-12, replacing the planned pixel skull), UNDEAD SID wordmark in the dark color scale of `undead-sid/docs/style.css` (user, 2026-12-12, replacing cream on charcoal), 6581 or 8580 selector and master level |
+| Monitor | Mixed output waveform on a dotted grid and three envelope activity bars labeled V1, V2 and V3 |
+| Voice rows | Orange V1, green V2 and blue V3 (the scale's `--v1` to `--v3`; first planned as mint, peach and lavender). Each row selects triangle, saw, pulse or noise and sets tuning, pulse width, attack, decay, sustain and release. Dim width unless pulse is selected. |
+| Shared filter | Cutoff, resonance and low-pass, band-pass and high-pass switches for the shared SID filter |
+| Footer | Previous and next factory patch, patch name, edited indicator and PAL timing label. Show the current parameter value while editing. |
+
+**Proposed voice behavior.** One chip provides three voices and one filter. Start with matching settings for chords. Each row edits a specific physical voice, so successive notes can sound different after editing. Allocate the lowest free voice first and steal the oldest held note when all are busy. Show which row received each note. Store all three rows in each patch.
+
+**On-screen keyboard (user, 2026-12-12).** A strip of keys, C1 to C8, under the filter row, making the panel 480x422. Click or slide to play one note at a time; keys light in the color of the voice playing them, for host notes too. Key presses travel as a bit mask in the monitor link and are played at block starts, so they need the same-process link the monitor needs.
+
+**Standalone player (user, 2026-12-12).** `crates/sid-standalone` builds `undead-sid`: the same editor in a window of its own, with a synth thread that reads the editor's values and keyboards as the plugin's processor does. It adds no dependency: audio is piped as raw mono float samples to `pw-cat`, `pacat` or `aplay`, whichever exists. So it is Linux-only, has no MIDI input, does not save its settings, is paced by the program's clock instead of the sound card's (drift can click after a long time), and its delay is set by the player program. It started and ran for 3 s on Linux x64; nobody has played it yet. A real audio and MIDI backend (for example `cpal` and `midir`) would be new dependencies and would bring Windows and macOS: undecided, needs the user. It is not in any packaging script.
+
+**Computer keyboard (user, 2026-12-12).** With the editor focused (a click on the panel takes focus), the two-row tracker layout plays notes: Z S X D C V G B H N J M and on to slash from C3, Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P an octave higher; minus and equals move it an octave. Several keys sound together. Keys with Ctrl, Alt or the meta key, and every other key, go back to the host. Notes travel the same way as the on-screen keyboard's. Not yet tried in a host. Key codes come from `keyboard-types`, a direct dependency since 2026-12-12 (user-approved).
+
+**Factory patches (2026-12-12).** Nine patches in `crates/sid-vst3/src/patches.rs`, written for this project and not yet judged by ear. A patch sets the 26 voice and filter parameters and leaves chip model and output level alone. The footer's previous and next buttons load one as ordinary parameter edits through the host, so nothing new is saved: no patch number, no state format change. The name shown is derived: the patch last chosen, or whichever patch the values equal, with a mark when they differ. After reopening a project with edited values the name falls back to the first patch with the mark. Not done: a VST3 program list for the host's own preset menu, and patches in the build without the editor.
+
+**Modulation row in the editor (2026-12-12).** The panel has a MOD row under the filter with knobs for vibrato rate, depth and delay, pulse sweep rate and depth, arpeggio, arpeggio speed and pitch-bend range, and a FILTER switch in each voice row. That made it 480x422. The pitch wheel itself (ID 21) has no control on the panel. Not yet opened in a host.
+
+**Modulation, pitch bend and per-voice filter routing (2026-12-12).** Added in `sid-instrument` and exposed as 12 new parameters, 40 in all: pitch-bend range and the pitch wheel (IDs 20, 21), vibrato rate, depth and delay, pulse-width sweep rate and depth, arpeggio and arpeggio speed (30 to 36), and "To Filter" per voice (offset 7). Modulation is shared by the three voices, restarts with each note and steps 50 times a second. The wheel reaches the plugin through `IMidiMapping` as an ordinary parameter and is never restored from a saved state. Factory patches now set 36 parameters, modulation included, and fourteen that use it were added at the end, 23 patches in all (SWEEP LEAD, ARP MINOR, ARP MAJOR, SOLO SAW, PWM PAD, FAT BASS, OCTAVE BASS, FIFTH DRONE, SLOW ARP MINOR, SLOW ARP MAJOR, WOBBLE FLUTE, SIREN, CHORD PLUCK, MOVING COLORS). None has been judged by ear. Builds; the new unit tests compile but have not been run, and nothing was tested in a host. Not done: the editor panel has no controls for the new parameters, so they are reachable only through the host's generic controls and automation. Not done: waveform sequences per tick (drums), deferred with the step-table idea below.
+
+**Scope for later.** Defer a full preset browser, tune import, additional plugin formats and multi-chip layering. Keep the first preset selector limited to bundled patches, including Night Drive.
+
+## Milestones
+
+### 1. Prove the installation path
+
+- [ ] Inspect the wrapper's full dependency tree with Cargo and record the cost and license of each dependency, transitive ones included. Pin the reviewed versions. Settle the open points under "Licensing".
+  - Done: `vst3` and its one transitive crate reviewed and pinned (`=0.3.0`), SDK version confirmed, notices file written. See [dependencies.md](dependencies.md).
+  - Done: `Cargo.lock` created by the first build; it matches the record. Commit it.
+  - Left: review the editor tree (`scripts/dep-review.sh --editor`).
+- [ ] Build a minimal VST3 instrument with a stable plugin ID and one audible test note.
+  - Written and compiling on Linux x64: `crates/sid-vst3`. The note is a triangle test tone, not the chip, so this milestone does not depend on `undead-sid`. Its unit tests have not been run.
+  - Host test 2026-12-12: REAPER 7.86 on Linux x64 (Manjaro) found the bundle in `~/.vst3/` after a rescan and played the tone from the virtual MIDI keyboard. The module was copied by hand, not installed from a downloaded archive, so it does not meet the pass criterion yet. `scripts/package-linux.sh` has since produced an archive whose module is byte-identical to the one tested.
+  - The class IDs in `processor.rs` and `controller.rs` become permanent with the first published build.
+- [ ] Package it for each target below. Download each archive through a browser on a clean test system and verify that a DAW discovers it.
+  - Scripts: `scripts/package-linux.sh`, `package-macos.sh`, `package-windows.ps1`. Only the Linux bundling step has been run. The user guide shipped in each archive is `docs/INSTALL.md`.
+- [ ] Test macOS approval before investing in the full instrument. Record the OS, host version, prompts and rescan steps.
+
+**Pass when** a tester can play the note from the downloaded bundle using documented steps without developer tools. Mark any target that fails as experimental.
+
+### 2. Build the playable instrument
+
+- [ ] Map note pitch to SID frequency and note on/off to gate changes. Handle repeated notes, voice stealing and all-notes-off.
+  - Written in `sid-instrument` (`undead-sid`). Pitch is a table, not `powf`. A repeated note retriggers its voice; allocation is lowest free voice, then the longest-held note. A scripted render (`render_chord` example) shows the chord, the steal and the release on both chips. Velocity is ignored.
+  - All-notes-off exists in the instrument and runs on deactivation. MIDI CC 123 from the host is not mapped yet.
+- [ ] Expose 6581/8580 selection, waveform, pulse width, ADSR, filter mode, cutoff, resonance and output level.
+  - Done as 28 parameters in `crates/sid-vst3/src/params.rs`, per voice row as in "Editor design", plus tuning. IDs are provisional until milestone 3. With no filter mode on, the voices bypass the filter; with any on, all three go through it. Output level is a gain after the chip, because the volume register moves the 6581's mixer DC.
+- [ ] Convert host sample offsets to chip cycles without accumulating rounding drift. Render through SidRunner and the C64 output path.
+  - Done by construction: the processor renders up to each event's sample offset and the instrument writes at the cycle the runner has reached, which the runner derives from the sample count in integers.
+- [ ] Preallocate the register queue and scratch buffers. Define bounded overflow handling that prevents stuck notes. Keep allocation, locks and file access out of audio processing.
+  - Done by design: the instrument diffs wanted registers against written ones, so one render enqueues at most `MAX_WRITES_PER_RENDER` writes whatever the event density, and the queue is reserved for twice that. Nothing can overflow. Scratch is a stack array. Not yet checked with an allocation detector.
+- The five unit tests in `sid-instrument` passed on 2026-12-12 (Linux x64): pitch table, silence before and after a note on both chips, chord and steal order, block-size independence across five block sizes with patch, model, level and reset changes. The queue-bound test only exercises the worst case; it does not measure allocation.
+
+**Pass when** a three-note chord plays, a fourth note steals a voice predictably, and all voices release. Compare identical event sequences across buffer sizes and check for audio-thread allocation under dense automation.
+
+### 3. Make DAW projects reliable
+
+- [ ] Assign stable parameter IDs, labels, units and defaults. Apply automation at the requested sample offsets.
+  - The table is `crates/sid-vst3/src/params.rs`: 28 parameters, whole-number plain values, envelope rates shown as datasheet times. The IDs are final in intent and freeze with the first published build. Automation points apply as steps at their offsets (see "Open questions").
+- [ ] Save a versioned patch in the DAW project. Handle truncated or unsupported state safely.
+  - Written: `crates/sid-vst3/src/state.rs` documents the format (magic, version 1, plain values keyed by parameter ID). A truncated, foreign or newer state is rejected whole and the instance keeps its settings. Unknown IDs are skipped and missing ones default, so adding a parameter needs no new version.
+  - `getState` and `setState` never touch the audio engine: they go through atomics that `process` reads, because hosts call them while audio runs.
+  - Unit tests for the table and the format are written and compile. They have not been run. Not yet tried in a host.
+- [ ] Test project reopening, offline bounce, transport resets and multiple instances.
+- [ ] Run the VST3 validator and test at 44.1, 48 and 96 kHz with small, large and changing buffer sizes.
+
+**Pass when** the saved sound and automation survive reopening and each instance retains its own settings.
+
+### 4. Implement the optional pixel editor
+
+- [ ] Start from the [baseview parented-window example](https://github.com/RustAudio/baseview/blob/a6fd6fffdad08ccdfa7a196adfafcaebc6f0c994/examples/open_parented/src/main.rs). Attach a child view to the DAW, draw one knob with softbuffer and verify dragging, closing and reopening before building the full panel.
+  - Done 2026-12-12: the one-knob window worked in REAPER 7.86 on Linux x64 (user test). The full panel followed.
+  - Gestures are queued by the window and handed to the host on its main thread: on Linux by a timer on the host's `IRunLoop`, on Windows and macOS directly from the window's wake-up call (those two paths are untested). If a Linux host gives no `IRunLoop`, gestures are only delivered when the editor closes.
+  - The window opens at 480x422 device pixels and is resizable (2026-12-12): the host may give it any size from a third to 4x and the panel is scaled to fit and centered, so the host never scrolls it (user, 2026-12-12). Nothing picks a larger starting size on a high-DPI display, and the size is not saved with the project.
+- [ ] Implement clipped lines, rectangles, circles, arcs, bitmap text and icons in `sid-draw`. Test reference images at multiple scales. Use the same coordinate transforms for painting and hit testing.
+  - Written: `crates/sid-draw` (no dependencies). Everything is drawn in whole logical pixels through `Scale`, which also provides the inverse for hit testing. The 5x7 font was drawn for this project.
+  - Its tests compile but have not been run. The reference images in them were written by hand, so expect some to need correcting on the first run.
+- [ ] Implement vertical drag, Shift for fine adjustment, double-click reset and keyboard focus. Send begin, perform and end gestures to the host. End gestures on focus loss and reflect host automation without feedback loops.
+  - Written in `crates/sid-editor/src/window.rs` for every parameter on the panel: knobs drag, radio buttons (waveform, chip model) and toggles (filter modes) are one-click gestures, values snap to parameter steps. The full panel has not been opened in a host yet.
+  - Keyboard: the editor takes focus on a click and plays notes from the computer keys (see "Computer keyboard"). There is no keyboard control of the knobs.
+- The full panel (`crates/sid-editor/src/panel.rs`) has every region of "Editor design" plus the keyboard strip. `cargo run -p sid-editor --example render_panel -- out.png 150` renders it without a window.
+- [ ] Transfer waveform and envelope data through bounded preallocated buffers. Drop stale display frames if the UI falls behind. Keep all drawing and window calls off the audio thread.
+  - Works in REAPER 7.86 on Linux x64 (user test, 2026-12-12), together with the resizable window, the scale-to-fit panel and the on-screen keyboard: `sid_editor::monitor::Monitor` is one preallocated ring of atomics. The audio thread stores rendered samples (thinned to about 48 kHz) and the three envelope levels; the window reads the newest 2048 at 30 FPS, starts the scope at an upward crossing and redraws only when the picture differs. Stale samples are overwritten, never queued.
+  - The controller learns where the monitor is from one host message sent when the host connects processor and controller (`crates/sid-vst3/src/link.rs`). It carries an address and is accepted only within the same process. A host that never connects the two, or separates them, gets an empty monitor.
+  - Envelope levels come from a new read-only accessor, `Sid::envelope(voice)` in `sid-core`, passed on by `Instrument::envelope`.
+  - Knob grabbing (2026-12-12, after knobs sometimes failed to follow in REAPER but not in the standalone): losing keyboard focus no longer ends a drag while the mouse button is down (cause inferred, not reproduced); a knob is grabbed by its label too; a knob with few steps turns at 8 pixels a step instead of spreading its range over 200. This narrows the plan's "end gestures on focus loss" to focus lost with no button held.
+- [ ] Cache the static panel. Redraw controls on change and cap animated displays at 30 FPS. Stop display updates when closed.
+  - Written: the static layer is drawn once per window size and copied each frame; a 30 FPS window timer redraws only when a digest of the values and the active control changes; the timer dies with the window. All controls are redrawn on any change, not only the changed one.
+- [ ] Test fractional scaling, moving between displays, repeated editor attachment, simultaneous instances and DAW keyboard shortcuts. Check linked system libraries and compare release size with the editor disabled.
+
+**Pass when** a recorded knob gesture plays back correctly, the editor stays aligned at 100%, 150% and 200% scaling, and identical MIDI and automation produce identical audio with the editor open, closed or compiled out.
+
+### 5. Ship and verify
+
+| Target | Archive | Copy the entire UndeadSID.vst3 bundle to |
+| --- | --- | --- |
+| Windows x64 | UndeadSID-Windows-x64.zip | `C:\Program Files\Common Files\VST3\` (may require administrator approval) |
+| macOS Intel and Apple Silicon | UndeadSID-macOS-universal.zip | `~/Library/Audio/Plug-Ins/VST3/` |
+| Linux x64 | UndeadSID-Linux-x64.tar.gz | `~/.vst3/` |
+
+- [ ] Automate native builds, tests and packaging. Include the license, third-party notices, checksums and a short installation guide.
+- [ ] Test at least one VST3 host on each supported target. Confirm generic controls are accessible. Record the versions tested.
+- [ ] Verify that the default archive works without a separate graphics runtime or font install. Verify first install, replacement during an upgrade and removal. Reopen an existing project after upgrading.
+- [ ] Publish source and versioned archives together once the checks pass.
+
+### macOS release decision
+
+Start with a locally verifiable ad-hoc signature on the final universal build. A browser download can still trigger Gatekeeper. Document the supported Privacy & Security approval flow and how to rescan a failed plugin. Avoid requiring Terminal commands or disabling system protections.
+
+If ordinary approval consistently fails, label the build experimental and prioritize Developer ID signing and notarization for a public Mac release. Keep manual ZIP installation either way. A signed installer is optional.
+
+## Open questions
+
+- Whether the plugin's patch reuses, replaces or ignores the per-note register programs in
+  `undead-sid`'s `crates/sid-player/src/patch.rs` and `extract.rs`. Decided for now
+  (user, 2026-12-12): separate. `sid_instrument::Patch` has knob-style modulation
+  (vibrato, pulse-width sweep, arpeggio). Revisit if an optional per-tick step table is
+  added for drums and waveform sequences.
+- Automation points are applied as steps at their sample offsets, not interpolated between
+  points. Every parameter is a register step, so interpolation would only add steps
+  between points. Decide in milestone 3 whether that is enough.
+- Only the pitch wheel is mapped through `IMidiMapping`, so CC 123 all-notes-off and the
+  sustain pedal do nothing. Decide whether milestone 3 covers it.
+- A VST3 program list (the host's own preset menu) is not started. Factory patches exist only in the editor.
+- Switching the chip model restarts the envelopes of held notes, because only the active
+  chip is clocked. Decide whether that is acceptable.
+- The repository is `https://github.com/wistrand/undead-sid-vst3` and `docs/` is served as GitHub Pages at `https://wistrand.github.io/undead-sid-vst3/` (user, 2026-12-12). Pages has to be switched on for the `docs/` folder in the repository settings once it exists.
+- The vendor string (`UndeadSID`), the factory URL and the macOS bundle identifier
+  (`io.github.wistrand.undeadsid`) were chosen without the user. Confirm them before the
+  first published build; hosts group and cache plugins by them.
+- `baseview` has no stable release line (inferred from the commit-pinned example link
+  above). Decide in milestone 4 whether to pin a commit or a published version.
+- High-DPI: who decides the editor's scale. `baseview` reads `Xft.dpi` on X11, VST3 hosts
+  may announce a scale through `IPlugViewContentScaleSupport`, and `getSize` is asked
+  before the window exists. Not designed yet.
+- The editor's window code holds no state borrowed while it calls the host or takes focus, because Windows and macOS deliver such calls back at once. That and the direct gesture path are reasoned, not tested: neither platform has built this code, and `view.rs` names `Steinberg::Linux` types on every target, which may not compile there (unverified).
+- The packaging scripts build only the plugin. An archive made now contains the editor without its crates' notices: do not distribute one.
+- `THIRD-PARTY-NOTICES.md` does not yet cover the editor's crates. Write it from
+  `Cargo.lock` before any archive with the editor is distributed.
+- NTSC. The chip repository supports PAL only, so the footer shows a fixed PAL label.
+
+## References
+
+- [undead-sid source](https://github.com/wistrand/undead-sid)
+- [Steinberg bundle layout](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/Locations%2BFormat/Plugin%2BFormat.html) and [plugin locations](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/Locations%2BFormat/Plugin%2BLocations.html)
+- [Apple guidance on notarizing plugins](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and [Gatekeeper approval](https://developer.apple.com/news/?id=saqachfa)

@@ -1,0 +1,361 @@
+//! The parameter table: IDs, ranges, labels and how each value lands in the instrument.
+//!
+//! Every parameter is a whole number in its plain form, so a host value maps to exactly
+//! one register setting. Saved state stores those plain numbers by ID (`state.rs`).
+//!
+//! Never change an ID, or what a plain value means, once a build has been published: DAW
+//! projects and their automation depend on both. New parameters take new IDs.
+
+use sid_instrument::{Arp, ChipModel, Patch, Waveform, VOICES};
+
+pub const MODEL: u32 = 0;
+pub const LEVEL: u32 = 1;
+pub const CUTOFF: u32 = 10;
+pub const RESONANCE: u32 = 11;
+pub const LOW_PASS: u32 = 12;
+pub const BAND_PASS: u32 = 13;
+pub const HIGH_PASS: u32 = 14;
+pub const BEND_RANGE: u32 = 20;
+/// The pitch wheel, as a parameter: VST3 delivers it through `IMidiMapping`
+/// (`controller.rs`). It is not part of a sound: saved states never restore it.
+pub const PITCH_BEND: u32 = 21;
+pub const VIBRATO_RATE: u32 = 30;
+pub const VIBRATO_DEPTH: u32 = 31;
+pub const VIBRATO_DELAY: u32 = 32;
+pub const SWEEP_RATE: u32 = 33;
+pub const SWEEP_DEPTH: u32 = 34;
+pub const ARP: u32 = 35;
+pub const ARP_SPEED: u32 = 36;
+/// Voice parameters are `VOICE_BASE * (voice + 1) + offset`.
+pub const VOICE_BASE: u32 = 100;
+pub const V_WAVE: u32 = 0;
+pub const V_TUNE: u32 = 1;
+pub const V_WIDTH: u32 = 2;
+pub const V_ATTACK: u32 = 3;
+pub const V_DECAY: u32 = 4;
+pub const V_SUSTAIN: u32 = 5;
+pub const V_RELEASE: u32 = 6;
+pub const V_FILTER: u32 = 7;
+
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Number,
+    Toggle,
+    /// A list the host may show as a menu.
+    Choice(&'static [&'static str]),
+    /// A number shown as a fixed text per value (envelope times).
+    Labeled(&'static [&'static str]),
+}
+
+pub struct ParamDef {
+    pub id: u32,
+    pub title: &'static str,
+    pub short: &'static str,
+    pub units: &'static str,
+    pub min: i32,
+    pub max: i32,
+    pub default: i32,
+    pub kind: Kind,
+}
+
+const MODELS: &[&str] = &["6581", "8580"];
+const WAVES: &[&str] = &["Triangle", "Saw", "Pulse", "Noise"];
+const ARPS: &[&str] = &["Off", "Octave", "Fifth", "Major", "Minor", "Major + Octave", "Minor + Octave"];
+/// Datasheet envelope times per rate nibble.
+const ATTACK_TIMES: &[&str] = &[
+    "2 ms", "8 ms", "16 ms", "24 ms", "38 ms", "56 ms", "68 ms", "80 ms", "100 ms", "250 ms", "500 ms", "800 ms", "1 s", "3 s", "5 s", "8 s",
+];
+const DECAY_TIMES: &[&str] = &[
+    "6 ms", "24 ms", "48 ms", "72 ms", "114 ms", "168 ms", "204 ms", "240 ms", "300 ms", "750 ms", "1.5 s", "2.4 s", "3 s", "9 s", "15 s", "24 s",
+];
+
+const fn number(id: u32, title: &'static str, short: &'static str, units: &'static str, min: i32, max: i32, default: i32) -> ParamDef {
+    ParamDef { id, title, short, units, min, max, default, kind: Kind::Number }
+}
+
+const fn time(id: u32, title: &'static str, short: &'static str, names: &'static [&'static str], default: i32) -> ParamDef {
+    ParamDef { id, title, short, units: "", min: 0, max: 15, default, kind: Kind::Labeled(names) }
+}
+
+const fn toggle(id: u32, title: &'static str, short: &'static str) -> ParamDef {
+    ParamDef { id, title, short, units: "", min: 0, max: 1, default: 0, kind: Kind::Toggle }
+}
+
+macro_rules! voice {
+    ($n:literal, $voice:expr) => {
+        [
+            ParamDef {
+                id: VOICE_BASE * ($voice + 1) + V_WAVE,
+                title: concat!("V", $n, " Waveform"),
+                short: concat!("V", $n, " Wave"),
+                units: "",
+                min: 0,
+                max: 3,
+                default: 2,
+                kind: Kind::Choice(WAVES),
+            },
+            number(VOICE_BASE * ($voice + 1) + V_TUNE, concat!("V", $n, " Tune"), concat!("V", $n, " Tune"), "st", -24, 24, 0),
+            number(VOICE_BASE * ($voice + 1) + V_WIDTH, concat!("V", $n, " Pulse Width"), concat!("V", $n, " PW"), "", 0, 4095, 2048),
+            time(VOICE_BASE * ($voice + 1) + V_ATTACK, concat!("V", $n, " Attack"), concat!("V", $n, " A"), ATTACK_TIMES, 1),
+            time(VOICE_BASE * ($voice + 1) + V_DECAY, concat!("V", $n, " Decay"), concat!("V", $n, " D"), DECAY_TIMES, 6),
+            number(VOICE_BASE * ($voice + 1) + V_SUSTAIN, concat!("V", $n, " Sustain"), concat!("V", $n, " S"), "", 0, 15, 10),
+            time(VOICE_BASE * ($voice + 1) + V_RELEASE, concat!("V", $n, " Release"), concat!("V", $n, " R"), DECAY_TIMES, 6),
+            ParamDef {
+                id: VOICE_BASE * ($voice + 1) + V_FILTER,
+                title: concat!("V", $n, " To Filter"),
+                short: concat!("V", $n, " Filt"),
+                units: "",
+                min: 0,
+                max: 1,
+                default: 1,
+                kind: Kind::Toggle,
+            },
+        ]
+    };
+}
+
+const GLOBAL_COUNT: usize = 16;
+const VOICE_COUNT: usize = 8;
+
+const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
+    ParamDef { id: MODEL, title: "Chip Model", short: "Model", units: "", min: 0, max: 1, default: 0, kind: Kind::Choice(MODELS) },
+    number(LEVEL, "Output Level", "Level", "%", 0, 100, 70),
+    number(CUTOFF, "Filter Cutoff", "Cutoff", "", 0, 2047, 1024),
+    number(RESONANCE, "Filter Resonance", "Res", "", 0, 15, 0),
+    toggle(LOW_PASS, "Low-pass", "LP"),
+    toggle(BAND_PASS, "Band-pass", "BP"),
+    toggle(HIGH_PASS, "High-pass", "HP"),
+    number(BEND_RANGE, "Pitch Bend Range", "Bend Rng", "st", 0, 24, 2),
+    number(PITCH_BEND, "Pitch Bend", "Bend", "", -8192, 8191, 0),
+    // Modulation steps 50 times a second. Rate or depth 0 turns a part off.
+    number(VIBRATO_RATE, "Vibrato Rate", "Vib Rate", "", 0, 15, 0),
+    number(VIBRATO_DEPTH, "Vibrato Depth", "Vib Depth", "", 0, 15, 0),
+    number(VIBRATO_DELAY, "Vibrato Delay", "Vib Delay", "", 0, 15, 0),
+    number(SWEEP_RATE, "Pulse Sweep Rate", "PWM Rate", "", 0, 15, 0),
+    number(SWEEP_DEPTH, "Pulse Sweep Depth", "PWM Depth", "", 0, 15, 0),
+    ParamDef { id: ARP, title: "Arpeggio", short: "Arp", units: "", min: 0, max: 6, default: 0, kind: Kind::Choice(ARPS) },
+    number(ARP_SPEED, "Arpeggio Speed", "Arp Speed", "ticks", 1, 16, 2),
+];
+const VOICE_1: [ParamDef; VOICE_COUNT] = voice!("1", 0);
+const VOICE_2: [ParamDef; VOICE_COUNT] = voice!("2", 1);
+const VOICE_3: [ParamDef; VOICE_COUNT] = voice!("3", 2);
+
+pub const COUNT: usize = GLOBAL_COUNT + VOICE_COUNT * VOICES;
+
+/// The parameter at a host index: globals first, then the three voice rows. A host
+/// addresses parameters by ID, never by index, so new ones may be added anywhere here.
+pub fn def(index: usize) -> Option<&'static ParamDef> {
+    if index < GLOBAL_COUNT {
+        return GLOBALS.get(index);
+    }
+    let index = index - GLOBAL_COUNT;
+    match index / VOICE_COUNT {
+        0 => VOICE_1.get(index % VOICE_COUNT),
+        1 => VOICE_2.get(index % VOICE_COUNT),
+        2 => VOICE_3.get(index % VOICE_COUNT),
+        _ => None,
+    }
+}
+
+pub fn index_of(id: u32) -> Option<usize> {
+    (0..COUNT).find(|&i| def(i).is_some_and(|d| d.id == id))
+}
+
+impl ParamDef {
+    pub fn steps(&self) -> i32 {
+        self.max - self.min
+    }
+
+    pub fn to_plain(&self, normalized: f64) -> i32 {
+        let normalized = if normalized.is_nan() { 0.0 } else { normalized.clamp(0.0, 1.0) };
+        self.min + (normalized * self.steps() as f64 + 0.5).floor() as i32
+    }
+
+    pub fn to_normalized(&self, plain: i32) -> f64 {
+        (plain.clamp(self.min, self.max) - self.min) as f64 / self.steps() as f64
+    }
+
+    pub fn default_normalized(&self) -> f64 {
+        self.to_normalized(self.default)
+    }
+
+    /// The text a host shows for a value.
+    pub fn display(&self, normalized: f64) -> String {
+        let plain = self.to_plain(normalized);
+        match self.kind {
+            Kind::Number => plain.to_string(),
+            Kind::Toggle => if plain != 0 { "On" } else { "Off" }.to_string(),
+            Kind::Choice(names) | Kind::Labeled(names) => names[(plain - self.min) as usize].to_string(),
+        }
+    }
+
+    /// The value for text a user typed, if it names one.
+    pub fn parse(&self, text: &str) -> Option<f64> {
+        let text = text.trim();
+        let plain = match self.kind {
+            Kind::Choice(names) | Kind::Labeled(names) => names.iter().position(|n| n.eq_ignore_ascii_case(text)).map(|i| i as i32 + self.min),
+            Kind::Toggle if text.eq_ignore_ascii_case("on") => Some(1),
+            Kind::Toggle if text.eq_ignore_ascii_case("off") => Some(0),
+            _ => None,
+        }
+        .or_else(|| text.parse::<f64>().ok().map(|v| v.round() as i32))?;
+        Some(self.to_normalized(plain))
+    }
+}
+
+/// Every parameter's default plain value, by index.
+pub fn default_plain() -> [i32; COUNT] {
+    std::array::from_fn(|index| def(index).map_or(0, |d| d.default))
+}
+
+/// What the parameters add up to: the plain values and the instrument state they mean.
+#[derive(Clone, Copy)]
+pub struct Settings {
+    plain: [i32; COUNT],
+    pub model: ChipModel,
+    pub level: f32,
+    pub patch: Patch,
+    /// Pitch wheel position, -8192..=8191.
+    pub bend: i32,
+}
+
+impl Settings {
+    /// The state with every parameter at its default.
+    pub fn new() -> Settings {
+        Settings::from_plain(&default_plain())
+    }
+
+    pub fn from_plain(plain: &[i32; COUNT]) -> Settings {
+        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0 };
+        for (index, value) in plain.iter().enumerate() {
+            settings.set_plain(index, *value);
+        }
+        settings
+    }
+
+    pub fn plain(&self) -> &[i32; COUNT] {
+        &self.plain
+    }
+
+    /// Applies a normalized host value. Returns the parameter index and the plain value
+    /// it became, or None for an unknown ID. No allocation.
+    pub fn apply(&mut self, id: u32, normalized: f64) -> Option<(usize, i32)> {
+        let index = index_of(id)?;
+        let plain = def(index)?.to_plain(normalized);
+        self.set_plain(index, plain);
+        Some((index, plain))
+    }
+
+    /// Sets a parameter by index to a plain value, clamped to its range. No allocation.
+    pub fn set_plain(&mut self, index: usize, plain: i32) {
+        let Some(def) = def(index) else {
+            return;
+        };
+        let plain = plain.clamp(def.min, def.max);
+        self.plain[index] = plain;
+        match def.id {
+            MODEL => self.model = if plain == 0 { ChipModel::Mos6581 } else { ChipModel::Mos8580 },
+            LEVEL => self.level = plain as f32 / 100.0,
+            CUTOFF => self.patch.cutoff = plain as u16,
+            RESONANCE => self.patch.resonance = plain as u8,
+            LOW_PASS => self.patch.low_pass = plain != 0,
+            BAND_PASS => self.patch.band_pass = plain != 0,
+            HIGH_PASS => self.patch.high_pass = plain != 0,
+            BEND_RANGE => self.patch.bend_range = plain as u8,
+            PITCH_BEND => self.bend = plain,
+            VIBRATO_RATE => self.patch.modulation.vibrato_rate = plain as u8,
+            VIBRATO_DEPTH => self.patch.modulation.vibrato_depth = plain as u8,
+            VIBRATO_DELAY => self.patch.modulation.vibrato_delay = plain as u8,
+            SWEEP_RATE => self.patch.modulation.sweep_rate = plain as u8,
+            SWEEP_DEPTH => self.patch.modulation.sweep_depth = plain as u8,
+            ARP => {
+                self.patch.modulation.arp = match plain {
+                    1 => Arp::Octave,
+                    2 => Arp::Fifth,
+                    3 => Arp::Major,
+                    4 => Arp::Minor,
+                    5 => Arp::MajorOctave,
+                    6 => Arp::MinorOctave,
+                    _ => Arp::Off,
+                }
+            }
+            ARP_SPEED => self.patch.modulation.arp_speed = plain as u8,
+            id => {
+                let voice = &mut self.patch.voices[(id / VOICE_BASE - 1) as usize];
+                match id % VOICE_BASE {
+                    V_WAVE => {
+                        voice.waveform = match plain {
+                            0 => Waveform::Triangle,
+                            1 => Waveform::Saw,
+                            2 => Waveform::Pulse,
+                            _ => Waveform::Noise,
+                        }
+                    }
+                    V_TUNE => voice.tune = plain as i8,
+                    V_WIDTH => voice.pulse_width = plain as u16,
+                    V_ATTACK => voice.attack = plain as u8,
+                    V_DECAY => voice.decay = plain as u8,
+                    V_SUSTAIN => voice.sustain = plain as u8,
+                    V_RELEASE => voice.release = plain as u8,
+                    _ => voice.filtered = plain != 0,
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_indexable() {
+        for index in 0..COUNT {
+            let def = def(index).expect("every index has a parameter");
+            assert_eq!(index_of(def.id), Some(index), "{}", def.title);
+            assert!(def.min < def.max && (def.min..=def.max).contains(&def.default), "{}", def.title);
+            if let Kind::Choice(names) | Kind::Labeled(names) = def.kind {
+                assert_eq!(names.len() as i32, def.steps() + 1, "{}", def.title);
+            }
+        }
+        assert!(def(COUNT).is_none());
+    }
+
+    #[test]
+    fn every_plain_value_survives_normalization_and_text() {
+        for index in 0..COUNT {
+            let def = def(index).unwrap();
+            for plain in def.min..=def.max {
+                let normalized = def.to_normalized(plain);
+                assert_eq!(def.to_plain(normalized), plain, "{}", def.title);
+                assert_eq!(def.parse(&def.display(normalized)), Some(normalized), "{} {}", def.title, plain);
+            }
+        }
+    }
+
+    #[test]
+    fn settings_follow_the_parameters() {
+        let mut settings = Settings::new();
+        assert_eq!(settings.patch, Patch::default());
+        assert!((settings.level - 0.7).abs() < 1e-6);
+        settings.apply(MODEL, 1.0);
+        settings.apply(VOICE_BASE * 2 + V_TUNE, 0.0);
+        settings.apply(VOICE_BASE * 3 + V_WAVE, 1.0);
+        settings.apply(HIGH_PASS, 1.0);
+        assert_eq!(settings.model, ChipModel::Mos8580);
+        assert_eq!(settings.patch.voices[1].tune, -24);
+        assert_eq!(settings.patch.voices[2].waveform, Waveform::Noise);
+        assert!(settings.patch.high_pass);
+        settings.apply(VOICE_BASE + V_FILTER, 0.0);
+        settings.apply(ARP, 1.0);
+        settings.apply(PITCH_BEND, 0.0);
+        assert!(!settings.patch.voices[0].filtered && settings.patch.voices[1].filtered);
+        assert_eq!(settings.patch.modulation.arp, Arp::MinorOctave);
+        assert_eq!(settings.bend, -8192);
+        assert!(settings.apply(9999, 0.5).is_none());
+        // Rebuilding from the plain values gives the same state.
+        let rebuilt = Settings::from_plain(settings.plain());
+        assert_eq!(rebuilt.patch, settings.patch);
+        assert_eq!(rebuilt.model, settings.model);
+    }
+}

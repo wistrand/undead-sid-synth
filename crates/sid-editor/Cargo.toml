@@ -1,0 +1,23 @@
+[package]
+name = "sid-editor"
+description = "UndeadSID editor: child window, input, scaling and framebuffer presentation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Reviewed in agent_docs/dependencies.md. Change nothing here without updating it.
+[dependencies]
+sid-draw = { path = "../sid-draw" }
+# No release line: pinned to the commit the plan links.
+baseview = { git = "https://github.com/RustAudio/baseview", rev = "a6fd6fffdad08ccdfa7a196adfafcaebc6f0c994" }
+# X11 only on Linux: a plugin child window has no use for the Wayland and KMS backends,
+# which are half of the default Linux dependency tree.
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen"] }
+# Only to hand the host's window to baseview, which does not re-export it. Approved as the
+# fourth direct dependency (user, 2026-12-12).
+raw-window-handle = "0.6.2"
+# Only to name the key codes in baseview's key events, which it does not re-export. Must
+# stay the version baseview uses. Approved as the fifth direct dependency (user, 2026-12-12).
+keyboard-types = "0.8.3"

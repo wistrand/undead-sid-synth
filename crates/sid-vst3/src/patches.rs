@@ -1,0 +1,148 @@
+//! Factory patches, written for this project. Never add a patch taken from a tune.
+//!
+//! A patch sets the three voice rows, the filter and the modulation. It leaves the chip
+//! model, the output level and the pitch-bend range alone, so stepping through patches
+//! never changes revision, loudness or how the wheel feels. Selecting one is nothing but
+//! 36 ordinary parameter edits: the host records and saves them like any others, and no
+//! patch number is stored anywhere.
+//!
+//! Never reorder or rename the entries of a published build without telling the user.
+
+use crate::params::{self, VOICE_BASE};
+
+/// Waveform plain values.
+const TRI: i32 = 0;
+const SAW: i32 = 1;
+const PULSE: i32 = 2;
+const NOISE: i32 = 3;
+
+pub struct Factory {
+    pub name: &'static str,
+    /// Per voice: waveform, tune, pulse width, attack, decay, sustain, release.
+    pub voices: [[i32; 7]; 3],
+    /// Cutoff, resonance, low-pass, band-pass, high-pass.
+    pub filter: [i32; 5],
+    /// Vibrato rate, depth, delay; pulse sweep rate, depth; arpeggio, arpeggio speed.
+    pub modulation: [i32; 7],
+}
+
+/// No modulation: the parameter defaults.
+const STILL: [i32; 7] = [0, 0, 0, 0, 0, 0, 2];
+/// Arpeggio plain values.
+const ARP_OCTAVE: i32 = 1;
+const ARP_FIFTH: i32 = 2;
+const ARP_MAJOR: i32 = 3;
+const ARP_MINOR: i32 = 4;
+const ARP_MAJOR_OCTAVE: i32 = 5;
+const ARP_MINOR_OCTAVE: i32 = 6;
+
+/// All three voices alike, so chords sound even.
+const fn even(name: &'static str, voice: [i32; 7], filter: [i32; 5]) -> Factory {
+    moving(name, voice, filter, STILL)
+}
+
+const fn moving(name: &'static str, voice: [i32; 7], filter: [i32; 5], modulation: [i32; 7]) -> Factory {
+    Factory { name, voices: [voice, voice, voice], filter, modulation }
+}
+
+const OPEN: [i32; 5] = [1024, 0, 0, 0, 0];
+
+pub const FACTORY: &[Factory] = &[
+    // The parameter defaults.
+    even("INIT", [PULSE, 0, 2048, 1, 6, 10, 6], OPEN),
+    even("NIGHT DRIVE", [PULSE, 0, 1200, 0, 8, 9, 9], [900, 8, 1, 0, 0]),
+    even("GLASS PAD", [TRI, 0, 2048, 9, 10, 12, 11], OPEN),
+    even("SAW STRINGS", [SAW, 0, 2048, 8, 9, 11, 10], [1300, 3, 1, 0, 0]),
+    even("THIN REED", [PULSE, 0, 400, 2, 6, 11, 5], [1100, 6, 0, 1, 0]),
+    even("PLUCK", [PULSE, 0, 2048, 0, 7, 0, 7], [1000, 5, 1, 0, 0]),
+    even("DEEP BASS", [PULSE, -12, 2048, 0, 8, 6, 4], [500, 9, 1, 0, 0]),
+    even("NOISE HIT", [NOISE, 0, 2048, 0, 5, 0, 5], [600, 0, 0, 0, 1]),
+    // One color per voice: successive notes rotate through them.
+    Factory {
+        name: "THREE COLORS",
+        voices: [[TRI, 0, 2048, 1, 7, 10, 7], [SAW, 0, 2048, 1, 7, 10, 7], [PULSE, 0, 1000, 1, 7, 10, 7]],
+        filter: OPEN,
+        modulation: STILL,
+    },
+    // Added with the modulation parameters. A slow pulse-width sweep, the SID lead sound.
+    moving("SWEEP LEAD", [PULSE, 0, 2048, 0, 8, 11, 7], [1400, 4, 1, 0, 0], [6, 5, 4, 5, 10, 0, 2]),
+    // One key plays a whole chord, a step every tick.
+    moving("ARP MINOR", [PULSE, 0, 1400, 0, 7, 9, 6], OPEN, [0, 0, 0, 3, 6, ARP_MINOR, 1]),
+    moving("ARP MAJOR", [PULSE, 0, 1400, 0, 7, 9, 6], OPEN, [0, 0, 0, 3, 6, ARP_MAJOR, 1]),
+    moving("SOLO SAW", [SAW, 0, 2048, 1, 8, 11, 7], [1500, 5, 1, 0, 0], [7, 7, 5, 0, 0, 0, 2]),
+    // A wide, slow sweep under a soft attack: the moving pad.
+    moving("PWM PAD", [PULSE, 0, 2048, 9, 9, 12, 11], [1200, 2, 1, 0, 0], [0, 0, 0, 2, 13, 0, 2]),
+    // A fast shallow sweep thickens a filtered bass without sounding like a sweep.
+    moving("FAT BASS", [PULSE, -12, 1600, 0, 8, 8, 5], [650, 10, 1, 0, 0], [0, 0, 0, 11, 5, 0, 2]),
+    // Octave jumps every tick: the bubbling bass of many game tunes.
+    moving("OCTAVE BASS", [PULSE, -12, 1024, 0, 7, 7, 4], [800, 7, 1, 0, 0], [0, 0, 0, 4, 6, ARP_OCTAVE, 3]),
+    moving("FIFTH DRONE", [SAW, 0, 2048, 6, 9, 12, 10], [1000, 6, 0, 1, 0], [3, 3, 6, 0, 0, ARP_FIFTH, 8]),
+    // Slower steps are heard as notes, not as a chord.
+    moving("SLOW ARP MINOR", [TRI, 0, 2048, 0, 6, 8, 6], OPEN, [0, 0, 0, 0, 0, ARP_MINOR_OCTAVE, 6]),
+    moving("SLOW ARP MAJOR", [TRI, 0, 2048, 0, 6, 8, 6], OPEN, [0, 0, 0, 0, 0, ARP_MAJOR_OCTAVE, 6]),
+    moving("WOBBLE FLUTE", [TRI, 0, 2048, 4, 7, 12, 7], OPEN, [8, 5, 3, 0, 0, 0, 2]),
+    // Deep fast vibrato from the first tick.
+    moving("SIREN", [SAW, 0, 2048, 0, 6, 13, 6], [1600, 9, 0, 1, 0], [12, 15, 0, 0, 0, 0, 2]),
+    // A plucked chord: no sustain, so each key is one short broken chord.
+    moving("CHORD PLUCK", [PULSE, 0, 900, 0, 8, 0, 8], [1300, 4, 1, 0, 0], [0, 0, 0, 6, 4, ARP_MAJOR, 1]),
+    // Three colors again, now moving. The sweep is audible only on the two pulse voices;
+    // the third sounds an octave up.
+    Factory {
+        name: "MOVING COLORS",
+        voices: [[PULSE, 0, 1400, 1, 7, 10, 7], [SAW, 0, 2048, 1, 7, 10, 7], [PULSE, 12, 3000, 1, 7, 9, 7]],
+        filter: [1100, 5, 1, 0, 0],
+        modulation: [5, 4, 5, 4, 9, 0, 2],
+    },
+];
+
+impl Factory {
+    /// The patch as (parameter index, plain value) pairs.
+    pub fn plain(&self) -> impl Iterator<Item = (usize, i32)> + '_ {
+        let filter = [params::CUTOFF, params::RESONANCE, params::LOW_PASS, params::BAND_PASS, params::HIGH_PASS];
+        let modulation = [
+            params::VIBRATO_RATE,
+            params::VIBRATO_DEPTH,
+            params::VIBRATO_DELAY,
+            params::SWEEP_RATE,
+            params::SWEEP_DEPTH,
+            params::ARP,
+            params::ARP_SPEED,
+        ];
+        let voices = self.voices.iter().enumerate().flat_map(|(voice, values)| {
+            let base = VOICE_BASE * (voice as u32 + 1);
+            // Offsets 0..=6 are V_WAVE..=V_RELEASE, in the order of the array. Every
+            // factory patch sends all three voices through the filter.
+            values.iter().enumerate().map(move |(offset, value)| (base + offset as u32, *value)).chain([(base + params::V_FILTER, 1)])
+        });
+        filter
+            .into_iter()
+            .zip(self.filter)
+            .chain(modulation.into_iter().zip(self.modulation))
+            .chain(voices)
+            .filter_map(|(id, value)| Some((params::index_of(id)?, value)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_patch_sets_36_parameters_within_range() {
+        for patch in FACTORY {
+            let values: Vec<_> = patch.plain().collect();
+            assert_eq!(values.len(), 36, "{}", patch.name);
+            for (index, value) in values {
+                let def = params::def(index).unwrap();
+                assert!(value >= def.min && value <= def.max, "{} {}", patch.name, def.title);
+            }
+        }
+    }
+
+    #[test]
+    fn init_is_the_parameter_defaults() {
+        for (index, value) in FACTORY[0].plain() {
+            assert_eq!(value, params::def(index).unwrap().default);
+        }
+    }
+}

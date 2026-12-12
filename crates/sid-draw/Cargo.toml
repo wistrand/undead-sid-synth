@@ -1,0 +1,12 @@
+[package]
+name = "sid-draw"
+description = "Software pixel drawing into a caller-owned buffer, with an embedded bitmap font"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# No dependencies, by design: the editor's look must not depend on a system font or a
+# graphics runtime.
+[dependencies]

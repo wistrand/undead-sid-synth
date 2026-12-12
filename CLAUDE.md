@@ -1,0 +1,103 @@
+Guidance for agents working in this repo. Read this first, then the relevant file in
+`agent_docs/`.
+
+## What this is
+
+UndeadSID, a VST3 instrument plugin that plays the SID chip model from the sibling
+repository `undead-sid` (https://github.com/wistrand/undead-sid). This repository holds the
+host wrapper, the pixel editor and the packaging. The chip, the 6502 core and the player
+stay in `undead-sid` and are used as a pinned git dependency.
+
+Status: milestones 1 to 4 in progress, tested only in REAPER on Linux x64. `sid-vst3`
+plays the chip through `sid-instrument` with host parameters and saves its settings in the
+project. The editor has every control, a live monitor, a keyboard, factory patches and a
+resizable window. It needs the sibling checkout at `../undead-sid` to build (temporary
+path dependency, see the plan).
+
+```
+DAW host -> sid-vst3 (events, automation, state) -> sid-instrument (notes to register writes)
+         -> sid-core (chip + C64 output path) -> audio buffer
+sid-editor (window, input) -> sid-draw (pixels)        # optional, feature `gui`
+sid-standalone: the same editor and instrument without a host, audio piped to a player
+```
+
+## Layout
+
+| Path                     | Role                                                            |
+|--------------------------|-----------------------------------------------------------------|
+| `agent_docs/`            | the plan, the dependency record and the gotchas (linked below)  |
+| `crates/sid-vst3/`       | the plugin module: factory, processor, controller, parameters   |
+| `crates/sid-draw/`       | software drawing into a caller-owned pixel buffer, bitmap font  |
+| `crates/sid-editor/`     | the panel (layout, drawing, hit testing) and its window         |
+| `crates/sid-standalone/` | `undead-sid`: the editor as its own program (Linux, piped audio) |
+| `scripts/`               | user-run packaging per platform and the dependency listing      |
+| `docs/INSTALL.md`        | the user install guide shipped in every archive                 |
+| `docs/` (the rest)       | the project web page, in the style of the `undead-sid` pages    |
+
+## Commands
+
+The packaging and listing scripts are user-run.
+
+```bash
+cargo build --release -p sid-vst3                        # with the editor (feature gui, default)
+cargo build --release -p sid-vst3 --no-default-features  # host-generic controls only
+cargo run --release -p sid-standalone                    # the standalone player (Linux)
+scripts/package-linux.sh                                 # dist/UndeadSID-Linux-x64.tar.gz
+scripts/package-macos.sh                                 # on macOS, universal, ad-hoc signed
+scripts/package-windows.ps1                              # on Windows x64
+scripts/dep-review.sh [--editor]                         # crates and licenses per target
+```
+
+## Docs
+
+- [agent_docs/plan.md](agent_docs/plan.md): architecture, editor design, the five milestones and their pass criteria. Read "Licensing" before adding any dependency and "Open questions" before starting a milestone.
+- [agent_docs/dependencies.md](agent_docs/dependencies.md): every linked crate with version, license and cost. Update it with any `Cargo.toml` or `Cargo.lock` change.
+- [agent_docs/gotchas.md](agent_docs/gotchas.md): licensing, dependency and VST3 module traps. Skim before touching `Cargo.toml` or the entry points.
+
+## Related repositories
+
+| Repository   | Provides                                                            | Entry point     |
+|--------------|---------------------------------------------------------------------|-----------------|
+| `undead-sid` | `sid-core` (chip), `sid-player`, and the proposed `sid-instrument` | its `CLAUDE.md` |
+
+`undead-sid` owns the clean-room rules, the chip's determinism rule, and the `SidRunner`
+and snapshot contracts. They are not restated here: read its `CLAUDE.md` "Invariants"
+before changing how this plugin calls the chip, and tell the user before asking for a
+change to those contracts.
+
+## Invariants
+
+- Never run or read any existing SID emulator, here either. The clean-room rules of
+  `undead-sid` apply to everything that links its code.
+- Never add an external crate beyond the plan's dependency budget without the user. Every
+  dependency is reviewed for license and transitive tree before it is adopted.
+- Never use a GPL dependency. The license is Apache-2.0 (`LICENSE`).
+- Never allocate, lock or touch files on the audio thread.
+- Never change a plugin ID, a parameter ID or the meaning of a saved patch version once a
+  build has been published. DAW projects depend on them.
+- Identical events and automation always produce identical audio, whatever the buffer
+  size and whether the editor is open, closed or compiled out.
+- Never bundle tunes, recordings or tune-derived patches. Factory patches are written for
+  this project.
+
+## Conventions
+
+- Rust only. No build step beyond Cargo and the packaging scripts.
+- Never run tests, formatters or installers unless the user asks. Scripts that download or
+  need platform tools are user-run.
+- Verify headless where possible: render through the instrument and assert on samples.
+  Host behavior is verified in a real DAW and recorded with the versions tested.
+- Mark a platform experimental until its downloaded archive has been tested as a user
+  would install it.
+
+## Documentation Style
+
+- Markdown links for docs an agent should follow, backticks for source paths and code.
+  Align table columns.
+- No AI-isms, no em dashes, no emojis. State the point directly.
+- Concise; add only what cannot be inferred from the code, and the why.
+- State each rule on its own line as always/never.
+- Mark inferred claims and open questions.
+- Keep this file the routing entry point; subsystem detail goes in `agent_docs/`.
+- When the plan's milestones land, promote the built parts into `architecture*.md` and
+  trim the plan.

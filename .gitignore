@@ -1,0 +1,9 @@
+/target
+/.claude
+/tmp
+/dist
+*.vst3/
+*.zip
+*.tar.gz
+*.wav
+*.sid

@@ -1,0 +1,149 @@
+//! Display data from the audio thread: the newest output samples and envelope levels.
+//!
+//! One preallocated ring of atomics. The audio thread only stores (no allocation, no
+//! lock, no waiting) and never learns whether anyone reads. A reader that falls behind
+//! simply sees newer samples: stale data is overwritten, never queued. A read can mix
+//! samples from two writes, which a display does not care about.
+
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// Ring length in samples. A power of two.
+const RING: usize = 4096;
+/// Samples shown across the scope, about 21 ms.
+const WINDOW: usize = 1024;
+/// The ring is fed at about this rate whatever the host's, so the scope shows the same
+/// time span.
+const DISPLAY_RATE: u32 = 48_000;
+/// Scope height per unit of sample value, in half-heights.
+const GAIN: f32 = 1.4;
+
+/// Columns in the scope, one per logical pixel.
+pub const SCOPE_COLUMNS: usize = 114;
+
+/// One picture of the monitor.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Frame {
+    /// Lowest and highest level per column, in pixels around the center line, up positive.
+    pub scope: [(i8, i8); SCOPE_COLUMNS],
+    /// Envelope level per voice, 0..=255.
+    pub envelopes: [u8; 3],
+    /// The note each voice holds, or [NO_NOTE].
+    pub notes: [u8; 3],
+}
+
+pub const NO_NOTE: u8 = 255;
+
+pub struct Monitor {
+    ring: Box<[AtomicU32]>,
+    /// Samples stored so far.
+    written: AtomicUsize,
+    /// Keep one sample in `stride`.
+    stride: AtomicU32,
+    /// Audio-thread state: input samples since the last one kept.
+    phase: AtomicU32,
+    envelopes: [AtomicU8; 3],
+    notes: [AtomicU8; 3],
+    /// The other direction: one bit per note held on the editor's keyboard. The audio
+    /// thread reads it at the start of each block and plays the differences.
+    keys: [AtomicU64; 2],
+}
+
+impl Monitor {
+    pub fn new() -> Arc<Monitor> {
+        Arc::new(Monitor {
+            ring: (0..RING).map(|_| AtomicU32::new(0)).collect(),
+            written: AtomicUsize::new(0),
+            stride: AtomicU32::new(1),
+            phase: AtomicU32::new(0),
+            envelopes: [AtomicU8::new(0), AtomicU8::new(0), AtomicU8::new(0)],
+            notes: [AtomicU8::new(NO_NOTE), AtomicU8::new(NO_NOTE), AtomicU8::new(NO_NOTE)],
+            keys: [AtomicU64::new(0), AtomicU64::new(0)],
+        })
+    }
+
+    pub fn set_sample_rate(&self, rate: u32) {
+        self.stride.store(((rate + DISPLAY_RATE / 2) / DISPLAY_RATE).max(1), Ordering::Relaxed);
+    }
+
+    /// Editor: presses or releases a key of the on-screen keyboard.
+    pub fn set_key(&self, note: u8, down: bool) {
+        let (word, bit) = ((note as usize / 64) & 1, 1u64 << (note % 64));
+        if down {
+            self.keys[word].fetch_or(bit, Ordering::Relaxed);
+        } else {
+            self.keys[word].fetch_and(!bit, Ordering::Relaxed);
+        }
+    }
+
+    /// Editor: releases every key, for when the window goes away.
+    pub fn clear_keys(&self) {
+        for word in &self.keys {
+            word.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Audio thread: the keys held on the on-screen keyboard, one bit per note.
+    pub fn keys(&self) -> [u64; 2] {
+        [self.keys[0].load(Ordering::Relaxed), self.keys[1].load(Ordering::Relaxed)]
+    }
+
+    /// Audio thread: stores the samples just rendered, and the envelope levels and held
+    /// notes after them.
+    pub fn push(&self, samples: &[f32], envelopes: [u8; 3], notes: [u8; 3]) {
+        let stride = self.stride.load(Ordering::Relaxed);
+        let mut phase = self.phase.load(Ordering::Relaxed);
+        let mut written = self.written.load(Ordering::Relaxed);
+        for sample in samples {
+            phase += 1;
+            if phase >= stride {
+                phase = 0;
+                self.ring[written & (RING - 1)].store(sample.to_bits(), Ordering::Relaxed);
+                written = written.wrapping_add(1);
+            }
+        }
+        self.phase.store(phase, Ordering::Relaxed);
+        self.written.store(written, Ordering::Release);
+        for (slot, level) in self.envelopes.iter().zip(envelopes) {
+            slot.store(level, Ordering::Relaxed);
+        }
+        for (slot, note) in self.notes.iter().zip(notes) {
+            slot.store(note, Ordering::Relaxed);
+        }
+    }
+
+    /// The newest picture, for a scope `half_height` pixels tall either side of center.
+    pub fn frame(&self, half_height: i32) -> Frame {
+        let end = self.written.load(Ordering::Acquire);
+        let mut samples = [0.0f32; 2 * WINDOW];
+        for (k, sample) in samples.iter_mut().enumerate() {
+            let at = end.wrapping_sub(2 * WINDOW - k) & (RING - 1);
+            *sample = f32::from_bits(self.ring[at].load(Ordering::Relaxed));
+        }
+        // The 6581 output sits on a slowly moving offset: show the wave around its mean.
+        let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+        // Start at the newest upward crossing, so a steady note stands still.
+        let start = (0..WINDOW).rev().find(|&i| samples[i] < mean && samples[i + 1] >= mean).map_or(WINDOW, |i| i + 1);
+        let window = &samples[start..start + WINDOW];
+
+        let half = half_height.clamp(1, 127) as f32;
+        let mut scope = [(0i8, 0i8); SCOPE_COLUMNS];
+        for (column, slot) in scope.iter_mut().enumerate() {
+            let from = column * WINDOW / SCOPE_COLUMNS;
+            // One sample into the next column, so neighbours join into a line.
+            let to = ((column + 1) * WINDOW / SCOPE_COLUMNS + 1).min(WINDOW);
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for sample in &window[from..to] {
+                low = low.min(*sample);
+                high = high.max(*sample);
+            }
+            let pixels = |value: f32| ((value - mean) * GAIN * half).round().clamp(-half, half) as i8;
+            *slot = (pixels(low), pixels(high));
+        }
+        Frame {
+            scope,
+            envelopes: std::array::from_fn(|voice| self.envelopes[voice].load(Ordering::Relaxed)),
+            notes: std::array::from_fn(|voice| self.notes[voice].load(Ordering::Relaxed)),
+        }
+    }
+}
