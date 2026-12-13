@@ -98,3 +98,10 @@ Append traps as they are diagnosed.
 - The wasm module also exports `sid-core`'s `ev_*` functions, because they are `#[no_mangle]` in the chip crate. The page ignores them.
 - Headless Chrome with `--virtual-time-budget` never resolves `audioWorklet.addModule`. Test the worklet in real time (an `OfflineAudioContext` works).
 - Never put a window type into `sid-editor/src/ui.rs` or `panel.rs`: they must build for wasm32 without the `window` feature.
+- Extracting a tune's instruments runs its 6502 code for a minute of tune time: about a second. It runs in slices from `Ui::tick`, on the window's thread or the page's main thread. Never call `Ui::tick`, `Ui::drop_files`, `Ui::drop_tune` or anything in `sid_params::tune` except `Program` values from the audio thread.
+- Never commit or bundle anything `sid_params::tune` produces, and never paste extracted patch lines into docs: they are derived from the tune. The two tunes in `undead-sid/docs/tunes` are original and are the ones to test with.
+- `magick import -window TITLE` of the standalone window sometimes returns an all-black picture on this GNOME Wayland desktop (seen 2026-12-13, also for the unchanged player). A black capture says nothing about the panel; render through the wasm or the `render_panel` example.
+- The register program is not a parameter. It travels editor to processor through `sid_params::program::Slot`, never through the host, and the engine's `Settings` are rebuilt from parameters alone: `Engine::render` puts the program back into the patch each time it is dirty. Never read `settings.patch.program` as the truth.
+- Never call `Slot::set` or `Slot::get` on the audio thread: `set` takes a mutex and `get` waits out a write. `Slot::read` is the audio thread's.
+- A project saved with a tune patch's program on holds 40 bytes derived from that tune (state section `PROG`). Never commit or ship such a project, a preset made from one, or a test fixture cut from one.
+- `sid_editor::Kept` is what outlives the editor window: the program choice and the dropped tune's patch list. Anything the editor must still know after closing and reopening goes there, never in `Ui`.

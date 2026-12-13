@@ -40,6 +40,10 @@ const NOTE_KEYS: [(Code, u8); 34] = [
 /// The note Z plays at first: C3.
 const BASE_NOTE: u8 = 48;
 const HIGHEST_BASE: u8 = 96;
+/// Characters of a footer message that fit between the patch name and the right edge.
+const MESSAGE_CHARS: usize = 34;
+/// No tune file comes near this; a larger file is not read.
+pub const MAX_TUNE_BYTES: u64 = 1 << 20;
 /// The most computer keys held at once. More than any keyboard reports.
 const MAX_TYPED: usize = 16;
 
@@ -77,6 +81,18 @@ pub struct Ui {
     base: u8,
     /// A digest of what the last frame showed, to redraw only on change.
     drawn: Option<u64>,
+    /// How many of the panel's patches are the factory's; a dropped tune's follow them.
+    factory: usize,
+    /// What the last dropped file did, shown in the footer until the next press.
+    message: Option<String>,
+    /// The pointer is on the program switch.
+    over_program: bool,
+    /// A dropped tune being read, with the file's name.
+    job: Option<(String, Box<dyn crate::TuneJob>)>,
+    /// The title of the tune whose instruments are in the patch list. Stays on the panel.
+    tune: Option<String>,
+    /// Counts changes the values do not show: a new patch list, a new message.
+    revision: u64,
 }
 
 /// The one scale both painting and hit testing use: the largest at which the panel fits.
@@ -100,7 +116,20 @@ impl Ui {
     /// `width` and `height` are the window's size in device pixels. Without a `monitor`
     /// the scope stays empty and the keyboards play nothing.
     pub fn new(shared: Arc<Shared>, params: EditorParams, monitor: Option<Arc<Monitor>>, width: u32, height: u32) -> Ui {
+        let factory = params.patches.len();
+        // A tune dropped before the window was last closed is still in the list.
+        let mut params = params;
+        let kept = shared.tune();
+        if let Some(tune) = &kept {
+            params.patches.extend(tune.patches.iter().cloned());
+        }
         Ui {
+            factory,
+            message: None,
+            over_program: false,
+            job: None,
+            tune: kept.map(|tune| tune.title),
+            revision: 0,
             shared,
             panel: Panel::new(params),
             monitor,
@@ -131,6 +160,48 @@ impl Ui {
     /// Takes the newest monitor picture. Call at the frame rate, then ask [Ui::stale].
     pub fn tick(&mut self) {
         self.frame = self.monitor.as_ref().map(|monitor| monitor.frame(SCOPE_HALF));
+        self.read_tune();
+    }
+
+    /// Whether a dropped tune is being read: [Ui::tick] may then queue gestures.
+    pub fn reading(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// One more slice of reading a dropped tune, for a caller whose ticks are far apart.
+    pub fn read_more(&mut self) {
+        self.read_tune();
+    }
+
+    /// A slice of reading a dropped tune, if one is being read. The footer says how far
+    /// it has come; at the end the tune's instruments are in the patch list.
+    fn read_tune(&mut self) {
+        let Some((name, job)) = self.job.as_mut() else {
+            return;
+        };
+        let progress = job.step();
+        if progress < 1.0 {
+            let text = format!("{}% READING {name}", (progress.max(0.0) * 100.0) as u32);
+            self.say(text);
+            return;
+        }
+        let Some((name, job)) = self.job.take() else {
+            return;
+        };
+        match job.finish() {
+            Ok(tune) if tune.patches.is_empty() => self.say("NO INSTRUMENT FOUND".to_string()),
+            Ok(tune) => {
+                let count = tune.patches.len();
+                let title: String = if tune.title.trim().is_empty() { name } else { tune.title }.chars().take(32).collect();
+                self.panel.params.patches.truncate(self.factory);
+                self.panel.params.patches.extend(tune.patches.iter().cloned());
+                self.select_patch(self.factory);
+                self.say(format!("{count} FROM {title}"));
+                self.shared.set_tune(crate::Tune { title: title.clone(), patches: tune.patches });
+                self.tune = Some(title);
+            }
+            Err(error) => self.say(error),
+        }
     }
 
     /// Whether the picture differs from the one last drawn: host automation, the user's
@@ -161,7 +232,18 @@ impl Ui {
         let shared = &self.shared;
         let value = |param: usize| shared.value(param);
         let patch = self.panel.current_patch(shared.patch(), &value);
-        self.panel.draw_dynamic(&mut Canvas::new(&mut self.scratch, pw, ph, scale), &value, active, self.frame.as_ref(), self.key, patch, Some(self.base));
+        let mut canvas = Canvas::new(&mut self.scratch, pw, ph, scale);
+        let program = shared.program();
+        self.panel.draw_dynamic(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base), program.in_use().is_some());
+        if let Some(title) = &self.tune {
+            self.panel.draw_tune(&mut canvas, title);
+        }
+        if program.held.is_some() {
+            self.panel.draw_program(&mut canvas, program.on, self.over_program);
+        }
+        if let (Some(message), None) = (&self.message, active) {
+            self.panel.draw_message(&mut canvas, message);
+        }
 
         target[..width * height].fill(BG);
         for (row, line) in self.scratch.chunks_exact(pw).enumerate() {
@@ -175,6 +257,7 @@ impl Ui {
     pub fn pointer_moved(&mut self, x: f64, y: f64, fine: bool) {
         let previous = self.pointer;
         self.pointer = (x, y);
+        self.over_program = self.on_program_switch();
         match self.drag.as_ref().map(|drag| (drag.control, drag.value)) {
             Some((control, from)) => {
                 let moved = (previous.1 - y) / factor(self.width, self.height) / self.drag_range(control);
@@ -196,7 +279,66 @@ impl Ui {
         }
     }
 
+    /// Files were dropped on the panel. The first that holds a tune gives its instruments
+    /// to the patch selector, as [Ui::drop_tune] does. Returns whether the editor can take
+    /// files at all. Reads files and runs the tune's code for a moment: never call it on
+    /// an audio thread.
+    pub fn drop_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        if self.panel.params.load_tune.is_none() {
+            return false;
+        }
+        let mut failure = "NO FILE".to_string();
+        for path in paths {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let bytes = std::fs::metadata(path)
+                .map_err(|error| error.to_string())
+                .and_then(|file| if file.len() > MAX_TUNE_BYTES { Err("FILE TOO LARGE".to_string()) } else { Ok(()) })
+                .and_then(|()| std::fs::read(path).map_err(|error| error.to_string()));
+            match bytes.and_then(|bytes| self.take_tune(&name, &bytes)) {
+                Ok(()) => return true,
+                Err(error) => failure = error,
+            }
+        }
+        self.say(failure);
+        true
+    }
+
+    /// The bytes of a dropped file, for a caller that has no file system (a web page).
+    /// A tune's instruments go to the patch selector, after the factory patches and in
+    /// place of an earlier tune's, and the first of them is loaded, once [Ui::tick] has
+    /// read the tune through; anything else leaves a message in the footer. Returns
+    /// whether the editor can take tunes at all.
+    pub fn drop_tune(&mut self, name: &str, bytes: &[u8]) -> bool {
+        if self.panel.params.load_tune.is_none() {
+            return false;
+        }
+        if let Err(error) = self.take_tune(name, bytes) {
+            self.say(error);
+        }
+        true
+    }
+
+    /// Starts reading a tune; [Ui::tick] carries on with it. A tune still being read is
+    /// dropped for the new one.
+    fn take_tune(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let load = self.panel.params.load_tune.ok_or("CANNOT LOAD TUNES")?;
+        if bytes.len() as u64 > MAX_TUNE_BYTES {
+            return Err("FILE TOO LARGE".to_string());
+        }
+        let name: String = name.chars().take(MESSAGE_CHARS).collect();
+        self.job = Some((name.clone(), load(bytes)?));
+        self.say(format!("0% READING {name}"));
+        Ok(())
+    }
+
+    /// Shows a line in the footer. Cut to what fits beside the patch name.
+    fn say(&mut self, text: String) {
+        self.message = Some(text.chars().take(MESSAGE_CHARS).collect());
+        self.revision += 1;
+    }
+
     pub fn pointer_left(&mut self) {
+        self.over_program = false;
         self.hover = None;
     }
 
@@ -280,6 +422,10 @@ impl Ui {
         mix(self.key.map_or(u64::MAX, u64::from));
         mix(self.shared.patch() as u64);
         mix(self.base as u64);
+        mix(self.revision);
+        let program = self.shared.program();
+        mix(program.held.map_or(0, |bytes| bytes.iter().fold(1u64, |sum, byte| sum.wrapping_mul(31).wrapping_add(*byte as u64))));
+        mix(program.on as u64 | (self.over_program as u64) << 1);
         if let Some(frame) = &self.frame {
             for (low, high) in frame.scope {
                 mix((low as u8 as u64) << 8 | high as u8 as u64);
@@ -288,6 +434,12 @@ impl Ui {
             mix(u32::from_le_bytes([frame.notes[0], frame.notes[1], frame.notes[2], 0]) as u64);
         }
         digest
+    }
+
+    /// Whether the pointer is on the program switch, which is there only while the sound
+    /// in hand has a program.
+    fn on_program_switch(&self) -> bool {
+        self.shared.program().held.is_some() && self.logical().is_some_and(|(x, y)| self.panel.program_hit(x, y))
     }
 
     fn hit(&self) -> Option<usize> {
@@ -373,7 +525,14 @@ impl Ui {
         }
         let value = |param: usize| self.shared.value(param);
         let shown = self.panel.current_patch(self.shared.patch(), &value);
-        let next = (shown as i64 + step as i64).rem_euclid(count as i64) as usize;
+        self.select_patch((shown as i64 + step as i64).rem_euclid(count as i64) as usize);
+    }
+
+    /// Loads patch `next` of the selector's list, as one group of edits.
+    fn select_patch(&self, next: usize) {
+        if next >= self.panel.params.patches.len() {
+            return;
+        }
         self.shared.set_patch(next);
         let mut grouped = false;
         for (param, want) in &self.panel.params.patches[next].values {
@@ -386,6 +545,11 @@ impl Ui {
                 self.click(*param, *want);
             }
         }
+        // After the values, so the host has them when the program arrives; inside the
+        // group, so it is part of the same action.
+        let program = self.panel.params.patches[next].program;
+        self.shared.set_program(crate::ProgramChoice { held: program, on: program.is_some() });
+        self.shared.push(Gesture::Program(program));
         if grouped {
             self.shared.push(Gesture::GroupEnd);
         }
@@ -401,7 +565,19 @@ impl Ui {
     }
 
     fn press(&mut self, now_ms: u64) {
+        if self.message.take().is_some() {
+            self.revision += 1;
+        }
         self.end_drag();
+        if self.on_program_switch() {
+            // Between the patch's program and its knobs alone. The program stays in hand.
+            let mut choice = self.shared.program();
+            choice.on = !choice.on;
+            self.shared.set_program(choice);
+            self.shared.push(Gesture::Program(choice.in_use()));
+            self.last_press = None;
+            return;
+        }
         let Some(index) = self.hit() else {
             self.last_press = None;
             let key = self.logical().and_then(|(x, y)| self.panel.key_at(x, y));

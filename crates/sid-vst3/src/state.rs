@@ -8,7 +8,7 @@
 //! | 2     | format version, currently 1                        |
 //! | 2     | entry count                                        |
 //! | 8 × n | entries: parameter ID (u32), plain value (i32)     |
-//! | rest  | reserved for sections, none written yet            |
+//! | rest  | sections: tag (u32), byte length (u32), bytes      |
 //!
 //! Values are stored by parameter ID, in plain form. A state from an older build leaves
 //! parameters it does not mention at their defaults; an ID this build does not know is
@@ -18,12 +18,17 @@
 //! A state that is truncated, has the wrong magic or a newer version is rejected whole:
 //! the instance keeps the settings it had. Never apply half a state.
 //!
-//! Data that is not a parameter (a loaded register-program patch, for example) goes
-//! after the entries as sections, each a tag (u32), a byte length (u32) and that many
-//! bytes. A reader skips a tag it does not know by its length, and this build skips them
-//! all: it reads at most `MAX_LEN` bytes and ignores what follows the entries, which the
-//! tests hold it to. So a later build can add sections without a new version, and a
-//! project it saves still opens in this build, with its parameters and without the rest.
+//! Data that is not a parameter goes after the entries as sections, each a tag (u32), a
+//! byte length (u32) and that many bytes. A reader skips a tag it does not know by its
+//! length, and takes a section that is cut short, or whose content it cannot read, as
+//! absent: the parameters still load. So a later build can add sections without a new
+//! version, and a project it saves still opens in an older build, with its parameters
+//! and without the rest. The first published builds wrote no sections and ignore all
+//! bytes after the entries.
+//!
+//! | Tag    | Content                                                         |
+//! |--------|-----------------------------------------------------------------|
+//! | `PROG` | the register program in use (`sid_params::program`), if any    |
 //!
 //! Never change the meaning of version 1 once a build has been published.
 //! Never make this build's reader reject bytes after the entries: published builds must
@@ -34,14 +39,30 @@ use std::ffi::c_void;
 use vst3::ComRef;
 use vst3::Steinberg::{kResultOk, IBStream, IBStreamTrait};
 
+use sid_instrument::Program;
+use sid_params::program;
+
 use crate::params::{self, COUNT};
 
 const MAGIC: [u8; 4] = *b"USID";
 pub const VERSION: u16 = 1;
 const HEADER: usize = 8;
 const ENTRY: usize = 8;
-/// The size this build writes.
+/// The size of the parameters this build writes.
 pub const ENCODED_LEN: usize = HEADER + ENTRY * COUNT;
+const SECTION_HEADER: usize = 8;
+const TAG_PROGRAM: u32 = u32::from_le_bytes(*b"PROG");
+/// The most this build writes: the parameters and a program section.
+const MAX_WRITTEN: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
+/// Bytes read after the most entries a state may declare: room for sections.
+const SECTION_ROOM: usize = 1024;
+
+/// What a state holds.
+#[derive(Debug, PartialEq)]
+pub struct Loaded {
+    pub plain: [i32; COUNT],
+    pub program: Option<Program>,
+}
 /// The most entries a state may declare. Room for future parameters, small enough to read
 /// into a stack buffer.
 const MAX_ENTRIES: usize = 256;
@@ -107,40 +128,74 @@ pub fn decode(bytes: &[u8]) -> Result<[i32; COUNT], StateError> {
     Ok(plain)
 }
 
+/// The register program in a state's sections, if it has one this build can read. The
+/// state itself must be one [decode] accepts.
+pub fn decode_program(bytes: &[u8]) -> Option<Program> {
+    let count = u16::from_le_bytes([*bytes.get(6)?, *bytes.get(7)?]) as usize;
+    let mut rest = bytes.get(HEADER + ENTRY * count..)?;
+    while rest.len() >= SECTION_HEADER {
+        let tag = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
+        let length = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
+        let content = rest[SECTION_HEADER..].get(..length)?;
+        if tag == TAG_PROGRAM {
+            return program::decode(content);
+        }
+        rest = &rest[SECTION_HEADER + length..];
+    }
+    None
+}
+
+/// The parameters and, after them, a section for the program if there is one. Returns
+/// the bytes and how many of them count.
+pub fn encode_all(plain: &[i32; COUNT], program: Option<&Program>) -> ([u8; MAX_WRITTEN], usize) {
+    let mut out = [0u8; MAX_WRITTEN];
+    out[..ENCODED_LEN].copy_from_slice(&encode(plain));
+    let Some(program) = program else {
+        return (out, ENCODED_LEN);
+    };
+    out[ENCODED_LEN..ENCODED_LEN + 4].copy_from_slice(&TAG_PROGRAM.to_le_bytes());
+    out[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&(program::BYTES as u32).to_le_bytes());
+    out[ENCODED_LEN + SECTION_HEADER..].copy_from_slice(&program::encode(program));
+    (out, MAX_WRITTEN)
+}
+
 /// Reads a state from a host stream. Not for the audio thread.
 ///
 /// # Safety
 /// `stream` must be null or a valid `IBStream`.
-pub unsafe fn read(stream: *mut IBStream) -> Result<[i32; COUNT], StateError> {
+pub unsafe fn read(stream: *mut IBStream) -> Result<Loaded, StateError> {
     let Some(stream) = ComRef::from_raw(stream) else {
         return Err(StateError::Truncated);
     };
-    let mut buffer = [0u8; MAX_LEN];
+    const ROOM: usize = MAX_LEN + SECTION_ROOM;
+    let mut buffer = [0u8; ROOM];
     let mut len = 0;
     // A stream may return less than asked for; read until it has no more.
-    while len < MAX_LEN {
+    while len < ROOM {
         let mut got = 0;
-        let result = stream.read(buffer[len..].as_mut_ptr() as *mut c_void, (MAX_LEN - len) as i32, &mut got);
+        let result = stream.read(buffer[len..].as_mut_ptr() as *mut c_void, (ROOM - len) as i32, &mut got);
         if result != kResultOk || got <= 0 {
             break;
         }
         len += got as usize;
     }
-    decode(&buffer[..len.min(MAX_LEN)])
+    let bytes = &buffer[..len.min(ROOM)];
+    let plain = decode(bytes)?;
+    Ok(Loaded { plain, program: decode_program(bytes) })
 }
 
 /// Writes a state to a host stream. Returns false if the stream took less than all of it.
 ///
 /// # Safety
 /// `stream` must be null or a valid `IBStream`.
-pub unsafe fn write(stream: *mut IBStream, plain: &[i32; COUNT]) -> bool {
+pub unsafe fn write(stream: *mut IBStream, plain: &[i32; COUNT], program: Option<&Program>) -> bool {
     let Some(stream) = ComRef::from_raw(stream) else {
         return false;
     };
-    let mut bytes = encode(plain);
+    let (mut bytes, length) = encode_all(plain, program);
     let mut written = 0;
-    let result = stream.write(bytes.as_mut_ptr() as *mut c_void, ENCODED_LEN as i32, &mut written);
-    result == kResultOk && written as usize == ENCODED_LEN
+    let result = stream.write(bytes.as_mut_ptr() as *mut c_void, length as i32, &mut written);
+    result == kResultOk && written as usize == length
 }
 
 #[cfg(test)]
@@ -201,5 +256,50 @@ mod tests {
         expected[params::index_of(params::CUTOFF).unwrap()] = 300;
         expected[params::index_of(params::RESONANCE).unwrap()] = 15;
         assert_eq!(plain, expected);
+    }
+
+    fn a_program() -> Program {
+        use sid_instrument::{PitchProgram, PulseProgram};
+        Program { wave: [(0x81, 1), (0x41, 2), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1)], wave_len: 2, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Arp { offsets: [0, 4, 7, 0, 0, 0, 0, 0], len: 3, ticks_per_step: 1 } }
+    }
+
+    #[test]
+    fn a_program_rides_in_a_section() {
+        let (plain, program) = (sample(), a_program());
+        let (bytes, length) = encode_all(&plain, Some(&program));
+        assert_eq!(length, MAX_WRITTEN);
+        assert_eq!(decode(&bytes[..length]), Ok(plain));
+        assert_eq!(decode_program(&bytes[..length]), Some(program));
+        // Without one, the state is the bytes the first builds wrote.
+        let (bytes, length) = encode_all(&plain, None);
+        assert_eq!(bytes[..length], encode(&plain));
+        assert_eq!(decode_program(&bytes[..length]), None);
+    }
+
+    #[test]
+    fn sections_this_build_cannot_use_are_skipped() {
+        let (plain, program) = (sample(), a_program());
+        let (with_program, length) = encode_all(&plain, Some(&program));
+        // An unknown section first, then the program.
+        let mut bytes = with_program[..ENCODED_LEN].to_vec();
+        bytes.extend_from_slice(b"WHAT");
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        bytes.extend_from_slice(b"12345");
+        bytes.extend_from_slice(&with_program[ENCODED_LEN..length]);
+        assert_eq!(decode(&bytes), Ok(plain));
+        assert_eq!(decode_program(&bytes), Some(program));
+        // A section cut short, a length that runs off the end, a program of a format
+        // not known here: the parameters load, the program is absent.
+        for cut in ENCODED_LEN..length {
+            assert_eq!(decode(&with_program[..cut]), Ok(plain));
+            assert_eq!(decode_program(&with_program[..cut]), None, "cut at {cut}");
+        }
+        let mut endless = with_program;
+        endless[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(decode_program(&endless[..length]), None);
+        let mut newer = with_program;
+        newer[ENCODED_LEN + SECTION_HEADER] = 2;
+        assert_eq!(decode(&newer[..length]), Ok(plain));
+        assert_eq!(decode_program(&newer[..length]), None);
     }
 }

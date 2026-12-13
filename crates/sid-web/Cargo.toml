@@ -16,5 +16,5 @@ crate-type = ["cdylib"]
 # Only this project's own crates. sid-editor without its window brings keyboard-types and
 # bitflags, both already reviewed in agent_docs/dependencies.md.
 [dependencies]
-sid-params = { path = "../sid-params", features = ["editor"] }
+sid-params = { path = "../sid-params", features = ["editor", "tune"] }
 sid-editor = { path = "../sid-editor", default-features = false }

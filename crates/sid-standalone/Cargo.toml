@@ -14,5 +14,11 @@ path = "src/main.rs"
 # No external crate of its own. Audio goes to a system player program through a pipe
 # (see main.rs); a real audio backend would be a new dependency and needs the user.
 [dependencies]
-sid-params = { path = "../sid-params", features = ["editor"] }
+sid-params = { path = "../sid-params", features = ["editor", "tune"] }
 sid-editor = { path = "../sid-editor" }
+# SPIKE (tune.rs): the tune player and its patch extractor, from the sibling checkout.
+# Own code with no external crates. Remove with the spike or move behind a feature.
+sid-core = { path = "../../../undead-sid/crates/sid-core" }
+sid-player = { path = "../../../undead-sid/crates/sid-player" }
+specmetric = { path = "../../../undead-sid/crates/specmetric" }
+sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }

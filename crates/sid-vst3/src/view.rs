@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use sid_editor::monitor::Monitor;
 use sid_editor::{Editor, Gesture, Parent, Shared};
+use sid_params::program::Slot;
 use vst3::Steinberg::Linux::{IRunLoop, IRunLoopTrait, ITimerHandler, ITimerHandlerTrait};
 use vst3::Steinberg::Vst::{IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait};
 use vst3::Steinberg::*;
@@ -17,8 +18,15 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper};
 const PUMP_INTERVAL: u64 = 16;
 
 /// Hands queued gestures to the host. Runs on the host's main thread only.
-fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>) {
+fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>, program: &Option<Arc<Slot>>) {
     shared.drain_gestures(|gesture| {
+        if let Gesture::Program(bytes) = gesture {
+            // Not the host's business except that the project has changed. Without the
+            // slot (processor in another process) the patch plays as its knobs.
+            if let Some(slot) = program {
+                slot.set(bytes.and_then(|bytes| sid_params::program::decode(&bytes)));
+            }
+        }
         let Some(handler) = handler else {
             return;
         };
@@ -31,6 +39,7 @@ fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>) {
                 // Optional in a host: without it the edits arrive ungrouped, as before.
                 Gesture::GroupBegin => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |group| group.startGroupEdit()),
                 Gesture::GroupEnd => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |group| group.finishGroupEdit()),
+                Gesture::Program(_) => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |host| host.setDirty(1)),
             };
         }
     });
@@ -40,6 +49,7 @@ fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>) {
 struct Pump {
     shared: Arc<Shared>,
     handler: Option<ComPtr<IComponentHandler>>,
+    program: Option<Arc<Slot>>,
 }
 
 impl Class for Pump {
@@ -48,7 +58,7 @@ impl Class for Pump {
 
 impl ITimerHandlerTrait for Pump {
     unsafe fn onTimer(&self) {
-        drain(&self.shared, &self.handler);
+        drain(&self.shared, &self.handler, &self.program);
     }
 }
 
@@ -63,6 +73,8 @@ pub struct EditorView {
     shared: Arc<Shared>,
     handler: Option<ComPtr<IComponentHandler>>,
     monitor: Option<Arc<Monitor>>,
+    /// The processor's program slot, if it runs in this process.
+    program: Option<Arc<Slot>>,
     /// The window size in device pixels, as last agreed with the host.
     size: Cell<(u32, u32)>,
     attached: RefCell<Attached>,
@@ -73,8 +85,8 @@ impl Class for EditorView {
 }
 
 impl EditorView {
-    pub fn new(shared: Arc<Shared>, handler: Option<ComPtr<IComponentHandler>>, monitor: Option<Arc<Monitor>>) -> EditorView {
-        EditorView { shared, handler, monitor, size: Cell::new((sid_editor::WIDTH, sid_editor::HEIGHT)), attached: RefCell::new(Attached::default()) }
+    pub fn new(shared: Arc<Shared>, handler: Option<ComPtr<IComponentHandler>>, monitor: Option<Arc<Monitor>>, program: Option<Arc<Slot>>) -> EditorView {
+        EditorView { shared, handler, monitor, program, size: Cell::new((sid_editor::WIDTH, sid_editor::HEIGHT)), attached: RefCell::new(Attached::default()) }
     }
 
     /// The host window as the editor wants it, if `kind` is this platform's window type.
@@ -105,7 +117,7 @@ impl EditorView {
         let Some(run_loop) = attached.frame.as_ref().and_then(|frame| frame.cast::<IRunLoop>()) else {
             return;
         };
-        let pump = ComWrapper::new(Pump { shared: self.shared.clone(), handler: self.handler.clone() }).to_com_ptr::<ITimerHandler>();
+        let pump = ComWrapper::new(Pump { shared: self.shared.clone(), handler: self.handler.clone(), program: self.program.clone() }).to_com_ptr::<ITimerHandler>();
         if let Some(pump) = pump {
             if run_loop.registerTimer(pump.as_ptr(), PUMP_INTERVAL) == kResultOk {
                 attached.pump = Some((run_loop, pump));
@@ -122,7 +134,7 @@ impl EditorView {
         }
         let waiting = self.attached.try_borrow().is_ok_and(|attached| attached.editor.is_some() && attached.pump.is_none());
         if waiting {
-            drain(&self.shared, &self.handler);
+            drain(&self.shared, &self.handler, &self.program);
         }
     }
 
@@ -136,6 +148,7 @@ impl EditorView {
 struct MainThread {
     shared: Arc<Shared>,
     handler: Option<ComPtr<IComponentHandler>>,
+    program: Option<Arc<Slot>>,
 }
 
 // SAFETY: baseview requires `Send` on every platform, but on the platforms that build this
@@ -166,10 +179,10 @@ impl IPlugViewTrait for EditorView {
         if cfg!(target_os = "linux") {
             self.start_pump(&mut attached);
         } else {
-            let direct = MainThread { shared: self.shared.clone(), handler: self.handler.clone() };
+            let direct = MainThread { shared: self.shared.clone(), handler: self.handler.clone(), program: self.program.clone() };
             wake = Box::new(move || {
                 let direct = &direct;
-                drain(&direct.shared, &direct.handler);
+                drain(&direct.shared, &direct.handler, &direct.program);
             });
         }
 
@@ -199,7 +212,7 @@ impl IPlugViewTrait for EditorView {
         if let Some((run_loop, pump)) = pump {
             run_loop.unregisterTimer(pump.as_ptr());
         }
-        drain(&self.shared, &self.handler);
+        drain(&self.shared, &self.handler, &self.program);
         kResultOk
     }
 

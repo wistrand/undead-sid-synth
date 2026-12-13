@@ -1,0 +1,214 @@
+//! A register program outside the instrument: its bytes in a saved state, and the slot
+//! that hands one to the audio thread.
+//!
+//! The byte layout is a contract: DAW projects store it. Never change the meaning of
+//! format 1 once a build has been published; a new layout takes a new format number, and
+//! a reader that does not know a format plays the patch without its program.
+//!
+//! | Bytes  | Field                                                         |
+//! |--------|---------------------------------------------------------------|
+//! | 0      | format, 1                                                     |
+//! | 1      | waveform steps in use, 1 to 8                                 |
+//! | 2..18  | eight waveform steps: control bits, ticks                     |
+//! | 18     | pulse: 0 knob, 1 fixed, 2 sweep, 3 swing                      |
+//! | 20..26 | pulse values, three u16: width or start or low; delta or high; delta |
+//! | 26     | pitch: 0 steady, 1 arpeggio, 2 fall, 3 vibrato                |
+//! | 27     | arpeggio notes in use, 1 to 8                                 |
+//! | 28..36 | arpeggio offsets (i8), or two i32: fall from, per tick; vibrato depth, period |
+//! | 36     | arpeggio ticks per step                                       |
+//! | 37..40 | zero                                                          |
+
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use sid_instrument::{PitchProgram, Program, PulseProgram, PROGRAM_ARP_STEPS, PROGRAM_WAVE_STEPS};
+
+pub const BYTES: usize = 40;
+const FORMAT: u8 = 1;
+const _: () = assert!(PROGRAM_WAVE_STEPS == 8 && PROGRAM_ARP_STEPS == 8);
+
+pub fn encode(program: &Program) -> [u8; BYTES] {
+    let mut out = [0u8; BYTES];
+    out[0] = FORMAT;
+    out[1] = program.wave_len.clamp(1, PROGRAM_WAVE_STEPS as u8);
+    for (index, (bits, ticks)) in program.wave.iter().enumerate() {
+        out[2 + 2 * index] = *bits;
+        out[3 + 2 * index] = *ticks;
+    }
+    let (kind, values): (u8, [u16; 3]) = match program.pulse {
+        PulseProgram::Knob => (0, [0; 3]),
+        PulseProgram::Fixed(width) => (1, [width, 0, 0]),
+        PulseProgram::Sweep { start, delta } => (2, [start, delta as u16, 0]),
+        PulseProgram::Swing { low, high, delta } => (3, [low, high, delta]),
+    };
+    out[18] = kind;
+    for (index, value) in values.iter().enumerate() {
+        out[20 + 2 * index..22 + 2 * index].copy_from_slice(&value.to_le_bytes());
+    }
+    match program.pitch {
+        PitchProgram::Steady => {}
+        PitchProgram::Arp { offsets, len, ticks_per_step } => {
+            out[26] = 1;
+            out[27] = len.clamp(1, PROGRAM_ARP_STEPS as u8);
+            for (index, offset) in offsets.iter().enumerate() {
+                out[28 + index] = *offset as u8;
+            }
+            out[36] = ticks_per_step;
+        }
+        PitchProgram::Fall { from, per_tick } => {
+            out[26] = 2;
+            out[28..32].copy_from_slice(&from.to_le_bytes());
+            out[32..36].copy_from_slice(&per_tick.to_le_bytes());
+        }
+        PitchProgram::Vibrato { depth, period } => {
+            out[26] = 3;
+            out[28..32].copy_from_slice(&depth.to_le_bytes());
+            out[32..36].copy_from_slice(&period.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// The program in `bytes`, or None if they are too few, of a format this build does not
+/// know, or name a kind it does not know. More bytes than [BYTES] are ignored.
+pub fn decode(bytes: &[u8]) -> Option<Program> {
+    let bytes: &[u8; BYTES] = bytes.get(..BYTES)?.try_into().ok()?;
+    if bytes[0] != FORMAT || !(1..=PROGRAM_WAVE_STEPS as u8).contains(&bytes[1]) {
+        return None;
+    }
+    let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let i32_at = |at: usize| i32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let pulse = match bytes[18] {
+        0 => PulseProgram::Knob,
+        1 => PulseProgram::Fixed(u16_at(20)),
+        2 => PulseProgram::Sweep { start: u16_at(20), delta: u16_at(22) as i16 },
+        3 => PulseProgram::Swing { low: u16_at(20), high: u16_at(22), delta: u16_at(24) },
+        _ => return None,
+    };
+    let pitch = match bytes[26] {
+        0 => PitchProgram::Steady,
+        1 => PitchProgram::Arp { offsets: std::array::from_fn(|index| bytes[28 + index] as i8), len: bytes[27].clamp(1, PROGRAM_ARP_STEPS as u8), ticks_per_step: bytes[36] },
+        2 => PitchProgram::Fall { from: i32_at(28), per_tick: i32_at(32) },
+        3 => PitchProgram::Vibrato { depth: i32_at(28), period: i32_at(28 + 4) as u32 },
+        _ => return None,
+    };
+    Some(Program { wave: std::array::from_fn(|index| (bytes[2 + 2 * index], bytes[3 + 2 * index])), wave_len: bytes[1], pulse, pitch })
+}
+
+const WORDS: usize = BYTES / 8;
+
+/// Where the program in use is kept: written by the editor and by a state load, read by
+/// the audio thread and by a state save. Reading never waits and never allocates.
+pub struct Slot {
+    /// One writer at a time. Never taken by a reader.
+    writers: Mutex<()>,
+    /// Odd while a write is under way; two more after each write.
+    sequence: AtomicU32,
+    /// Whether there is a program at all, then its bytes.
+    present: AtomicU64,
+    words: [AtomicU64; WORDS],
+}
+
+impl Slot {
+    pub fn new() -> Slot {
+        Slot { writers: Mutex::new(()), sequence: AtomicU32::new(0), present: AtomicU64::new(0), words: std::array::from_fn(|_| AtomicU64::new(0)) }
+    }
+
+    /// Not for the audio thread: it may wait for another writer.
+    pub fn set(&self, program: Option<Program>) {
+        let _writer = self.writers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.sequence.fetch_add(1, Ordering::SeqCst);
+        self.present.store(program.is_some() as u64, Ordering::SeqCst);
+        if let Some(program) = program {
+            for (word, bytes) in self.words.iter().zip(encode(&program).chunks_exact(8)) {
+                word.store(u64::from_le_bytes(bytes.try_into().unwrap_or([0; 8])), Ordering::SeqCst);
+            }
+        }
+        self.sequence.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The program and the count of writes it came with, or None if a write was under
+    /// way: try again later. For the audio thread.
+    pub fn read(&self) -> Option<(u32, Option<Program>)> {
+        let before = self.sequence.load(Ordering::SeqCst);
+        if before & 1 != 0 {
+            return None;
+        }
+        let present = self.present.load(Ordering::SeqCst) != 0;
+        let mut bytes = [0u8; BYTES];
+        for (word, out) in self.words.iter().zip(bytes.chunks_exact_mut(8)) {
+            out.copy_from_slice(&word.load(Ordering::SeqCst).to_le_bytes());
+        }
+        if self.sequence.load(Ordering::SeqCst) != before {
+            return None;
+        }
+        Some((before, if present { decode(&bytes) } else { None }))
+    }
+
+    /// The program, waiting out a write. Not for the audio thread.
+    pub fn get(&self) -> Option<Program> {
+        loop {
+            if let Some((_, program)) = self.read() {
+                return program;
+            }
+            std::thread::yield_now();
+        }
+    }
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Slot::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn samples() -> Vec<Program> {
+        let wave = [(0x81, 1), (0x41, 2), (0x40, 3), (0x11, 4), (0x21, 5), (0x15, 6), (0x43, 7), (0x80, 255)];
+        vec![
+            Program { wave, wave_len: 8, pulse: PulseProgram::Knob, pitch: PitchProgram::Steady },
+            Program { wave, wave_len: 1, pulse: PulseProgram::Fixed(0x0FFF), pitch: PitchProgram::Arp { offsets: [0, 4, 7, 12, -12, -1, 127, -128], len: 5, ticks_per_step: 3 } },
+            Program { wave, wave_len: 3, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Fall { from: 42 * 256, per_tick: 973 } },
+            Program { wave, wave_len: 2, pulse: PulseProgram::Swing { low: 0x200, high: 0xE00, delta: 40 }, pitch: PitchProgram::Vibrato { depth: -51, period: 16 } },
+        ]
+    }
+
+    #[test]
+    fn round_trip() {
+        for program in samples() {
+            assert_eq!(decode(&encode(&program)), Some(program));
+        }
+    }
+
+    #[test]
+    fn unknown_or_short_bytes_are_no_program() {
+        let bytes = encode(&samples()[1]);
+        for len in 0..BYTES {
+            assert_eq!(decode(&bytes[..len]), None, "length {len}");
+        }
+        for (at, value) in [(0, 2u8), (0, 0), (1, 0), (1, 9), (18, 4), (26, 4)] {
+            let mut changed = bytes;
+            changed[at] = value;
+            assert_eq!(decode(&changed), None, "byte {at} = {value}");
+        }
+        let mut longer = bytes.to_vec();
+        longer.extend_from_slice(b"later fields");
+        assert_eq!(decode(&longer), Some(samples()[1]));
+    }
+
+    #[test]
+    fn slot_hands_over_what_was_set() {
+        let slot = Slot::new();
+        assert_eq!(slot.read(), Some((0, None)));
+        for program in samples() {
+            slot.set(Some(program));
+            assert_eq!(slot.get(), Some(program));
+        }
+        let (count, _) = slot.read().unwrap();
+        slot.set(None);
+        assert_eq!(slot.read(), Some((count + 2, None)));
+    }
+}

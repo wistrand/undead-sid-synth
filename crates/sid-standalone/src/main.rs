@@ -10,6 +10,8 @@
 //! The synth thread is this program's "audio thread": it never locks or allocates in its
 //! loop, and it reads the editor's values the same way the plugin's processor does.
 
+mod tune;
+
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -55,6 +57,10 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
         for index in 0..params::COUNT {
             player.set_value(index, shared.value(index));
         }
+        // The program the editor's switch has on, if the editor is not just changing it.
+        if let Some(choice) = shared.try_program() {
+            player.set_program(choice.in_use().and_then(|bytes| sid_params::program::decode(&bytes)));
+        }
         player.set_keys(monitor.keys());
         player.render(&mut block);
         monitor.push(&block, player.envelopes(), player.notes());
@@ -81,15 +87,33 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
 ///   --hold A,B,C     hold these MIDI notes from the start
 ///   --silent         start no audio player; everything else runs
 ///   --title TEXT     the window title, to tell two windows apart
+///   --drop FILE      load a .sid file as if it had been dropped on the panel
+/// Spike, see tune.rs:
+///   --sid FILE       list this tune's instruments in the patch selector, each played by
+///                    its register program on top of its knob values; --patch N picks one
+///   --subsong N      which subsong to extract from (0 is the first)
+///   --model 8580     the chip for tune mode (6581 if not given)
+///   --list           print the extracted instruments and stop
+///   --knobs          give the instruments no register programs: knob values alone
+///   --wav FILE       render the --hold notes with the extractor's own synth (FILE), the
+///                    instrument's program (FILE.program.wav) and the knobs alone
+///                    (FILE.knobs.wav), print how far each is from the first, and stop
 struct Options {
     title: String,
     patch: usize,
     hold: Vec<u8>,
     silent: bool,
+    drop: Vec<std::path::PathBuf>,
+    sid: Option<String>,
+    subsong: u32,
+    model_8580: bool,
+    list: bool,
+    knobs: bool,
+    wav: Option<String>,
 }
 
 fn options() -> Options {
-    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false };
+    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -97,8 +121,15 @@ fn options() -> Options {
             "--hold" => options.hold = arguments.next().unwrap_or_default().split(',').filter_map(|n| n.trim().parse().ok()).filter(|n| *n < 128).collect(),
             "--silent" => options.silent = true,
             "--title" => options.title = arguments.next().unwrap_or(options.title),
+            "--drop" => options.drop.extend(arguments.next().map(std::path::PathBuf::from)),
+            "--sid" => options.sid = arguments.next(),
+            "--subsong" => options.subsong = arguments.next().and_then(|n| n.parse().ok()).unwrap_or(0),
+            "--model" => options.model_8580 = arguments.next().as_deref() == Some("8580"),
+            "--list" => options.list = true,
+            "--knobs" => options.knobs = true,
+            "--wav" => options.wav = arguments.next(),
             other => {
-                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT");
+                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT, --drop FILE, --sid FILE, --subsong N, --model 8580, --list, --knobs, --wav FILE");
                 std::process::exit(2);
             }
         }
@@ -106,8 +137,90 @@ fn options() -> Options {
     options
 }
 
+/// Tune mode: the tune's instruments, which the panel's patch selector steps through.
+struct Tune {
+    /// Selector names, in the extractor's order.
+    names: Vec<String>,
+    /// Each instrument as knob values. Played when `player` is None (--knobs).
+    knobs: Vec<[i32; params::COUNT]>,
+    /// Each instrument's register program, played on top of the knobs unless --knobs.
+    programs: Vec<sid_instrument::Program>,
+    with_programs: bool,
+    chosen: usize,
+}
+
+use sid_params::tune::NOT_IN_A_PATCH;
+
+/// Tune mode's instrument, if asked for. Prints what was extracted, and ends the program
+/// here for --list and --wav.
+fn tune_mode(options: &mut Options) -> Option<Tune> {
+    let path = options.sid.clone()?;
+    let fail = |error: String| -> ! {
+        eprintln!("undead-sid: {error}");
+        std::process::exit(1);
+    };
+    let ranked = tune::extract(&path, options.subsong).unwrap_or_else(|error| fail(error));
+    let chosen = options.patch.min(ranked.len() - 1);
+    for (index, (patch, notes)) in ranked.iter().enumerate() {
+        println!("{} {index}: {} ({notes} notes)", if index == chosen { ">" } else { " " }, patch.to_line());
+    }
+    if options.list {
+        std::process::exit(0);
+    }
+    options.title = format!("{}: {}{}", options.title, ranked[chosen].0.name, if options.knobs { " as knobs" } else { " as program" });
+    let converted: Vec<tune::Knobs> = ranked.iter().map(|(patch, _)| tune::to_knobs(patch)).collect();
+    let programs: Vec<(sid_instrument::Program, Vec<String>)> = ranked.iter().map(|(patch, _)| tune::to_program(patch)).collect();
+    for lost in &programs[chosen.min(programs.len() - 1)].1 {
+        println!("  not in the program: {lost}");
+    }
+    let names: Vec<String> = ranked.iter().map(|(patch, _)| patch.name.clone()).collect();
+    if options.knobs || options.wav.is_some() {
+        for (index, knobs) in converted.iter().enumerate() {
+            for lost in &knobs.lost {
+                if options.knobs || index == chosen {
+                    println!("  {}, not in the knobs: {lost}", names[index]);
+                }
+            }
+        }
+    }
+    let knobs = &converted[chosen];
+    let model = if options.model_8580 { sid_core::ChipModel::Mos8580 } else { sid_core::ChipModel::Mos6581 };
+    let mut plain = knobs.plain;
+    if let Some(index) = params::index_of(params::MODEL) {
+        plain[index] = options.model_8580 as i32;
+    }
+    let player = tune::TunePlayer::new(ranked.into_iter().map(|(patch, _)| patch).collect(), chosen, model, RATE);
+    if let Some(wav) = &options.wav {
+        let program = tune::render_program(player, &options.hold);
+        let converted = tune::render_knobs(&plain, None, &options.hold, RATE);
+        let programmed = tune::render_knobs(&plain, Some(programs[chosen].0), &options.hold, RATE);
+        let mut untouched = params::default_plain();
+        if let Some(index) = params::index_of(params::MODEL) {
+            untouched[index] = options.model_8580 as i32;
+        }
+        let default = tune::render_knobs(&untouched, None, &options.hold, RATE);
+        let (knobs_wav, program_wav) = (format!("{wav}.knobs.wav"), format!("{wav}.program.wav"));
+        if let Err(error) = tune::write_wav(wav, RATE, &program)
+            .and_then(|()| tune::write_wav(&knobs_wav, RATE, &converted))
+            .and_then(|()| tune::write_wav(&program_wav, RATE, &programmed))
+        {
+            fail(error);
+        }
+        println!(
+            "reference rms {:.4}; distance from the reference: instrument program {:.2} dB, knobs {:.2} dB, default patch {:.2} dB",
+            tune::rms(&program),
+            tune::distance(&programmed, &program),
+            tune::distance(&converted, &program),
+            tune::distance(&default, &program)
+        );
+        std::process::exit(0);
+    }
+    Some(Tune { names, knobs: converted.into_iter().map(|knobs| knobs.plain).collect(), programs: programs.into_iter().map(|(program, _)| program).collect(), with_programs: !options.knobs, chosen })
+}
+
 fn main() {
-    let options = options();
+    let mut options = options();
+    let tune = tune_mode(&mut options);
     let mut player = None;
     let sink: Box<dyn Write + Send> = if options.silent {
         Box::new(std::io::sink())
@@ -129,7 +242,40 @@ fn main() {
             values[index].store(def.to_normalized(plain).to_bits(), Ordering::Relaxed);
         }
     }
-    let shared = Shared::new(values, Arc::new(AtomicUsize::new(patch)));
+    // In tune mode the selector lists the tune's instruments in place of the factory
+    // patches, as knob values. Unless --knobs was given, each also has its register
+    // program, which the panel's switch turns on and off.
+    let mut editor_params = sid_params::editing::editor_params();
+    let mut patch = patch;
+    let mut choice = sid_editor::ProgramChoice::default();
+    if let Some(tune) = tune {
+        let in_a_patch = |index: &usize| params::def(*index).is_some_and(|def| !NOT_IN_A_PATCH.contains(&def.id));
+        editor_params.patches = tune
+            .names
+            .iter()
+            .zip(&tune.knobs)
+            .zip(&tune.programs)
+            .map(|((name, plain), program)| sid_editor::PatchInfo {
+                name: name.clone(),
+                values: (0..params::COUNT).filter(in_a_patch).filter_map(|index| Some((index, params::def(index)?.to_normalized(plain[index])))).collect(),
+                program: tune.with_programs.then(|| sid_params::program::encode(program)),
+            })
+            .collect();
+        patch = tune.chosen;
+        let held = editor_params.patches[patch].program;
+        choice = sid_editor::ProgramChoice { held, on: held.is_some() };
+        for (index, value) in tune.knobs[patch].iter().enumerate().filter(|(index, _)| in_a_patch(index)) {
+            if let Some(def) = params::def(index) {
+                values[index].store(def.to_normalized(*value).to_bits(), Ordering::Relaxed);
+            }
+        }
+        if options.model_8580 {
+            if let Some(index) = params::index_of(params::MODEL) {
+                values[index].store(1.0f64.to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+    let shared = Shared::new(values, Arc::new(AtomicUsize::new(patch)), Arc::new(sid_editor::Kept::new(choice)));
     let monitor = Monitor::new();
     monitor.set_sample_rate(RATE);
     for note in &options.hold {
@@ -148,7 +294,7 @@ fn main() {
         let shared = shared.clone();
         Box::new(move || shared.drain_gestures(|_| {}))
     };
-    let result = sid_editor::run_standalone(&options.title, shared, sid_params::editing::editor_params(), Some(monitor), wake);
+    let result = sid_editor::run_standalone(&options.title, shared, editor_params, Some(monitor), wake, options.drop);
 
     stop.store(true, Ordering::Relaxed);
     let _ = thread.join();

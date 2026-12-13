@@ -42,6 +42,11 @@ const ROW_Y: [i32; 3] = [56, 114, 172];
 const ROW_H: i32 = 56;
 const FILTER_Y: i32 = 232;
 const MOD_Y: i32 = 290;
+/// Where the name of a dropped tune goes: right of the filter's knobs, with room for the
+/// 32 characters a tune's title can have.
+const TUNE_X: i32 = 272;
+/// The program switch, right of the TUNE label: x, y, width, height.
+const PROGRAM_SWITCH: [i32; 4] = [TUNE_X + 34, FILTER_Y + 8, 56, 15];
 /// Knob columns of the modulation row: the six above and two more to their left.
 const MOD_X: [i32; 8] = [72, 124, 176, 228, 280, 332, 384, 436];
 const FOOTER_Y: i32 = 396;
@@ -149,6 +154,8 @@ pub struct Control {
     color: Color,
     /// For a pulse-width knob: the waveform parameter that decides whether it is dimmed.
     dim_unless_pulse: Option<usize>,
+    /// A register program decides this in place of the control: drawn dim while one plays.
+    overridden: bool,
     /// How far the grab area reaches beyond the rectangle: to each side, and below it
     /// over the label. Zero for buttons.
     pad_x: i32,
@@ -162,11 +169,11 @@ pub struct Panel {
 
 fn knob(param: usize, cx: i32, cy: i32, label: &'static str, color: Color) -> Control {
     let half = KNOB_RADIUS + 3;
-    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, dim_unless_pulse: None, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
+    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, dim_unless_pulse: None, overridden: false, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
 }
 
 fn button(param: usize, kind: Kind, x: i32, y: i32, w: i32, face: Face, color: Color) -> Control {
-    Control { param, kind, x, y, w, h: 15, face, color, dim_unless_pulse: None, pad_x: 0, pad_bottom: 0 }
+    Control { param, kind, x, y, w, h: 15, face, color, dim_unless_pulse: None, overridden: false, pad_x: 0, pad_bottom: 0 }
 }
 
 impl Panel {
@@ -225,10 +232,37 @@ impl Panel {
             }
         }
 
+        // What a register program decides for itself: waveform, pulse width, modulation.
+
+        let mut programmed = vec![map.vibrato_rate, map.vibrato_depth, map.vibrato_delay, map.sweep_rate, map.sweep_depth, map.arp, map.arp_speed];
+
+        programmed.extend(map.voices.iter().flat_map(|voice| [voice.wave, voice.width]));
+
+        for control in &mut controls {
+
+            control.overridden = !matches!(control.kind, Kind::Patch(_)) && programmed.contains(&control.param);
+
+        }
+
         Panel { controls, params }
     }
 
     /// The control at a logical position, if any.
+    /// Whether the point is on the program switch, which [Panel::draw_program] draws.
+    pub fn program_hit(&self, x: i32, y: i32) -> bool {
+        let [sx, sy, sw, sh] = PROGRAM_SWITCH;
+        x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    /// The switch between a tune patch's register program and its knobs alone.
+    pub fn draw_program(&self, canvas: &mut Canvas, on: bool, highlighted: bool) {
+        let [x, y, w, h] = PROGRAM_SWITCH;
+        let (back, ink) = if on { (ACCENT_2, BG) } else { (BG, ACCENT_2) };
+        canvas.fill_rect(x, y, w, h, back);
+        canvas.frame_rect(x, y, w, h, if highlighted { TEXT } else { ACCENT_2 });
+        canvas.text(x + (w - text_width("PROGRAM")) / 2 + 1, y + 4, "PROGRAM", ink);
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
         self.controls.iter().position(|c| x >= c.x - c.pad_x && x < c.x + c.w + c.pad_x && y >= c.y && y < c.y + c.h + c.pad_bottom)
     }
@@ -339,6 +373,18 @@ impl Panel {
         }
     }
 
+    /// The tune whose instruments are in the patch list, in the free end of the filter
+    /// row, where no readout covers it.
+    pub fn draw_tune(&self, canvas: &mut Canvas, title: &str) {
+        canvas.text(TUNE_X, FILTER_Y + 12, "TUNE", MUTED);
+        canvas.text(TUNE_X, FILTER_Y + 30, title, ACCENT_2);
+    }
+
+    /// A line of text where the footer shows the value in hand: what a dropped file did.
+    pub fn draw_message(&self, canvas: &mut Canvas, text: &str) {
+        canvas.text(200, FOOTER_Y + 8, text, ACCENT_2);
+    }
+
     /// Everything that follows the values: knobs, buttons and the footer readout.
     /// `active` is the control under the pointer or being dragged. Without a `frame` the
     /// monitor stays empty.
@@ -354,9 +400,10 @@ impl Panel {
         pressed: Option<u8>,
         patch: usize,
         typing_base: Option<u8>,
+        program_on: bool,
     ) {
         if let Some(info) = self.params.patches.get(patch) {
-            let end = canvas.text(PATCH_NAME_X, FOOTER_Y + 8, info.name, TEXT);
+            let end = canvas.text(PATCH_NAME_X, FOOTER_Y + 8, &info.name, TEXT);
             // The edited mark: the values are no longer the patch's own.
             if !self.matches(patch, value) {
                 canvas.fill_rect(end + 3, FOOTER_Y + 9, 4, 4, ACCENT_2);
@@ -399,9 +446,11 @@ impl Panel {
             let steps = self.params.infos.get(control.param).map_or(1, |i| i.steps.max(1));
             let step = (v * steps as f64).round() as u32;
             let highlighted = active == Some(index);
+            // What a playing program decides is shown, but as not in charge.
+            let overridden = program_on && control.overridden;
             match control.kind {
                 Kind::Knob => {
-                    let dimmed = control.dim_unless_pulse.is_some_and(|wave| (value(wave) * 3.0).round() as u32 != 2);
+                    let dimmed = overridden || control.dim_unless_pulse.is_some_and(|wave| (value(wave) * 3.0).round() as u32 != 2);
                     let color = if dimmed { MUTED } else { control.color };
                     let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
                     for r in [KNOB_RADIUS + 3, KNOB_RADIUS + 2] {
@@ -422,9 +471,10 @@ impl Panel {
                         Kind::Radio(plain) => step == plain,
                         _ => step != 0,
                     };
-                    let (back, ink) = if on { (control.color, BG) } else { (BG, control.color) };
+                    let color = if overridden { MUTED } else { control.color };
+                    let (back, ink) = if on { (color, BG) } else { (BG, color) };
                     canvas.fill_rect(control.x, control.y, control.w, control.h, back);
-                    canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { control.color });
+                    canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { color });
                     match control.face {
                         Face::Text(label) => {
                             canvas.text(control.x + (control.w - text_width(label)) / 2 + 1, control.y + 4, label, ink);

@@ -35,18 +35,20 @@ impl HasWindowHandle for Parent {
 
 /// Opens the editor as a window of its own and returns when the user closes it. For the
 /// standalone player. `wake` is called after gestures were queued, as in [Editor::open].
+/// `dropped` are files to load at once, as if dropped on the panel.
 pub fn run_standalone(
     title: &str,
     shared: Arc<Shared>,
     params: EditorParams,
     monitor: Option<Arc<monitor::Monitor>>,
     wake: Box<dyn Fn() + Send>,
+    dropped: Vec<std::path::PathBuf>,
 ) -> Result<(), String> {
     let settings = baseview::WindowSettings::new()
         .with_title(title)
         .with_size(baseview::dpi::PhysicalSize::new(WIDTH * 2, HEIGHT * 2))
         .with_resizable(true);
-    let window = baseview::Window::create(settings, move |context| window::Handler::new(context, shared, params, monitor, wake))
+    let window = baseview::Window::create(settings, move |context| window::Handler::new(context, shared, params, monitor, wake, &dropped))
         .map_err(|e| e.to_string())?;
     window.run_until_closed().map_err(|e| e.to_string())
 }
@@ -73,7 +75,7 @@ impl Editor {
             .with_size(baseview::dpi::PhysicalSize::new(size.0, size.1))
             .with_resizable(true)
             .with_parent(&parent);
-        let window = baseview::Window::create(settings, move |context| window::Handler::new(context, shared, params, monitor, wake))
+        let window = baseview::Window::create(settings, move |context| window::Handler::new(context, shared, params, monitor, wake, &[]))
             .map_err(|e| e.to_string())?;
         window.show().map_err(|e| e.to_string())?;
         Ok(Editor { window })

@@ -35,6 +35,14 @@ impl Player {
         }
     }
 
+    /// Sets or removes the register program every note plays. No allocation.
+    pub fn set_program(&mut self, program: Option<sid_instrument::Program>) {
+        if self.settings.patch.program != program {
+            self.settings.patch.program = program;
+            self.dirty = true;
+        }
+    }
+
     /// Plays what changed in the set of held keys, one bit per note. No allocation.
     pub fn set_keys(&mut self, keys: [u64; 2]) {
         for (word, (now, seen)) in keys.iter().zip(self.keys_seen.iter_mut()).enumerate() {

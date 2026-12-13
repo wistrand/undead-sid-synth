@@ -10,3 +10,6 @@ pub mod editing;
 pub mod params;
 pub mod patches;
 pub mod player;
+pub mod program;
+#[cfg(feature = "tune")]
+pub mod tune;

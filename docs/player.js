@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261213h';
+  const VERSION = '20261213l';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -77,10 +77,12 @@
     if (!ready) return;
     const values = new Float64Array(x.memory.buffer, x.ui_values(), count).slice();
     const keys = Array.from(new Uint32Array(x.memory.buffer, x.ui_keys(), 4));
-    const now = values.join() + '|' + keys.join();
+    // The register program of a tune patch, when the panel's PROGRAM switch is on.
+    const program = new Uint8Array(x.memory.buffer, x.ui_program(), 41).slice();
+    const now = values.join() + '|' + keys.join() + '|' + program.join();
     if (now === sent) return;
     sent = now;
-    node.port.postMessage({ type: 'state', values, keys });
+    node.port.postMessage({ type: 'state', values, keys, program });
   };
   const start = async () => {
     if (audio) {
@@ -148,6 +150,28 @@
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
   canvas.addEventListener('pointerleave', () => x.ui_leave());
+
+  // ---- a dropped .sid file: its instruments join the patch selector. The file never
+  // leaves the page; the wasm runs the tune's code to find them.
+  canvas.addEventListener('dragover', (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
+  canvas.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const dropped = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!dropped) return;
+    const name = dropped.name.replace(/[^\x20-\x7e]/g, '?').slice(0, 32);
+    let data = new Uint8Array(0);
+    // Larger than any tune: hand over nothing, and the panel says what it thinks of that.
+    if (dropped.size <= 1 << 20) {
+      try { data = new Uint8Array(await dropped.arrayBuffer()); } catch (err) { /* unreadable: as above */ }
+    }
+    const at = x.ui_file(data.length);
+    if (!at && data.length > 0) return;
+    if (data.length > 0) new Uint8Array(x.memory.buffer, at, data.length).set(data);
+    const text = new Uint8Array(x.memory.buffer, x.ui_text(), 32);
+    for (let i = 0; i < name.length; i++) text[i] = name.charCodeAt(i);
+    x.ui_drop(name.length);
+    sync();
+  });
 
   // ---- keys, while the panel has the focus. Keys the panel does not use stay the page's.
   const key = (e, down) => {

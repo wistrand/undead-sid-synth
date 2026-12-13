@@ -55,6 +55,50 @@ pub enum Gesture {
     /// patch change), for the host to undo as one. Each is still a complete edit.
     GroupBegin,
     GroupEnd,
+    /// The patch now loaded has this register program, or none. Not a parameter: the
+    /// plugin carries it to its instrument and into its saved state.
+    Program(Option<ProgramBytes>),
+}
+
+/// A register program as the editor passes it on: bytes it does not look into.
+pub const PROGRAM_BYTES: usize = 40;
+pub type ProgramBytes = [u8; PROGRAM_BYTES];
+
+/// The register program that belongs to the sound in hand, and whether its notes play it.
+/// With `on` false the sound is its knobs alone and `held` waits to be switched back on.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub struct ProgramChoice {
+    pub held: Option<ProgramBytes>,
+    pub on: bool,
+}
+
+impl ProgramChoice {
+    /// The program the instrument should play.
+    pub fn in_use(&self) -> Option<ProgramBytes> {
+        self.held.filter(|_| self.on)
+    }
+}
+
+/// What the plugin keeps while the window is closed, apart from the parameter values: the
+/// program of the sound in hand and the tune whose instruments are in the patch list.
+/// Never locked on an audio thread.
+#[derive(Default)]
+pub struct Kept {
+    program: Mutex<ProgramChoice>,
+    tune: Mutex<Option<Tune>>,
+}
+
+impl Kept {
+    pub fn new(program: ProgramChoice) -> Kept {
+        Kept { program: Mutex::new(program), tune: Mutex::new(None) }
+    }
+
+    /// For the plugin, when a project loads.
+    pub fn set_program(&self, choice: ProgramChoice) {
+        if let Ok(mut program) = self.program.lock() {
+            *program = choice;
+        }
+    }
 }
 
 /// State shared between the plugin and the window.
@@ -64,15 +108,43 @@ pub struct Shared {
     values: Arc<[AtomicU64]>,
     /// The factory patch last chosen. Owned by the plugin, so it outlives the window.
     patch: Arc<AtomicUsize>,
+    /// Owned by the plugin, so it outlives the window.
+    kept: Arc<Kept>,
     gestures: Mutex<Vec<Gesture>>,
 }
 
 impl Shared {
-    pub fn new(values: Arc<[AtomicU64]>, patch: Arc<AtomicUsize>) -> Arc<Shared> {
-        Arc::new(Shared { values, patch, gestures: Mutex::new(Vec::with_capacity(128)) })
+    pub fn new(values: Arc<[AtomicU64]>, patch: Arc<AtomicUsize>, kept: Arc<Kept>) -> Arc<Shared> {
+        Arc::new(Shared { values, patch, kept, gestures: Mutex::new(Vec::with_capacity(128)) })
     }
 
-    fn patch(&self) -> usize {
+    pub fn program(&self) -> ProgramChoice {
+        self.kept.program.lock().map(|choice| *choice).unwrap_or_default()
+    }
+
+    /// The tune whose instruments the patch list had when the window last closed.
+    fn tune(&self) -> Option<Tune> {
+        self.kept.tune.lock().ok().and_then(|tune| tune.clone())
+    }
+
+    fn set_tune(&self, tune: Tune) {
+        if let Ok(mut kept) = self.kept.tune.lock() {
+            *kept = Some(tune);
+        }
+    }
+
+    /// As [Shared::program], but None instead of waiting if the window has it in hand.
+    /// For a synth thread that must not stall.
+    pub fn try_program(&self) -> Option<ProgramChoice> {
+        self.kept.program.try_lock().ok().map(|choice| *choice)
+    }
+
+    fn set_program(&self, choice: ProgramChoice) {
+        self.kept.set_program(choice);
+    }
+
+    /// The patch last chosen with the selector, by its position in [EditorParams::patches].
+    pub fn patch(&self) -> usize {
         self.patch.load(Ordering::Relaxed)
     }
 
@@ -160,8 +232,10 @@ pub struct ParamMap {
 /// A factory patch: the normalized value it gives each parameter index it sets.
 #[derive(Clone)]
 pub struct PatchInfo {
-    pub name: &'static str,
+    pub name: String,
     pub values: Vec<(usize, f64)>,
+    /// The register program its notes play on top of the values: a patch from a tune.
+    pub program: Option<ProgramBytes>,
 }
 
 /// The plugin's parameters, as handed to the editor.
@@ -171,6 +245,26 @@ pub struct EditorParams {
     pub map: ParamMap,
     /// Factory patches, in selector order. May be empty: then there is no selector.
     pub patches: Vec<PatchInfo>,
+    /// Starts reading the bytes of a file dropped on the panel as a tune, whose instruments
+    /// the selector then lists after the factory patches. None where there is nothing to
+    /// read them with.
+    pub load_tune: Option<fn(&[u8]) -> Result<Box<dyn TuneJob>, String>>,
     /// The text for a parameter index and normalized value.
     pub display: fn(usize, f64) -> String,
+}
+
+/// What a dropped tune gave: its title and its instruments as patches.
+#[derive(Clone)]
+pub struct Tune {
+    pub title: String,
+    pub patches: Vec<PatchInfo>,
+}
+
+/// Reading a tune takes a second or two, so it is done a slice at a time between
+/// pictures, and the panel shows how far it has come.
+pub trait TuneJob: Send {
+    /// Does a slice of the work, some tens of milliseconds at most. Returns how far it
+    /// has come, 0 to 1; at 1 [TuneJob::finish] is due.
+    fn step(&mut self) -> f32;
+    fn finish(self: Box<Self>) -> Result<Tune, String>;
 }

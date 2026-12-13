@@ -28,6 +28,13 @@ pub struct Controller {
     /// The processor's display data, once the host has connected the two.
     #[cfg(feature = "gui")]
     monitor: RefCell<Option<Arc<sid_editor::monitor::Monitor>>>,
+    /// The processor's program slot, likewise: where the editor puts a tune patch's program.
+    #[cfg(feature = "gui")]
+    program: RefCell<Option<Arc<sid_params::program::Slot>>>,
+    /// What the editor keeps across closing and reopening: the program of the sound in
+    /// hand, set here when a project loads, and the tune in its patch list.
+    #[cfg(feature = "gui")]
+    kept: Arc<sid_editor::Kept>,
 }
 
 impl Class for Controller {
@@ -63,8 +70,9 @@ impl IConnectionPointTrait for Controller {
 
     unsafe fn notify(&self, message: *mut IMessage) -> tresult {
         #[cfg(feature = "gui")]
-        if let Some(monitor) = crate::link::receive(message) {
+        if let Some((monitor, program)) = crate::link::receive(message) {
             *self.monitor.borrow_mut() = Some(monitor);
+            *self.program.borrow_mut() = Some(program);
             return kResultOk;
         }
         let _ = message;
@@ -84,6 +92,10 @@ impl Controller {
             patch: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(feature = "gui")]
             monitor: RefCell::new(None),
+            #[cfg(feature = "gui")]
+            program: RefCell::new(None),
+            #[cfg(feature = "gui")]
+            kept: Arc::default(),
         }
     }
 }
@@ -102,10 +114,15 @@ impl IEditControllerTrait for Controller {
     /// The host hands over the processor's state after loading it, so the controls show
     /// what the processor plays. A bad state leaves the controls as they are.
     unsafe fn setComponentState(&self, state: *mut IBStream) -> tresult {
-        let Ok(plain) = state::read(state) else {
+        let Ok(loaded) = state::read(state) else {
             return kResultFalse;
         };
-        for (index, value) in plain.iter().enumerate() {
+        #[cfg(feature = "gui")]
+        {
+            let held = loaded.program.as_ref().map(sid_params::program::encode);
+            self.kept.set_program(sid_editor::ProgramChoice { held, on: held.is_some() });
+        }
+        for (index, value) in loaded.plain.iter().enumerate() {
             if let Some(def) = params::def(index) {
                 self.values[index].store(def.to_normalized(*value).to_bits(), Ordering::Relaxed);
             }
@@ -230,8 +247,8 @@ impl IEditControllerTrait for Controller {
         if name.is_null() || std::ffi::CStr::from_ptr(name) != std::ffi::CStr::from_ptr(ViewType::kEditor) {
             return ptr::null_mut();
         }
-        let shared = sid_editor::Shared::new(self.values.clone(), self.patch.clone());
-        let view = crate::view::EditorView::new(shared, self.handler.borrow().clone(), self.monitor.borrow().clone());
+        let shared = sid_editor::Shared::new(self.values.clone(), self.patch.clone(), self.kept.clone());
+        let view = crate::view::EditorView::new(shared, self.handler.borrow().clone(), self.monitor.borrow().clone(), self.program.borrow().clone());
         vst3::ComWrapper::new(view).to_com_ptr::<IPlugView>().map_or(ptr::null_mut(), |view| view.into_raw())
     }
 

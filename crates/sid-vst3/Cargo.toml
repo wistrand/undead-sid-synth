@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["gui"]
 # The pixel editor. Without it the plugin has host-generic controls only; IDs, parameters
 # and saved state are the same either way.
-gui = ["dep:sid-editor", "sid-params/editor"]
+gui = ["dep:sid-editor", "sid-params/editor", "sid-params/tune"]
 
 [dependencies]
 # Exact pin: the version reviewed in agent_docs/dependencies.md. Never use vst3-sys (GPLv3).

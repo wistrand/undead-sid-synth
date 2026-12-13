@@ -47,7 +47,15 @@ struct Editor {
     keys: [u32; 4],
     samples: Vec<f32>,
     text: [u8; TEXT_CAPACITY],
+    /// A dropped file's bytes, sized by [ui_file].
+    file: Vec<u8>,
+    /// What [ui_program] returns.
+    program: [u8; PROGRAM_MESSAGE],
 }
+
+/// A register program between the two threads: a byte that says whether there is one,
+/// then its bytes (`sid_params::program`).
+const PROGRAM_MESSAGE: usize = 1 + sid_params::program::BYTES;
 
 static mut EDITOR: Option<Editor> = None;
 
@@ -61,7 +69,7 @@ fn editor() -> Option<&'static mut Editor> {
 pub extern "C" fn ui_init(width: u32, height: u32) {
     let values: Arc<[AtomicU64]> =
         (0..params::COUNT).map(|index| AtomicU64::new(params::def(index).map_or(0.0, |d| d.default_normalized()).to_bits())).collect();
-    let shared = Shared::new(values, Arc::new(AtomicUsize::new(0)));
+    let shared = Shared::new(values, Arc::new(AtomicUsize::new(0)), Arc::default());
     let monitor = Monitor::new();
     let ui = Ui::new(shared.clone(), sid_params::editing::editor_params(), Some(monitor.clone()), width, height);
     let mut editor = Editor {
@@ -76,6 +84,8 @@ pub extern "C" fn ui_init(width: u32, height: u32) {
         keys: [0; 4],
         samples: vec![0.0; MONITOR_CAPACITY],
         text: [0; TEXT_CAPACITY],
+        file: Vec::new(),
+        program: [0; PROGRAM_MESSAGE],
     };
     editor.size(width, height);
     // SAFETY: as in `editor`.
@@ -179,6 +189,36 @@ pub extern "C" fn ui_key(length: u32, down: i32, repeat: i32, plain: i32) -> i32
     editor.ui.key(code, down != 0, repeat != 0, plain != 0) as i32
 }
 
+/// Makes room for a dropped file of `length` bytes and returns where the page writes
+/// them, or null if that is larger than any tune.
+#[no_mangle]
+pub extern "C" fn ui_file(length: u32) -> *mut u8 {
+    let Some(editor) = editor() else {
+        return std::ptr::null_mut();
+    };
+    if length as u64 > sid_editor::ui::MAX_TUNE_BYTES {
+        return std::ptr::null_mut();
+    }
+    editor.file.clear();
+    editor.file.resize(length as usize, 0);
+    editor.file.as_mut_ptr()
+}
+
+/// A file was dropped on the canvas: its bytes are at [ui_file], and the first
+/// `name_length` bytes at [ui_text] are its name. A tune is read a slice at a time by the
+/// [ui_draw] calls that follow, with its progress in the footer; then its instruments
+/// are in the patch selector and the first is loaded. Anything else leaves a message.
+#[no_mangle]
+pub extern "C" fn ui_drop(name_length: u32) -> i32 {
+    let Some(editor) = editor() else {
+        return 0;
+    };
+    let name = editor.text.get(..name_length as usize).map(|bytes| String::from_utf8_lossy(bytes).into_owned()).unwrap_or_default();
+    let taken = editor.ui.drop_tune(&name, &editor.file);
+    editor.file = Vec::new();
+    taken as i32
+}
+
 #[no_mangle]
 pub extern "C" fn ui_value_count() -> u32 {
     params::COUNT as u32
@@ -194,6 +234,21 @@ pub extern "C" fn ui_values() -> *const f64 {
         *value = editor.shared.value(index);
     }
     editor.values.as_ptr()
+}
+
+/// The register program the panel's switch has on, for the page to copy to
+/// [synth_program]: 41 bytes, the first 0 if there is none.
+#[no_mangle]
+pub extern "C" fn ui_program() -> *const u8 {
+    let Some(editor) = editor() else {
+        return std::ptr::null();
+    };
+    editor.program = [0; PROGRAM_MESSAGE];
+    if let Some(bytes) = editor.shared.program().in_use() {
+        editor.program[0] = 1;
+        editor.program[1..].copy_from_slice(&bytes);
+    }
+    editor.program.as_ptr()
 }
 
 /// The keys held on the on-screen and computer keyboards as of this call: four 32-bit
@@ -247,6 +302,7 @@ const RENDER_CAPACITY: usize = 4096;
 struct Synth {
     player: Player,
     values: Vec<f64>,
+    program: [u8; PROGRAM_MESSAGE],
     out: Vec<f32>,
 }
 
@@ -264,6 +320,7 @@ pub extern "C" fn synth_init(rate: f64) {
     let synth = Synth {
         player: Player::new(rate.clamp(8000.0, 768_000.0).round() as u32),
         values: (0..params::COUNT).map(|index| params::def(index).map_or(0.0, |d| d.default_normalized())).collect(),
+        program: [0; PROGRAM_MESSAGE],
         out: vec![0.0; RENDER_CAPACITY],
     };
     // SAFETY: as in `editor`.
@@ -277,8 +334,14 @@ pub extern "C" fn synth_values() -> *mut f64 {
     synth().map_or(std::ptr::null_mut(), |synth| synth.values.as_mut_ptr())
 }
 
-/// Takes the values at [synth_values] and the held keys, as [ui_keys] gives them. They
-/// sound from the next [synth_render]. No allocation.
+/// Where the worklet writes what [ui_program] gave, before [synth_apply].
+#[no_mangle]
+pub extern "C" fn synth_program() -> *mut u8 {
+    synth().map_or(std::ptr::null_mut(), |synth| synth.program.as_mut_ptr())
+}
+
+/// Takes the values at [synth_values], the program at [synth_program] and the held keys,
+/// as [ui_keys] gives them. They sound from the next [synth_render]. No allocation.
 #[no_mangle]
 pub extern "C" fn synth_apply(keys0: u32, keys1: u32, keys2: u32, keys3: u32) {
     let Some(synth) = synth() else {
@@ -287,6 +350,7 @@ pub extern "C" fn synth_apply(keys0: u32, keys1: u32, keys2: u32, keys3: u32) {
     for (index, value) in synth.values.iter().enumerate() {
         synth.player.set_value(index, *value);
     }
+    synth.player.set_program(if synth.program[0] != 0 { sid_params::program::decode(&synth.program[1..]) } else { None });
     synth.player.set_keys([keys0 as u64 | (keys1 as u64) << 32, keys2 as u64 | (keys3 as u64) << 32]);
 }
 

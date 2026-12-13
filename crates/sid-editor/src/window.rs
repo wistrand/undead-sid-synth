@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use baseview::{Event, EventStatus, HandlerError, MouseButton, MouseEvent, TimerHandle, WindowContext, WindowEvent, WindowHandler, WindowSize};
+use baseview::{DropData, DropEffect, Event, EventStatus, HandlerError, MouseButton, MouseEvent, TimerHandle, WindowContext, WindowEvent, WindowHandler, WindowSize};
 use keyboard_types::KeyState;
 
 use crate::monitor::Monitor;
@@ -27,14 +27,26 @@ pub struct Handler {
 }
 
 impl Handler {
-    pub fn new(context: WindowContext, shared: Arc<Shared>, params: EditorParams, monitor: Option<Arc<Monitor>>, wake: Box<dyn Fn() + Send>) -> Result<Handler, HandlerError> {
+    /// `dropped` are files to take as if they had been dropped on the panel at once.
+    pub fn new(
+        context: WindowContext,
+        shared: Arc<Shared>,
+        params: EditorParams,
+        monitor: Option<Arc<Monitor>>,
+        wake: Box<dyn Fn() + Send>,
+        dropped: &[std::path::PathBuf],
+    ) -> Result<Handler, HandlerError> {
         let display = softbuffer::Context::new(context.clone())?;
         let mut surface = softbuffer::Surface::new(&display, context.clone())?;
         let size = context.size().physical;
         surface.resize(size.width.try_into()?, size.height.try_into()?)?;
         // Stops with the window; nothing runs while the editor is closed.
         let timer = context.create_timer(FRAME)?;
-        let ui = Ui::new(shared, params, monitor, size.width, size.height);
+        let mut ui = Ui::new(shared, params, monitor, size.width, size.height);
+        if !dropped.is_empty() {
+            ui.drop_files(dropped);
+            wake();
+        }
         Ok(Handler { context, ui: RefCell::new(ui), surface: RefCell::new(surface), wake, _timer: timer, opened: Instant::now() })
     }
 }
@@ -65,9 +77,22 @@ impl WindowHandler for Handler {
     }
 
     fn on_timer(&self, _timer: &TimerHandle) {
-        let mut ui = self.ui.borrow_mut();
-        ui.tick();
-        if ui.stale() {
+        let (reading, stale) = {
+            let mut ui = self.ui.borrow_mut();
+            let reading = ui.reading();
+            ui.tick();
+            if reading {
+                // Frames here are twice as far apart as a slice needs.
+                ui.read_more();
+            }
+            (reading, ui.stale())
+        };
+        // A tune read to its end loads a patch: gestures to deliver, as after an event,
+        // and with the editor released for the same reason.
+        if reading {
+            (self.wake)();
+        }
+        if stale {
             self.context.request_redraw();
         }
     }
@@ -78,6 +103,19 @@ impl WindowHandler for Handler {
         // once (Windows), they arrive in this same handler.
         if matches!(event, Event::Mouse(MouseEvent::ButtonPressed { button: MouseButton::Left, .. })) && !self.context.has_focus() {
             let _ = self.context.focus();
+        }
+        // A dragged or dropped file: a tune whose instruments go to the patch selector.
+        match &event {
+            Event::Mouse(MouseEvent::DragEntered { data, .. } | MouseEvent::DragMoved { data, .. }) => {
+                return if matches!(data, DropData::Files(_)) { EventStatus::AcceptDrop(DropEffect::Copy) } else { EventStatus::Ignored };
+            }
+            Event::Mouse(MouseEvent::DragDropped { data: DropData::Files(paths), .. }) => {
+                let taken = self.ui.borrow_mut().drop_files(paths);
+                (self.wake)();
+                self.context.request_redraw();
+                return if taken { EventStatus::AcceptDrop(DropEffect::Copy) } else { EventStatus::Ignored };
+            }
+            _ => {}
         }
         let stale = {
             let mut ui = self.ui.borrow_mut();

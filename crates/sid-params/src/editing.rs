@@ -47,14 +47,19 @@ pub fn editor_params() -> EditorParams {
     let patches = crate::patches::FACTORY
         .iter()
         .map(|patch| PatchInfo {
-            name: patch.name,
+            name: patch.name.to_string(),
             values: patch.plain().filter_map(|(index, plain)| Some((index, params::def(index)?.to_normalized(plain)))).collect(),
+            program: None,
         })
         .collect();
     EditorParams {
         infos,
         map,
         patches,
+        #[cfg(feature = "tune")]
+        load_tune: Some(load_tune),
+        #[cfg(not(feature = "tune"))]
+        load_tune: None,
         display: |index, value| match params::def(index) {
             Some(def) if def.units.is_empty() => def.display(value),
             Some(def) => format!("{} {}", def.display(value), def.units),
@@ -62,3 +67,34 @@ pub fn editor_params() -> EditorParams {
         },
     }
 }
+
+/// Starts reading a `.sid` file's first subsong for its instruments: each a register
+/// program on top of knob values that come as near as knobs can.
+#[cfg(feature = "tune")]
+fn load_tune(bytes: &[u8]) -> Result<Box<dyn sid_editor::TuneJob>, String> {
+    if !(bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID")) {
+        return Err("NOT A SID FILE".to_string());
+    }
+    Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, 0)?, title: crate::tune::title(bytes) }))
+}
+
+#[cfg(feature = "tune")]
+struct TuneReading {
+    extraction: crate::tune::Extraction,
+    title: String,
+}
+
+#[cfg(feature = "tune")]
+impl sid_editor::TuneJob for TuneReading {
+    fn step(&mut self) -> f32 {
+        self.extraction.step()
+    }
+
+    fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
+        let ranked = self.extraction.finish().map_err(|_| "NO INSTRUMENT FOUND".to_string())?;
+        let patches = ranked.iter().map(|(patch, _)| PatchInfo { name: patch.name.clone(), values: crate::tune::to_knobs(patch).patch_values(), program: Some(crate::program::encode(&crate::tune::to_program(patch).0)) }).collect();
+        Ok(sid_editor::Tune { title: self.title, patches })
+    }
+}
+
+const _: () = assert!(crate::program::BYTES == sid_editor::PROGRAM_BYTES);

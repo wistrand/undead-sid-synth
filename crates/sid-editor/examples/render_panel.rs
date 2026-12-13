@@ -25,8 +25,8 @@ fn params() -> EditorParams {
         vibrato_rate: 7, vibrato_depth: 8, vibrato_delay: 9, sweep_rate: 10, sweep_depth: 11, arp: 12, arp_speed: 13, bend_range: 14,
         voices: [row(15), row(23), row(31)],
     };
-    let patches = vec![PatchInfo { name: "NIGHT DRIVE", values: vec![(2, 0.0)] }];
-    EditorParams { infos, map, patches, display: |_, value| format!("{:.0}%", value * 100.0) }
+    let patches = vec![PatchInfo { name: "NIGHT DRIVE".to_string(), values: vec![(2, 0.0)], program: None }];
+    EditorParams { infos, map, patches, load_tune: None, display: |_, value| format!("{:.0}%", value * 100.0) }
 }
 
 /// A PNG with stored (uncompressed) deflate blocks: no dependency needed.
@@ -110,6 +110,6 @@ fn main() {
             _ => (-9, -9),
         };
     }
-    panel.draw_dynamic(&mut canvas, &value, panel.controls.iter().position(|c| c.param == 2), Some(&frame), Some(72), 0, Some(48));
+    panel.draw_dynamic(&mut canvas, &value, panel.controls.iter().position(|c| c.param == 2), Some(&frame), Some(72), 0, Some(48), false);
     std::fs::write(path, png(width, height, &pixels)).expect("write png");
 }

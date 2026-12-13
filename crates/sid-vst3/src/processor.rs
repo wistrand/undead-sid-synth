@@ -29,6 +29,9 @@ struct Engine {
     /// The `Processor::loads` count this engine has taken its settings from.
     loads_seen: u32,
     instrument: Option<Box<Instrument>>,
+    /// The register program in use, and the write of `Processor::program` it came with.
+    program: Option<sid_instrument::Program>,
+    program_seen: u32,
     /// Where rendered samples are copied for the editor's monitor. Write-only here.
     #[cfg(feature = "gui")]
     monitor: std::sync::Arc<sid_editor::monitor::Monitor>,
@@ -74,6 +77,8 @@ impl Engine {
             match self.instrument.as_deref_mut() {
                 Some(instrument) => {
                     if self.dirty {
+                        // Settings are rebuilt from the parameters, which know no program.
+                        self.settings.patch.program = self.program;
                         instrument.set_model(self.settings.model);
                         instrument.set_level(self.settings.level);
                         instrument.set_patch(&self.settings.patch);
@@ -152,6 +157,9 @@ pub struct Processor {
     loads: AtomicU32,
     /// Asks `process` to silence the chip before its next sample.
     reset: AtomicBool,
+    /// The register program in use. Not a parameter, so the host does not carry it: the
+    /// editor and `setState` write it here, `process` and `getState` read it.
+    program: std::sync::Arc<sid_params::program::Slot>,
     /// The host, to create the message that tells the controller about the monitor.
     host: RefCell<Option<ComPtr<IHostApplication>>>,
     #[cfg(feature = "gui")]
@@ -177,6 +185,8 @@ impl Processor {
                 dirty: true,
                 loads_seen: 0,
                 instrument: None,
+                program: None,
+                program_seen: u32::MAX,
                 #[cfg(feature = "gui")]
                 monitor: monitor.clone(),
                 #[cfg(feature = "gui")]
@@ -188,6 +198,7 @@ impl Processor {
             shared: std::array::from_fn(|index| AtomicI32::new(defaults[index])),
             loads: AtomicU32::new(0),
             reset: AtomicBool::new(false),
+            program: std::sync::Arc::new(sid_params::program::Slot::new()),
         }
     }
 
@@ -210,10 +221,10 @@ impl IPluginBaseTrait for Processor {
 
 impl IConnectionPointTrait for Processor {
     /// The host connects processor and controller once both exist. The only thing said
-    /// over the connection is where the monitor's display data is.
+    /// over the connection is where the monitor's display data and the program slot are.
     unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
         #[cfg(feature = "gui")]
-        crate::link::send(&self.host.borrow(), other, &self.monitor);
+        crate::link::send(&self.host.borrow(), other, &self.monitor, &self.program);
         let _ = other;
         kResultOk
     }
@@ -309,19 +320,21 @@ impl IComponentTrait for Processor {
 
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
         // A bad state is rejected whole and the current settings stay.
-        let Ok(plain) = state::read(state) else {
+        let Ok(loaded) = state::read(state) else {
             return kResultFalse;
         };
-        for (slot, value) in self.shared.iter().zip(plain) {
+        for (slot, value) in self.shared.iter().zip(loaded.plain) {
             slot.store(value, Ordering::Relaxed);
         }
+        // A state without a program section has none: it replaces the one in use.
+        self.program.set(loaded.program);
         // Published after the values, so process sees all of them.
         self.loads.fetch_add(1, Ordering::Release);
         kResultOk
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
-        if state::write(state, &self.shared_plain()) {
+        if state::write(state, &self.shared_plain(), self.program.get().as_ref()) {
             kResultOk
         } else {
             kResultFalse
@@ -414,6 +427,14 @@ impl IAudioProcessorTrait for Processor {
             engine.loads_seen = loads;
             engine.settings = Settings::from_plain(&self.shared_plain());
             engine.dirty = true;
+        }
+        // A write under way reads as None: the program is picked up by the next block.
+        if let Some((written, program)) = self.program.read() {
+            if written != engine.program_seen {
+                engine.program_seen = written;
+                engine.program = program;
+                engine.dirty = true;
+            }
         }
         if self.reset.swap(false, Ordering::AcqRel) {
             if let Some(instrument) = engine.instrument.as_deref_mut() {

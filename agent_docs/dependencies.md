@@ -89,3 +89,7 @@ are loaded at run time.
 ## Web build (`sid-web`), 2026-12-13
 
 No new crate. `sid-web` depends on `sid-params` and on `sid-editor` with `default-features = false`, which leaves out `baseview`, `softbuffer` and `raw-window-handle` and keeps `keyboard-types` and its `bitflags`. Confirmed with `cargo tree -p sid-web --target wasm32-unknown-unknown --offline`: `keyboard-types` 0.8.3 and `bitflags` 2.13.2 are the only external crates. The published `docs/undead_sid.wasm` therefore carries their code, and `THIRD-PARTY-NOTICES.md` lists both since 2026-12-13. The editor's other crates (`baseview`, `softbuffer` and their trees) are still missing there, which blocks distributing a plugin archive with the editor, not the page. The module imports nothing from the page.
+
+## Tune loading (`sid-params` feature `tune`), 2026-12-13
+
+No external crate. The feature links `sid-player` and its `mos6502` core from the sibling checkout (own code, Apache-2.0, zero dependencies) into the plugin's editor build, the standalone player and the web page's wasm. The plugin built with `--no-default-features` does not link them. `sid-standalone` also links `specmetric` for the `--wav` comparison. `sid-params` with `tune` links `sid-instrument` directly as well, for the program types.

@@ -306,6 +306,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "mos6502"
+version = "0.0.0"
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -600,14 +604,27 @@ version = "0.1.0"
 dependencies = [
  "sid-editor",
  "sid-instrument",
+ "sid-player",
+]
+
+[[package]]
+name = "sid-player"
+version = "0.0.0"
+dependencies = [
+ "mos6502",
+ "sid-core",
 ]
 
 [[package]]
 name = "sid-standalone"
 version = "0.1.0"
 dependencies = [
+ "sid-core",
  "sid-editor",
+ "sid-instrument",
  "sid-params",
+ "sid-player",
+ "specmetric",
 ]
 
 [[package]]
@@ -660,6 +677,10 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
 ]
+
+[[package]]
+name = "specmetric"
+version = "0.0.0"
 
 [[package]]
 name = "syn"

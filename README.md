@@ -21,6 +21,10 @@ account, no sample packs, no internet connection.
 - Low-pass, band-pass and high-pass filter with cutoff and resonance, per-voice routing
 - Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
 - Pitch bend
+- Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
+  can edit, or as the frame-by-frame register program the tune used. No tunes or
+  tune-derived patches are included; a project you save holds the program of the patch
+  you loaded
 - 6581 or 8580, selectable
 - Its own pixel-art interface, and a build without it for hosts that show their own controls
 
