@@ -1,0 +1,18 @@
+[package]
+name = "sid-params"
+description = "UndeadSID parameters, factory patches and the instrument they drive, without any host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# The parameter table in the form the editor takes it.
+editor = ["dep:sid-editor"]
+
+# No external crate. Shared by the plugin, the standalone player and the web build.
+[dependencies]
+# TEMPORARY path dependency, as in sid-vst3.
+sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }
+sid-editor = { path = "../sid-editor", default-features = false, optional = true }

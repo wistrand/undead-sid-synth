@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261212a">
+<link rel="stylesheet" href="style.css?v=20261213c">
 </head>
 <body>
 
@@ -57,7 +57,14 @@
     <h2>The editor</h2>
     <figure class="shot">
       <img src="screenshot.png" width="960" height="844" alt="The UndeadSID editor. A header with logo, oscilloscope, three envelope bars, chip selector and level knob. Three voice rows in orange, green and blue, each with waveform buttons, a filter switch and six knobs. A filter row, a modulation row, a piano keyboard with three keys lit, and a footer showing the patch Night Drive.">
-      <figcaption>
+      <figcaption class="live-only">
+        This is the plugin's own panel and chip model, running in the page. Click the keys,
+        or click the panel and play the computer keyboard: Z to M is one octave, Q to P the
+        next, minus and equals move both an octave. Drag a knob up or down (Shift for fine,
+        double-click to reset) and step through the patches with the arrows at the bottom.
+        <span class="audio-status" aria-live="polite">Sound starts with the first click.</span>
+      </figcaption>
+      <figcaption class="static-only">
         The patch Night Drive holding a C minor chord: <span class="v1">voice 1</span>,
         <span class="v2">voice 2</span> and <span class="v3">voice 3</span> each took one note,
         and the keys light in the color of the voice that plays them. Taken from the running
@@ -66,7 +73,8 @@
     </figure>
     <p class="hint">
       The panel is drawn in whole pixels by the plugin itself, with no GPU and no UI toolkit,
-      and scales to whatever size the host gives its window.
+      and scales to whatever size the host gives its window. That is also why it runs here:
+      the same code is compiled to WebAssembly, with the chip model on the browser's audio thread.
     </p>
   </div>
 </section>
@@ -199,5 +207,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
+<script src="player.js?v=20261213c" defer></script>
 </body>
 </html>

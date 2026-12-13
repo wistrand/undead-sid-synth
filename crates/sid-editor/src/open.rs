@@ -1,0 +1,86 @@
+//! Opening the editor in a window: inside a host's window, or as a window of its own.
+
+use std::ffi::c_void;
+use std::num::{NonZeroIsize, NonZeroU32};
+use std::ptr::NonNull;
+use std::sync::Arc;
+
+use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
+
+use crate::{monitor, window, EditorParams, Shared, HEIGHT, WIDTH};
+
+/// The host window to attach to.
+#[derive(Clone, Copy)]
+pub enum Parent {
+    /// An X11 window ID.
+    X11(NonZeroU32),
+    /// A Win32 `HWND`.
+    Win32(NonZeroIsize),
+    /// A macOS `NSView*`.
+    AppKit(NonNull<c_void>),
+}
+
+impl HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let raw = match *self {
+            Parent::X11(id) => RawWindowHandle::Xcb(raw_window_handle::XcbWindowHandle::new(id)),
+            Parent::Win32(hwnd) => RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(hwnd)),
+            Parent::AppKit(view) => RawWindowHandle::AppKit(raw_window_handle::AppKitWindowHandle::new(view)),
+        };
+        // SAFETY: the host keeps its window alive from `attached` to `removed`, and the
+        // plugin drops the editor in `removed`.
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+/// Opens the editor as a window of its own and returns when the user closes it. For the
+/// standalone player. `wake` is called after gestures were queued, as in [Editor::open].
+pub fn run_standalone(
+    title: &str,
+    shared: Arc<Shared>,
+    params: EditorParams,
+    monitor: Option<Arc<monitor::Monitor>>,
+    wake: Box<dyn Fn() + Send>,
+) -> Result<(), String> {
+    let settings = baseview::WindowSettings::new()
+        .with_title(title)
+        .with_size(baseview::dpi::PhysicalSize::new(WIDTH * 2, HEIGHT * 2))
+        .with_resizable(true);
+    let window = baseview::Window::create(settings, move |context| window::Handler::new(context, shared, params, monitor, wake))
+        .map_err(|e| e.to_string())?;
+    window.run_until_closed().map_err(|e| e.to_string())
+}
+
+/// An open editor window. Dropping it closes the window.
+pub struct Editor {
+    window: baseview::Window,
+}
+
+impl Editor {
+    /// Opens the editor inside `parent`. `wake` is called, on the window's thread, after
+    /// gestures were queued; it must only schedule a drain, never block.
+    /// `monitor` is the audio thread's display data; without it the monitor stays empty.
+    pub fn open(
+        parent: Parent,
+        shared: Arc<Shared>,
+        params: EditorParams,
+        monitor: Option<Arc<monitor::Monitor>>,
+        size: (u32, u32),
+        wake: Box<dyn Fn() + Send>,
+    ) -> Result<Editor, String> {
+        let settings = baseview::WindowSettings::new()
+            .with_title("UndeadSID")
+            .with_size(baseview::dpi::PhysicalSize::new(size.0, size.1))
+            .with_resizable(true)
+            .with_parent(&parent);
+        let window = baseview::Window::create(settings, move |context| window::Handler::new(context, shared, params, monitor, wake))
+            .map_err(|e| e.to_string())?;
+        window.show().map_err(|e| e.to_string())?;
+        Ok(Editor { window })
+    }
+
+    /// Resizes the window to a size in device pixels; the panel rescales to fit it.
+    pub fn resize(&self, width: u32, height: u32) {
+        let _ = self.window.resize(baseview::dpi::PhysicalSize::new(width, height));
+    }
+}

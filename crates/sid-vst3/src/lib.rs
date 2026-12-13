@@ -10,16 +10,14 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod controller;
-pub mod params;
+pub use sid_params::params;
 mod processor;
 pub mod state;
 mod util;
 #[cfg(feature = "gui")]
 mod link;
 #[cfg(feature = "gui")]
-pub mod editing;
-#[cfg(feature = "gui")]
-pub mod patches;
+pub use sid_params::{editing, patches};
 #[cfg(feature = "gui")]
 mod view;
 

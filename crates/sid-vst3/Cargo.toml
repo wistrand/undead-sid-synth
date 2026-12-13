@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["gui"]
 # The pixel editor. Without it the plugin has host-generic controls only; IDs, parameters
 # and saved state are the same either way.
-gui = ["dep:sid-editor"]
+gui = ["dep:sid-editor", "sid-params/editor"]
 
 [dependencies]
 # Exact pin: the version reviewed in agent_docs/dependencies.md. Never use vst3-sys (GPLv3).
@@ -24,4 +24,6 @@ vst3 = "=0.3.0"
 # undead-sid commit; once it is, replace this with the pinned git revision
 # (agent_docs/plan.md, "Depending on undead-sid"). Never publish a build from a path.
 sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }
+# The parameter and patch tables, shared with the standalone player and the web build.
+sid-params = { path = "../sid-params" }
 sid-editor = { path = "../sid-editor", optional = true }

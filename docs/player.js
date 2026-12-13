@@ -1,0 +1,161 @@
+// Main thread: runs the plugin's own panel in the page. The wasm module draws the panel
+// and decides what pointer and key events do; this file copies its picture to a canvas
+// and its parameter values and held keys to the audio thread (player-worklet.js), where a
+// second instance of the same module is the instrument. The exports are documented in
+// crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
+(async () => {
+  const VERSION = '20261213c';
+  const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
+  const figure = document.querySelector('figure.shot');
+  if (!figure || !window.WebAssembly || !window.ResizeObserver) return;
+
+  let bytes, x;
+  try {
+    const response = await fetch('undead_sid.wasm?v=' + VERSION);
+    if (!response.ok) return;
+    bytes = await response.arrayBuffer();
+    x = (await WebAssembly.instantiate(bytes, {})).instance.exports;
+  } catch (err) {
+    return;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.tabIndex = 0;
+  canvas.setAttribute('role', 'application');
+  canvas.setAttribute('aria-label', 'The UndeadSID panel, playable. Z to M and Q to P play notes.');
+  figure.insertBefore(canvas, figure.firstChild);
+  figure.classList.add('live');
+  const context = canvas.getContext('2d');
+  const status = figure.querySelector('.audio-status');
+  const say = (text) => { if (status) status.textContent = text; };
+
+  // The backing store has one pixel per device pixel, so the browser never rescales the
+  // picture; the panel scales itself, as it does in a host's window.
+  let width = 0, height = 0, force = true;
+  const measure = () => {
+    const ratio = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(canvas.clientWidth * ratio));
+    const h = Math.max(1, Math.round(w * PANEL_HEIGHT / PANEL_WIDTH));
+    if (w === width && h === height) return;
+    const first = width === 0;
+    width = w; height = h;
+    canvas.width = w; canvas.height = h;
+    if (first) x.ui_init(w, h); else x.ui_resize(w, h);
+    force = true;
+  };
+  measure();
+  new ResizeObserver(measure).observe(canvas);
+  // Zooming the page changes the device pixel ratio without changing the canvas's CSS size.
+  window.addEventListener('resize', measure);
+
+  // ---- audio: started by the first click or key, as browsers require
+  let audio = null, node = null, ready = false, sent = '';
+  const count = x.ui_value_count();
+  const sync = () => {
+    if (!ready) return;
+    const values = new Float64Array(x.memory.buffer, x.ui_values(), count).slice();
+    const keys = Array.from(new Uint32Array(x.memory.buffer, x.ui_keys(), 4));
+    const now = values.join() + '|' + keys.join();
+    if (now === sent) return;
+    sent = now;
+    node.port.postMessage({ type: 'state', values, keys });
+  };
+  const start = async () => {
+    if (audio) {
+      if (audio.state === 'suspended') audio.resume();
+      return;
+    }
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext || !window.AudioWorkletNode) { say('This browser cannot play the sound.'); return; }
+    audio = new AudioContext({ latencyHint: 'interactive' });
+    // Asked for here, inside the click or key press: Safari refuses it after the await.
+    if (audio.state === 'suspended') audio.resume();
+    try {
+      await audio.audioWorklet.addModule('player-worklet.js?v=' + VERSION);
+      node = new AudioWorkletNode(audio, 'undead-sid', { numberOfInputs: 0, outputChannelCount: [2] });
+    } catch (err) {
+      say('The sound could not start: ' + err.message);
+      return;
+    }
+    node.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'ready') {
+        ready = true;
+        x.ui_rate(m.rate);
+        say('Sound is on.');
+        sync();
+      } else if (m.type === 'monitor') {
+        const n = Math.min(m.samples.length, x.ui_sample_capacity());
+        new Float32Array(x.memory.buffer, x.ui_samples(), n).set(m.samples.subarray(0, n));
+        x.ui_monitor(n, m.envelopes, m.notes);
+      } else if (m.type === 'stopped') {
+        ready = false;
+        say('The sound stopped: ' + m.text);
+      }
+    };
+    node.connect(audio.destination);
+    node.port.postMessage({ type: 'wasm', bytes: bytes.slice(0) });
+  };
+
+  // ---- pointer
+  const move = (e) => {
+    const box = canvas.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0) {
+      x.ui_pointer((e.clientX - box.left) * width / box.width, (e.clientY - box.top) * height / box.height, e.shiftKey ? 1 : 0);
+    }
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    start();
+    canvas.focus({ preventScroll: true });
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is already gone */ }
+    move(e);
+    x.ui_button(1, performance.now());
+    sync();
+    e.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (e) => { move(e); sync(); });
+  const release = (e) => {
+    if (e.type === 'pointerup' && e.button !== 0) return;
+    move(e);
+    x.ui_button(0, performance.now());
+    // A finger that lifts is not hovering anywhere.
+    if (e.pointerType !== 'mouse') x.ui_leave();
+    sync();
+  };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => x.ui_leave());
+
+  // ---- keys, while the panel has the focus. Keys the panel does not use stay the page's.
+  const key = (e, down) => {
+    const code = e.code || '';
+    const text = new Uint8Array(x.memory.buffer, x.ui_text(), 32);
+    if (code.length === 0 || code.length > text.length) return;
+    for (let i = 0; i < code.length; i++) text[i] = code.charCodeAt(i) & 0x7f;
+    const plain = !(e.ctrlKey || e.altKey || e.metaKey);
+    if (x.ui_key(code.length, down ? 1 : 0, e.repeat ? 1 : 0, plain ? 1 : 0)) {
+      if (down) start();
+      sync();
+      e.preventDefault();
+    }
+  };
+  canvas.addEventListener('keydown', (e) => key(e, true));
+  canvas.addEventListener('keyup', (e) => key(e, false));
+  // No note outlives the focus or the visible page: its key-up would never arrive.
+  const quiet = () => { x.ui_blur(); sync(); };
+  canvas.addEventListener('blur', quiet);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) quiet(); });
+
+  // ---- picture
+  const frame = () => {
+    if (x.ui_draw(force ? 1 : 0)) {
+      force = false;
+      // A fresh view every time: the wasm memory's buffer is replaced when it grows.
+      context.putImageData(new ImageData(new Uint8ClampedArray(x.memory.buffer, x.ui_pixels(), width * height * 4), width, height), 0, 0);
+    }
+    sync();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+})();

@@ -19,6 +19,8 @@ DAW host -> sid-vst3 (events, automation, state) -> sid-instrument (notes to reg
          -> sid-core (chip + C64 output path) -> audio buffer
 sid-editor (window, input) -> sid-draw (pixels)        # optional, feature `gui`
 sid-standalone: the same editor and instrument without a host, audio piped to a player
+sid-web: the same again as wasm for the web page (docs/player.js, docs/player-worklet.js)
+sid-params: parameters, factory patches and a host-free player, shared by all three
 ```
 
 ## Layout
@@ -28,11 +30,13 @@ sid-standalone: the same editor and instrument without a host, audio piped to a 
 | `agent_docs/`            | the plan, the dependency record and the gotchas (linked below)  |
 | `crates/sid-vst3/`       | the plugin module: factory, processor, controller, parameters   |
 | `crates/sid-draw/`       | software drawing into a caller-owned pixel buffer, bitmap font  |
-| `crates/sid-editor/`     | the panel (layout, drawing, hit testing) and its window         |
+| `crates/sid-params/`     | parameter table, factory patches, `Player` (no host, no external crate) |
+| `crates/sid-editor/`     | the panel, its input logic (`ui.rs`) and, behind feature `window`, its window |
+| `crates/sid-web/`        | the `ui_*` and `synth_*` wasm exports for the web page        |
 | `crates/sid-standalone/` | `undead-sid`: the editor as its own program (Linux, piped audio) |
 | `scripts/`               | user-run packaging per platform and the dependency listing      |
 | `docs/INSTALL.md`        | the user install guide shipped in every archive                 |
-| `docs/` (the rest)       | the project web page, in the style of the `undead-sid` pages    |
+| `docs/` (the rest)       | the project web page with the live panel; `undead_sid.wasm` is a committed build product |
 
 ## Commands
 
@@ -45,6 +49,7 @@ cargo run --release -p sid-standalone                    # the standalone player
 scripts/package-linux.sh                                 # dist/UndeadSID-Linux-x64.tar.gz
 scripts/package-macos.sh                                 # on macOS, universal, ad-hoc signed
 scripts/package-windows.ps1                              # on Windows x64
+scripts/build-web.sh                                     # sid-web -> docs/undead_sid.wasm; rerun after any panel, parameter, patch or chip change
 scripts/dep-review.sh [--editor]                         # crates and licenses per target
 ```
 
@@ -82,7 +87,7 @@ change to those contracts.
 
 ## Conventions
 
-- Rust only. No build step beyond Cargo and the packaging scripts.
+- Rust only, except the web page's glue (`docs/player.js`, `docs/player-worklet.js`). No build step beyond Cargo, the packaging scripts and `scripts/build-web.sh`.
 - Never run tests, formatters or installers unless the user asks. Scripts that download or
   need platform tools are user-run.
 - Verify headless where possible: render through the instrument and assert on samples.

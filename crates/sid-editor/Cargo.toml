@@ -8,16 +8,22 @@ repository.workspace = true
 publish = false
 
 # Reviewed in agent_docs/dependencies.md. Change nothing here without updating it.
+[features]
+default = ["window"]
+# The baseview window. Without it the crate is the panel and its input logic only, which
+# is what the web build uses: no window crate compiles for wasm.
+window = ["dep:baseview", "dep:softbuffer", "dep:raw-window-handle"]
+
 [dependencies]
 sid-draw = { path = "../sid-draw" }
 # No release line: pinned to the commit the plan links.
-baseview = { git = "https://github.com/RustAudio/baseview", rev = "a6fd6fffdad08ccdfa7a196adfafcaebc6f0c994" }
+baseview = { git = "https://github.com/RustAudio/baseview", rev = "a6fd6fffdad08ccdfa7a196adfafcaebc6f0c994", optional = true }
 # X11 only on Linux: a plugin child window has no use for the Wayland and KMS backends,
 # which are half of the default Linux dependency tree.
-softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen"] }
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen"], optional = true }
 # Only to hand the host's window to baseview, which does not re-export it. Approved as the
 # fourth direct dependency (user, 2026-12-12).
-raw-window-handle = "0.6.2"
+raw-window-handle = { version = "0.6.2", optional = true }
 # Only to name the key codes in baseview's key events, which it does not re-export. Must
 # stay the version baseview uses. Approved as the fifth direct dependency (user, 2026-12-12).
 keyboard-types = "0.8.3"

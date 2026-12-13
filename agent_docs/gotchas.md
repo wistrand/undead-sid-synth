@@ -93,3 +93,8 @@ Append traps as they are diagnosed.
   default one, `import` can capture another UndeadSID window that is open.
 - **`docs/style.css` copies the color variables of `undead-sid/docs/style.css`.** Change
   them there first and keep the two in step.
+- `docs/undead_sid.wasm` is committed and is not rebuilt by anything. Always run `scripts/build-web.sh` after changing the panel, the parameters, the patches or the pinned chip, or the page plays an older instrument than the plugin.
+- Never change a `ui_*` or `synth_*` export of `sid-web` without changing `docs/player.js` and `docs/player-worklet.js` in the same edit, and bump `VERSION` in `player.js` and the `?v=` strings in `index.html`, or browsers pair a cached script with a new module.
+- The wasm module also exports `sid-core`'s `ev_*` functions, because they are `#[no_mangle]` in the chip crate. The page ignores them.
+- Headless Chrome with `--virtual-time-budget` never resolves `audioWorklet.addModule`. Test the worklet in real time (an `OfflineAudioContext` works).
+- Never put a window type into `sid-editor/src/ui.rs` or `panel.rs`: they must build for wasm32 without the `window` feature.

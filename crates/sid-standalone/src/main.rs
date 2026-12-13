@@ -16,10 +16,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sid_editor::monitor::{Monitor, NO_NOTE};
+use sid_editor::monitor::Monitor;
 use sid_editor::Shared;
-use sid_instrument::Instrument;
-use sid_vst3::params::{self, Settings};
+use sid_params::params;
+use sid_params::player::Player;
 
 const RATE: u32 = 48_000;
 /// Samples per round: 2.7 ms, the grain of note timing.
@@ -43,56 +43,26 @@ fn player() -> Option<Child> {
 }
 
 fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut sink: impl Write) {
-    let mut settings = Settings::new();
-    let mut instrument = Instrument::new(settings.model, RATE);
-    let mut dirty = true;
-    let mut keys_seen = [0u64; 2];
+    // The same player the web page uses.
+    let mut player = Player::new(RATE);
     let mut block = [0.0f32; BLOCK];
     let mut bytes = [0u8; BLOCK * 4];
     let start = Instant::now();
     let mut written = 0u64;
 
     while !stop.load(Ordering::Relaxed) {
-        // The editor's values are the only source of settings.
+        // The editor's values and keyboards are the only source of settings and notes.
         for index in 0..params::COUNT {
-            let Some(def) = params::def(index) else { continue };
-            let plain = def.to_plain(shared.value(index));
-            if settings.plain()[index] != plain {
-                settings.set_plain(index, plain);
-                dirty = true;
-            }
+            player.set_value(index, shared.value(index));
         }
-        if dirty {
-            instrument.set_model(settings.model);
-            instrument.set_level(settings.level);
-            instrument.set_patch(&settings.patch);
-            instrument.set_pitch_bend(settings.bend);
-            dirty = false;
-        }
-
-        let keys = monitor.keys();
-        for (word, (now, seen)) in keys.iter().zip(keys_seen.iter_mut()).enumerate() {
-            let mut changed = *now ^ *seen;
-            while changed != 0 {
-                let bit = changed.trailing_zeros();
-                changed &= changed - 1;
-                let note = (word * 64 + bit as usize) as u8;
-                if *now >> bit & 1 == 1 {
-                    instrument.note_on(note);
-                } else {
-                    instrument.note_off(note);
-                }
-            }
-            *seen = *now;
-        }
-
-        instrument.render(&mut block);
-        monitor.push(&block, std::array::from_fn(|v| instrument.envelope(v)), std::array::from_fn(|v| instrument.held_note(v).unwrap_or(NO_NOTE)));
+        player.set_keys(monitor.keys());
+        player.render(&mut block);
+        monitor.push(&block, player.envelopes(), player.notes());
         for (chunk, sample) in bytes.chunks_exact_mut(4).zip(block) {
             chunk.copy_from_slice(&sample.to_le_bytes());
         }
         if sink.write_all(&bytes).and_then(|()| sink.flush()).is_err() {
-            // The player went away.
+            // The player program went away.
             return;
         }
 
@@ -153,8 +123,8 @@ fn main() {
 
     let values: Arc<[AtomicU64]> =
         (0..params::COUNT).map(|index| AtomicU64::new(params::def(index).map_or(0.0, |d| d.default_normalized()).to_bits())).collect();
-    let patch = options.patch.min(sid_vst3::patches::FACTORY.len() - 1);
-    for (index, plain) in sid_vst3::patches::FACTORY[patch].plain() {
+    let patch = options.patch.min(sid_params::patches::FACTORY.len() - 1);
+    for (index, plain) in sid_params::patches::FACTORY[patch].plain() {
         if let Some(def) = params::def(index) {
             values[index].store(def.to_normalized(plain).to_bits(), Ordering::Relaxed);
         }
@@ -178,7 +148,7 @@ fn main() {
         let shared = shared.clone();
         Box::new(move || shared.drain_gestures(|_| {}))
     };
-    let result = sid_editor::run_standalone(&options.title, shared, sid_vst3::editing::editor_params(), Some(monitor), wake);
+    let result = sid_editor::run_standalone(&options.title, shared, sid_params::editing::editor_params(), Some(monitor), wake);
 
     stop.store(true, Ordering::Relaxed);
     let _ = thread.join();

@@ -1,0 +1,20 @@
+# The web build: the editor and the instrument behind a small C ABI, compiled to
+# wasm32-unknown-unknown for the docs/ site (scripts/build-web.sh). No wasm-bindgen: the
+# page instantiates the module itself, once for the panel and once on the audio thread.
+[package]
+name = "sid-web"
+description = "wasm32 ABI over the UndeadSID editor and instrument, for the web page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Only this project's own crates. sid-editor without its window brings keyboard-types and
+# bitflags, both already reviewed in agent_docs/dependencies.md.
+[dependencies]
+sid-params = { path = "../sid-params", features = ["editor"] }
+sid-editor = { path = "../sid-editor", default-features = false }

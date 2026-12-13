@@ -595,12 +595,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "sid-standalone"
+name = "sid-params"
 version = "0.1.0"
 dependencies = [
  "sid-editor",
  "sid-instrument",
- "sid-vst3",
+]
+
+[[package]]
+name = "sid-standalone"
+version = "0.1.0"
+dependencies = [
+ "sid-editor",
+ "sid-params",
 ]
 
 [[package]]
@@ -609,7 +616,16 @@ version = "0.1.0"
 dependencies = [
  "sid-editor",
  "sid-instrument",
+ "sid-params",
  "vst3",
+]
+
+[[package]]
+name = "sid-web"
+version = "0.1.0"
+dependencies = [
+ "sid-editor",
+ "sid-params",
 ]
 
 [[package]]

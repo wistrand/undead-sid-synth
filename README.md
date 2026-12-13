@@ -26,7 +26,7 @@ account, no sample packs, no internet connection.
 
 ## Web page
 
-<https://wistrand.github.io/undead-sid-vst3/>, built from `docs/`.
+<https://wistrand.github.io/undead-sid-vst3/>, built from `docs/`. The panel on that page is the plugin's own, compiled to WebAssembly: it can be played there without installing anything.
 
 ## Plan
 

@@ -82,6 +82,21 @@ figure.shot {
   padding: 20px;
 }
 figure.shot img { display: block; width: 100%; max-width: 720px; height: auto; margin: 0 auto; border-radius: 4px; }
+/* The live panel (player.js) takes the screenshot's place once its wasm has loaded. Its
+   backing store is sized to device pixels, so no smoothing applies; pixelated covers the
+   moment between a resize and the next frame. touch-action lets a finger turn a knob
+   instead of scrolling the page. */
+figure.shot canvas {
+  display: block; width: 100%; max-width: 720px; aspect-ratio: 480 / 422; margin: 0 auto;
+  border-radius: 4px; image-rendering: pixelated; touch-action: none; cursor: default;
+  -webkit-user-select: none; user-select: none;
+}
+/* No focus ring: the panel has a border of its own, and a ring appears as soon as a note
+   is typed. */
+figure.shot canvas:focus, figure.shot canvas:focus-visible { outline: none; }
+figure.shot.live img, figure.shot.live .static-only { display: none; }
+figure.shot:not(.live) .live-only { display: none; }
+figure.shot .audio-status { display: block; margin-top: 6px; color: var(--accent-2); }
 figure.shot figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 14px; }
 .v1 { color: var(--v1); }
 .v2 { color: var(--v2); }

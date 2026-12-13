@@ -1,0 +1,68 @@
+// Audio thread: owns the wasm instrument. The main thread sends the compiled module's
+// bytes once, then the parameter values and held keys whenever they change. This pulls
+// samples in process() and sends some back, with the envelope levels, for the panel's
+// monitor. The exports are documented in crates/sid-web/src/lib.rs.
+const MONITOR_BLOCK = 1024;
+
+class UndeadSidProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.x = null;        // wasm exports
+    this.pending = null;  // the newest state message not yet applied
+    this.block = new Float32Array(MONITOR_BLOCK);
+    this.fill = 0;
+    this.port.onmessage = (e) => this.onMessage(e.data);
+  }
+
+  onMessage(m) {
+    if (m.type === 'wasm') {
+      try {
+        const x = new WebAssembly.Instance(new WebAssembly.Module(m.bytes), {}).exports;
+        x.synth_init(sampleRate);
+        this.x = x;
+        this.port.postMessage({ type: 'ready', rate: sampleRate });
+      } catch (err) {
+        this.port.postMessage({ type: 'stopped', text: String(err && err.message || err) });
+      }
+    } else if (m.type === 'state') {
+      this.pending = m;
+    }
+  }
+
+  process(inputs, outputs) {
+    const x = this.x;
+    if (!x) return true;
+    const out = outputs[0];
+    const n = out[0].length;
+    try {
+      const p = this.pending;
+      if (p) {
+        this.pending = null;
+        const count = Math.min(p.values.length, x.ui_value_count());
+        new Float64Array(x.memory.buffer, x.synth_values(), count).set(p.values.subarray(0, count));
+        x.synth_apply(p.keys[0], p.keys[1], p.keys[2], p.keys[3]);
+      }
+      // Samples go out as the chip produced them; the panel's LEVEL knob is the volume.
+      const buf = new Float32Array(x.memory.buffer, x.synth_render(n), n);
+      for (let c = 0; c < out.length; c++) out[c].set(buf);
+      if (this.fill + n > MONITOR_BLOCK) this.flush();
+      if (n <= MONITOR_BLOCK) {
+        this.block.set(buf, this.fill);
+        this.fill += n;
+      }
+      if (this.fill === MONITOR_BLOCK) this.flush();
+    } catch (err) {
+      this.x = null;
+      this.port.postMessage({ type: 'stopped', text: String(err && err.message || err) });
+    }
+    return true;
+  }
+
+  flush() {
+    const samples = this.block.slice(0, this.fill);
+    this.fill = 0;
+    this.port.postMessage({ type: 'monitor', samples, envelopes: this.x.synth_envelopes(), notes: this.x.synth_notes() }, [samples.buffer]);
+  }
+}
+
+registerProcessor('undead-sid', UndeadSidProcessor);

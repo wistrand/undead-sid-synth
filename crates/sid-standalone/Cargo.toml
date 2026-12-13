@@ -14,6 +14,5 @@ path = "src/main.rs"
 # No external crate of its own. Audio goes to a system player program through a pipe
 # (see main.rs); a real audio backend would be a new dependency and needs the user.
 [dependencies]
-sid-vst3 = { path = "../sid-vst3" }
+sid-params = { path = "../sid-params", features = ["editor"] }
 sid-editor = { path = "../sid-editor" }
-sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }
