@@ -96,6 +96,16 @@ figure.shot canvas {
 figure.shot canvas:focus, figure.shot canvas:focus-visible { outline: none; }
 figure.shot.live img, figure.shot.live .static-only { display: none; }
 figure.shot:not(.live) .live-only { display: none; }
+/* Fullscreen: the canvas takes the whole screen and the panel centers itself in it. */
+figure.shot canvas:fullscreen { width: 100vw; height: 100vh; max-width: none; aspect-ratio: auto; border-radius: 0; background: #0e0d1a; }
+figure.shot canvas:-webkit-full-screen { width: 100vw; height: 100vh; max-width: none; aspect-ratio: auto; border-radius: 0; background: #0e0d1a; }
+figure.shot button.fullscreen {
+  margin-top: 10px; padding: 4px 12px; font: inherit; color: var(--accent-2); background: transparent;
+  border: 1px solid var(--border); border-radius: 4px; cursor: pointer;
+}
+figure.shot button.fullscreen:hover { border-color: var(--accent); }
+figure.shot button.fullscreen[hidden], figure.shot button.fullscreen[hidden] + .fullscreen-hint { display: none; }
+figure.shot .fullscreen-hint { margin-left: 8px; }
 figure.shot .audio-status { display: block; margin-top: 6px; color: var(--accent-2); }
 figure.shot figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 14px; }
 .v1 { color: var(--v1); }

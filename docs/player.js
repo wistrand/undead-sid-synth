@@ -4,8 +4,9 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261213c';
+  const VERSION = '20261213d';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
+  const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
   if (!figure || !window.WebAssembly || !window.ResizeObserver) return;
 
@@ -34,8 +35,10 @@
   let width = 0, height = 0, force = true;
   const measure = () => {
     const ratio = window.devicePixelRatio || 1;
+    // The page gives the canvas the panel's shape; fullscreen gives it the screen's, and
+    // the panel centers itself in whatever it gets, as it does in a host's window.
     const w = Math.max(1, Math.round(canvas.clientWidth * ratio));
-    const h = Math.max(1, Math.round(w * PANEL_HEIGHT / PANEL_WIDTH));
+    const h = Math.max(1, Math.round((canvas.clientHeight || canvas.clientWidth * PANEL_HEIGHT / PANEL_WIDTH) * ratio));
     if (w === width && h === height) return;
     const first = width === 0;
     width = w; height = h;
@@ -47,6 +50,25 @@
   new ResizeObserver(measure).observe(canvas);
   // Zooming the page changes the device pixel ratio without changing the canvas's CSS size.
   window.addEventListener('resize', measure);
+
+  // ---- fullscreen: the canvas alone, filling the screen. Esc or F leaves it.
+  const enter = canvas.requestFullscreen || canvas.webkitRequestFullscreen;
+  const leave = document.exitFullscreen || document.webkitExitFullscreen;
+  const fullscreen = () => (document.fullscreenElement || document.webkitFullscreenElement) === canvas;
+  const toggleFullscreen = () => {
+    if (!enter || !leave) return;
+    try {
+      const done = fullscreen() ? leave.call(document) : enter.call(canvas);
+      if (done && done.catch) done.catch(() => {});
+    } catch (err) { /* refused by the browser: stay as we are */ }
+    canvas.focus({ preventScroll: true });
+  };
+  const button = figure.querySelector('.fullscreen');
+  if (button) {
+    if (enter && leave) button.addEventListener('click', toggleFullscreen);
+    else button.hidden = true;
+  }
+  for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, measure);
 
   // ---- audio: started by the first click or key, as browsers require
   let audio = null, node = null, ready = false, sent = '';
@@ -137,6 +159,9 @@
     if (x.ui_key(code.length, down ? 1 : 0, e.repeat ? 1 : 0, plain ? 1 : 0)) {
       if (down) start();
       sync();
+      e.preventDefault();
+    } else if (down && plain && !e.repeat && code === FULLSCREEN_KEY) {
+      toggleFullscreen();
       e.preventDefault();
     }
   };
