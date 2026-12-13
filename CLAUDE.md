@@ -80,6 +80,9 @@ change to those contracts.
 - Never allocate, lock or touch files on the audio thread.
 - Never change a plugin ID, a parameter ID or the meaning of a saved patch version once a
   build has been published. DAW projects depend on them.
+- Always keep the saved state extensible: parameters by ID, anything else as a tagged,
+  length-prefixed section after them (`crates/sid-vst3/src/state.rs`). Never write a
+  reader that rejects what it does not know inside a version it accepts.
 - Identical events and automation always produce identical audio, whatever the buffer
   size and whether the editor is open, closed or compiled out.
 - Never bundle tunes, recordings or tune-derived patches. Factory patches are written for

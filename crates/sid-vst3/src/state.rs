@@ -8,6 +8,7 @@
 //! | 2     | format version, currently 1                        |
 //! | 2     | entry count                                        |
 //! | 8 × n | entries: parameter ID (u32), plain value (i32)     |
+//! | rest  | reserved for sections, none written yet            |
 //!
 //! Values are stored by parameter ID, in plain form. A state from an older build leaves
 //! parameters it does not mention at their defaults; an ID this build does not know is
@@ -17,7 +18,16 @@
 //! A state that is truncated, has the wrong magic or a newer version is rejected whole:
 //! the instance keeps the settings it had. Never apply half a state.
 //!
+//! Data that is not a parameter (a loaded register-program patch, for example) goes
+//! after the entries as sections, each a tag (u32), a byte length (u32) and that many
+//! bytes. A reader skips a tag it does not know by its length, and this build skips them
+//! all: it reads at most `MAX_LEN` bytes and ignores what follows the entries, which the
+//! tests hold it to. So a later build can add sections without a new version, and a
+//! project it saves still opens in this build, with its parameters and without the rest.
+//!
 //! Never change the meaning of version 1 once a build has been published.
+//! Never make this build's reader reject bytes after the entries: published builds must
+//! keep opening states that carry sections.
 
 use std::ffi::c_void;
 

@@ -226,6 +226,7 @@ If ordinary approval consistently fails, label the build experimental and priori
 - `THIRD-PARTY-NOTICES.md` does not yet cover the editor's crates. Write it from
   `Cargo.lock` before any archive with the editor is distributed.
 - NTSC. The chip repository supports PAL only, so the footer shows a fixed PAL label.
+- **Tune-extracted patches (user, 2026-12-13): not started, wanted eventually.** `undead-sid` has a PSID/RSID player, an extractor that turns a tune's per-note register programs into `.sidpatch` data, and research on instruments as data (not read for this entry). "Load a tune, take one instrument, play it from MIDI" would be this plugin's distinguishing feature. It needs: a register-program patch kind in `sid-instrument` (decided in `undead-sid`, under its rules), loading a file off the audio thread, saving the loaded program inside the DAW project, and a panel that shows a program it cannot express as knobs. Never bundle extracted patches; a user's saved project would hold tune-derived data and the docs must say so. Until then: keep the state format able to take a tagged section that is not an ID and value pair (the section framing is reserved in `state.rs` and is an invariant in `CLAUDE.md` since 2026-12-13), and never make a parameter decision that assumes a patch is only knobs. How well extraction works across tunes is unknown here (voices shared between instruments, global filter use).
 
 ## References
 
