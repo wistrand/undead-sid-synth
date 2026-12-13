@@ -112,8 +112,12 @@ absent and the parameters still load. The byte layout is in the header of
 - Never call `Slot::set`, `Slot::get`, `Ui::tick`, `Ui::drop_files`, `Ui::drop_tune` or
   anything in `sid_params::tune` on an audio thread. `Slot::read` is the audio thread's.
 - Never treat `settings.patch.program` in the processor as the truth: `Engine::program` is.
-- Always tell the user in release notes that a saved project holds data derived from the
-  tune they dropped. (Not yet written anywhere a user reads.)
+- Always tell the user that a saved project holds data derived from the tune they dropped,
+  in the place they meet it. It is said in three: on the panel under the tune's title
+  (`TUNE_NOTICE` in `panel.rs`, shown while the instance holds a tune's patches or a
+  program), in `docs/INSTALL.md` ("Tunes you drop on the panel", shipped in every
+  archive), and in `README.md` and on the web page. Never remove one without the user.
+  The wording states the fact and does not give legal advice; keep it that way.
 
 ## Known gaps
 

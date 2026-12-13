@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261213l';
+  const VERSION = '20261213m';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');

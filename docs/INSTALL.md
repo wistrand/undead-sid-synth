@@ -35,6 +35,20 @@ then rescan in the DAW.
 Add UndeadSID to an instrument track and play a note. You should hear a pulse-wave tone at
 the pitch you play, with up to three notes at once.
 
+## Tunes you drop on the panel
+
+UndeadSID includes no tunes and no patches made from tunes. When you drop a `.sid` file on
+the panel, the patches it adds are derived from that tune: knob settings fitted to its
+instruments, and a short register program that plays each one as the tune did.
+
+That data is saved with your DAW project. The knob settings are saved like any others. The
+register program is saved while the PROGRAM switch is on. The panel says so while such a
+patch is loaded.
+
+If the tune is someone else's work, a project or preset you share carries data derived from
+that work. Whether you may share it is between you and the tune's rights holder; this note
+is not legal advice. Your own tunes, and patches you set by hand, carry no such question.
+
 ## Removing
 
 Delete the `UndeadSID.vst3` folder from the location above.

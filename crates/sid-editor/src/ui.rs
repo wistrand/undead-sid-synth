@@ -241,6 +241,9 @@ impl Ui {
         if program.held.is_some() {
             self.panel.draw_program(&mut canvas, program.on, self.over_program);
         }
+        if self.tune.is_some() || program.held.is_some() {
+            self.panel.draw_tune_notice(&mut canvas);
+        }
         if let (Some(message), None) = (&self.message, active) {
             self.panel.draw_message(&mut canvas, message);
         }

@@ -22,11 +22,16 @@ account, no sample packs, no internet connection.
 - Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
 - Pitch bend
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
-  can edit, or as the frame-by-frame register program the tune used. No tunes or
-  tune-derived patches are included; a project you save holds the program of the patch
-  you loaded
+  can edit, or as the frame-by-frame register program the tune used
 - 6581 or 8580, selectable
 - Its own pixel-art interface, and a build without it for hosts that show their own controls
+
+## Tunes and saved projects
+
+UndeadSID includes no tunes and no patches made from tunes. Patches made by dropping a
+`.sid` file are derived from that tune and are saved with your DAW project. If the tune is
+someone else's work, sharing the project shares data derived from it. See "Tunes you drop
+on the panel" in [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Web page
 

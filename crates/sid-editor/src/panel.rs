@@ -45,8 +45,11 @@ const MOD_Y: i32 = 290;
 /// Where the name of a dropped tune goes: right of the filter's knobs, with room for the
 /// 32 characters a tune's title can have.
 const TUNE_X: i32 = 272;
+/// Shown while the instance holds patches or a program taken from a tune. Says what is
+/// the case and leaves the judgement to the user; INSTALL.md says the rest.
+const TUNE_NOTICE: [&str; 2] = ["HOLDS DATA DERIVED FROM A TUNE.", "IT IS SAVED WITH YOUR PROJECT."];
 /// The program switch, right of the TUNE label: x, y, width, height.
-const PROGRAM_SWITCH: [i32; 4] = [TUNE_X + 34, FILTER_Y + 8, 56, 15];
+const PROGRAM_SWITCH: [i32; 4] = [TUNE_X + 34, FILTER_Y + 3, 56, 15];
 /// Knob columns of the modulation row: the six above and two more to their left.
 const MOD_X: [i32; 8] = [72, 124, 176, 228, 280, 332, 384, 436];
 const FOOTER_Y: i32 = 396;
@@ -254,6 +257,13 @@ impl Panel {
         x >= sx && x < sx + sw && y >= sy && y < sy + sh
     }
 
+    /// What anyone who saves or shares the project must know, shown from the moment a
+    /// tune's data is in the instance: under the title, where no readout covers it.
+    pub fn draw_tune_notice(&self, canvas: &mut Canvas) {
+        canvas.text(TUNE_X, FILTER_Y + 35, TUNE_NOTICE[0], MUTED);
+        canvas.text(TUNE_X, FILTER_Y + 45, TUNE_NOTICE[1], MUTED);
+    }
+
     /// The switch between a tune patch's register program and its knobs alone.
     pub fn draw_program(&self, canvas: &mut Canvas, on: bool, highlighted: bool) {
         let [x, y, w, h] = PROGRAM_SWITCH;
@@ -376,8 +386,8 @@ impl Panel {
     /// The tune whose instruments are in the patch list, in the free end of the filter
     /// row, where no readout covers it.
     pub fn draw_tune(&self, canvas: &mut Canvas, title: &str) {
-        canvas.text(TUNE_X, FILTER_Y + 12, "TUNE", MUTED);
-        canvas.text(TUNE_X, FILTER_Y + 30, title, ACCENT_2);
+        canvas.text(TUNE_X, FILTER_Y + 7, "TUNE", MUTED);
+        canvas.text(TUNE_X, FILTER_Y + 22, title, ACCENT_2);
     }
 
     /// A line of text where the footer shows the value in hand: what a dropped file did.
