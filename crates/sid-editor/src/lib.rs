@@ -34,8 +34,9 @@ pub const HEIGHT: u32 = 422;
 /// The largest window, as a multiple of the panel size.
 pub const MAX_SCALE: u32 = 4;
 
-/// The smallest window, as a fraction of the panel size (one third).
-const MIN_DIVISOR: u32 = 3;
+/// The smallest window, as a fraction of the panel size (one half). The same as the
+/// smallest scale `sid_draw::Scale` draws at: below it the panel would be cropped.
+const MIN_DIVISOR: u32 = 2;
 
 /// The nearest size the window may have to the one asked for. Any shape is accepted, so
 /// the host never has to scroll: the panel is scaled to fit and centered.
@@ -50,6 +51,10 @@ pub enum Gesture {
     Begin(u32),
     Perform(u32, f64),
     End(u32),
+    /// The edits up to the next [Gesture::GroupEnd] are one action of the user's (a
+    /// patch change), for the host to undo as one. Each is still a complete edit.
+    GroupBegin,
+    GroupEnd,
 }
 
 /// State shared between the plugin and the window.

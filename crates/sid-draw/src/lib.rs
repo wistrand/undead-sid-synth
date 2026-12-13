@@ -9,7 +9,7 @@
 //! [Scale::logical] and compare in logical pixels. Never scale a hit box separately.
 //!
 //! Pixels are `0x00RRGGBB`, one `u32` each, rows top to bottom. No allocation, no
-//! dependencies, no floating point outside [Canvas::arc].
+//! dependencies, no floating point outside [Canvas::arc] and [Scale::from_factor].
 
 pub mod font;
 
@@ -349,7 +349,13 @@ mod tests {
     fn reference_circle_and_line() {
         assert_eq!(render(5, 5, 100, |c| c.circle(2, 2, 2, 1)), [".###.", "#...#", "#...#", "#...#", ".###."]);
         assert_eq!(render(5, 5, 100, |c| c.fill_circle(2, 2, 2, 1)), [".###.", "#####", "#####", "#####", ".###."]);
-        assert_eq!(render(5, 3, 100, |c| c.line(0, 0, 4, 2, 1)), ["#....", ".###.", "....#"]);
+        // Bresenham steps down on the first pixel when the error ties, so the line is not
+        // symmetric about its middle. (The expectation first written here was, and was
+        // wrong: the test had never been run.)
+        assert_eq!(render(5, 3, 100, |c| c.line(0, 0, 4, 2, 1)), ["#....", ".##..", "...##"]);
+        // Steep, backwards and single-pixel lines end where they are told to.
+        assert_eq!(render(3, 5, 100, |c| c.line(2, 4, 0, 0, 1)), ["#..", "#..", ".#.", ".#.", "..#"]);
+        assert_eq!(render(2, 2, 100, |c| c.line(1, 1, 1, 1, 1)), ["..", ".#"]);
     }
 
     #[test]

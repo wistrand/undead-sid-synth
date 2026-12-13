@@ -121,11 +121,29 @@ impl Engine {
     }
 }
 
+/// The right to use the engine, given to one caller at a time and returned on drop.
+struct Turn<'a>(&'a AtomicBool);
+
+impl<'a> Turn<'a> {
+    fn take(busy: &'a AtomicBool) -> Option<Turn<'a>> {
+        busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok().map(|_| Turn(busy))
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 pub struct Processor {
     /// Touched only by `process` and `setupProcessing`, which the host never runs at the
-    /// same time (VST3 threading contract). `process` still uses `try_borrow` and outputs
-    /// nothing rather than panic if a host breaks that.
+    /// same time (VST3 threading contract), and only while holding `busy`.
     engine: RefCell<Engine>,
+    /// Held by whichever of `process` and `setupProcessing` is using the engine. A
+    /// `RefCell` cannot tell two threads apart, so this is what makes a host that breaks
+    /// the contract get silence or a refusal instead of a data race.
+    busy: AtomicBool,
     /// Every parameter's current plain value. Hosts call `getState` and `setState` from
     /// another thread while audio runs, so those two never touch the engine: they read
     /// and write here, and `process` keeps it current and picks up loads.
@@ -153,6 +171,7 @@ impl Processor {
         #[cfg(feature = "gui")]
         let monitor = sid_editor::monitor::Monitor::new();
         Processor {
+            busy: AtomicBool::new(false),
             engine: RefCell::new(Engine {
                 settings: Settings::new(),
                 dirty: true,
@@ -358,6 +377,9 @@ impl IAudioProcessorTrait for Processor {
         if !(rate >= 8000.0 && rate <= 768_000.0) {
             return kResultFalse;
         }
+        let Some(_turn) = Turn::take(&self.busy) else {
+            return kResultFalse;
+        };
         let Ok(mut engine) = self.engine.try_borrow_mut() else {
             return kResultFalse;
         };
@@ -378,6 +400,10 @@ impl IAudioProcessorTrait for Processor {
             return kInvalidArgument;
         }
         let data = &*data;
+        // Never waits: if the engine is in use, this block outputs nothing.
+        let Some(_turn) = Turn::take(&self.busy) else {
+            return kResultOk;
+        };
         let Ok(mut engine) = self.engine.try_borrow_mut() else {
             return kResultOk;
         };

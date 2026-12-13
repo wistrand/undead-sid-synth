@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sid_editor::monitor::Monitor;
 use sid_editor::{Editor, Gesture, Parent, Shared};
 use vst3::Steinberg::Linux::{IRunLoop, IRunLoopTrait, ITimerHandler, ITimerHandlerTrait};
-use vst3::Steinberg::Vst::{IComponentHandler, IComponentHandlerTrait};
+use vst3::Steinberg::Vst::{IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait};
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
@@ -28,6 +28,9 @@ fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>) {
                 Gesture::Begin(id) => handler.beginEdit(id),
                 Gesture::Perform(id, value) => handler.performEdit(id, value),
                 Gesture::End(id) => handler.endEdit(id),
+                // Optional in a host: without it the edits arrive ungrouped, as before.
+                Gesture::GroupBegin => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |group| group.startGroupEdit()),
+                Gesture::GroupEnd => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |group| group.finishGroupEdit()),
             };
         }
     });
@@ -93,6 +96,36 @@ impl EditorView {
         None
     }
 
+    /// Asks the host's run loop for the timer that delivers gestures on Linux. Does
+    /// nothing if there is one already or the host has given no frame with a run loop.
+    unsafe fn start_pump(&self, attached: &mut Attached) {
+        if attached.pump.is_some() {
+            return;
+        }
+        let Some(run_loop) = attached.frame.as_ref().and_then(|frame| frame.cast::<IRunLoop>()) else {
+            return;
+        };
+        let pump = ComWrapper::new(Pump { shared: self.shared.clone(), handler: self.handler.clone() }).to_com_ptr::<ITimerHandler>();
+        if let Some(pump) = pump {
+            if run_loop.registerTimer(pump.as_ptr(), PUMP_INTERVAL) == kResultOk {
+                attached.pump = Some((run_loop, pump));
+            }
+        }
+    }
+
+    /// Without a run-loop timer on Linux (a host that offers none), gestures are
+    /// delivered whenever the host calls this view instead: late, but not only when the
+    /// editor closes. Called on the host's main thread, where the view's calls arrive.
+    unsafe fn deliver_without_pump(&self) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        let waiting = self.attached.try_borrow().is_ok_and(|attached| attached.editor.is_some() && attached.pump.is_none());
+        if waiting {
+            drain(&self.shared, &self.handler);
+        }
+    }
+
     fn rect((width, height): (u32, u32)) -> ViewRect {
         ViewRect { left: 0, top: 0, right: width as int32, bottom: height as int32 }
     }
@@ -131,14 +164,7 @@ impl IPlugViewTrait for EditorView {
         // On Linux the host's run loop drains the gestures; the wake-up does nothing.
         let mut wake: Box<dyn Fn() + Send> = Box::new(|| {});
         if cfg!(target_os = "linux") {
-            if let Some(run_loop) = attached.frame.as_ref().and_then(|frame| frame.cast::<IRunLoop>()) {
-                let pump = ComWrapper::new(Pump { shared: self.shared.clone(), handler: self.handler.clone() }).to_com_ptr::<ITimerHandler>();
-                if let Some(pump) = pump {
-                    if run_loop.registerTimer(pump.as_ptr(), PUMP_INTERVAL) == kResultOk {
-                        attached.pump = Some((run_loop, pump));
-                    }
-                }
-            }
+            self.start_pump(&mut attached);
         } else {
             let direct = MainThread { shared: self.shared.clone(), handler: self.handler.clone() };
             wake = Box::new(move || {
@@ -193,6 +219,7 @@ impl IPlugViewTrait for EditorView {
         if size.is_null() {
             return kInvalidArgument;
         }
+        self.deliver_without_pump();
         *size = Self::rect(self.size.get());
         kResultOk
     }
@@ -212,15 +239,22 @@ impl IPlugViewTrait for EditorView {
                 editor.resize(width, height);
             }
         }
+        self.deliver_without_pump();
         kResultOk
     }
 
     unsafe fn onFocus(&self, _state: TBool) -> tresult {
+        self.deliver_without_pump();
         kResultOk
     }
 
     unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {
-        self.attached.borrow_mut().frame = ComRef::from_raw(frame).map(|frame| frame.to_com_ptr());
+        let mut attached = self.attached.borrow_mut();
+        attached.frame = ComRef::from_raw(frame).map(|frame| frame.to_com_ptr());
+        // A host may give the frame after `attached`: the timer starts then.
+        if cfg!(target_os = "linux") && attached.editor.is_some() && attached.frame.is_some() {
+            self.start_pump(&mut attached);
+        }
         kResultOk
     }
 

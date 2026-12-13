@@ -40,6 +40,8 @@ const NOTE_KEYS: [(Code, u8); 34] = [
 /// The note Z plays at first: C3.
 const BASE_NOTE: u8 = 48;
 const HIGHEST_BASE: u8 = 96;
+/// The most computer keys held at once. More than any keyboard reports.
+const MAX_TYPED: usize = 16;
 
 struct Drag {
     control: usize,
@@ -113,7 +115,7 @@ impl Ui {
             frame: None,
             button_down: false,
             key: None,
-            typed: Vec::with_capacity(16),
+            typed: Vec::with_capacity(MAX_TYPED),
             base: BASE_NOTE,
             drawn: None,
         }
@@ -250,7 +252,7 @@ impl Ui {
                 return false;
             }
             let note = self.base + semitone;
-            if !repeat && note <= 127 && !self.typed.iter().any(|(held, _)| held == semitone) && self.typed.len() < self.typed.capacity() {
+            if !repeat && note <= 127 && !self.typed.iter().any(|(held, _)| held == semitone) && self.typed.len() < MAX_TYPED {
                 self.typed.push((*semitone, note));
                 if let Some(monitor) = &self.monitor {
                     monitor.set_key(note, true);
@@ -362,7 +364,8 @@ impl Ui {
     }
 
     /// Loads the factory patch `step` places from the one shown: one complete edit for
-    /// every parameter that differs, so the host records and can undo each.
+    /// every parameter that differs, so the host records each, inside one group, so a
+    /// host that honors groups undoes the patch change as one step.
     fn step_patch(&self, step: i32) {
         let count = self.panel.params.patches.len();
         if count == 0 {
@@ -372,11 +375,19 @@ impl Ui {
         let shown = self.panel.current_patch(self.shared.patch(), &value);
         let next = (shown as i64 + step as i64).rem_euclid(count as i64) as usize;
         self.shared.set_patch(next);
+        let mut grouped = false;
         for (param, want) in &self.panel.params.patches[next].values {
             let steps = self.panel.params.infos.get(*param).map_or(1, |info| info.steps.max(1)) as f64;
             if (self.shared.value(*param) * steps).round() != (want * steps).round() {
+                if !grouped {
+                    self.shared.push(Gesture::GroupBegin);
+                    grouped = true;
+                }
                 self.click(*param, *want);
             }
+        }
+        if grouped {
+            self.shared.push(Gesture::GroupEnd);
         }
     }
 

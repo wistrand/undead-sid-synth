@@ -1,12 +1,13 @@
 //! The panel: where every control is, how it is drawn and what a click at a point hits.
 //!
 //! Pure drawing and geometry in logical pixels, with no window: it can be rendered into
-//! any buffer (the `render_panel` example writes a PNG). The window handler owns the
-//! pointer state and calls this.
+//! any buffer (the `render_panel` example writes a PNG). `ui.rs` owns the pointer state
+//! and calls this.
 //!
 //! Layout follows "Editor design" in agent_docs/plan.md: header, three voice rows, the
-//! shared filter and a footer that shows the value being edited. The monitor has its grid
-//! and bar outlines only: audio data does not reach the editor yet.
+//! shared filter, the modulation row, the keyboard and a footer with the patch selector and
+//! the value being edited. The monitor's grid and bar outlines are static; its trace and
+//! levels come from a [Frame] taken from the audio thread's ring.
 
 use sid_draw::{text_width, Bitmap, Canvas, Color};
 
@@ -44,6 +45,12 @@ const MOD_Y: i32 = 290;
 /// Knob columns of the modulation row: the six above and two more to their left.
 const MOD_X: [i32; 8] = [72, 124, 176, 228, 280, 332, 384, 436];
 const FOOTER_Y: i32 = 396;
+/// The previous and next patch buttons: as large as the footer allows, since they are
+/// the controls used most.
+const PATCH_W: i32 = 34;
+const PATCH_H: i32 = 16;
+/// Where the patch name starts, right of the two buttons.
+const PATCH_NAME_X: i32 = 12 + 2 * (PATCH_W + 2) + 6;
 
 // The keyboard: seven octaves and a top C, MIDI notes 24 (C1) to 108 (C8).
 const KEYS_Y: i32 = 352;
@@ -213,7 +220,8 @@ impl Panel {
 
         if !params.patches.is_empty() {
             for (i, step) in [-1, 1].into_iter().enumerate() {
-                controls.push(button(usize::MAX, Kind::Patch(step), 12 + i as i32 * 18, FOOTER_Y + 4, 16, Face::Text(""), TEXT));
+                let x = 12 + i as i32 * (PATCH_W + 2);
+                controls.push(Control { h: PATCH_H, ..button(usize::MAX, Kind::Patch(step), x, FOOTER_Y + 3, PATCH_W, Face::Text(""), TEXT) });
             }
         }
 
@@ -348,7 +356,7 @@ impl Panel {
         typing_base: Option<u8>,
     ) {
         if let Some(info) = self.params.patches.get(patch) {
-            let end = canvas.text(52, FOOTER_Y + 8, info.name, TEXT);
+            let end = canvas.text(PATCH_NAME_X, FOOTER_Y + 8, info.name, TEXT);
             // The edited mark: the values are no longer the patch's own.
             if !self.matches(patch, value) {
                 canvas.fill_rect(end + 3, FOOTER_Y + 9, 4, 4, ACCENT_2);
@@ -382,8 +390,8 @@ impl Panel {
                 canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { MUTED });
                 // An arrowhead, drawn column by column from its tip.
                 let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
-                for i in 0..4 {
-                    canvas.fill_rect(cx + step * (2 - i), cy - i, 1, 2 * i + 1, TEXT);
+                for i in 0..6 {
+                    canvas.fill_rect(cx + step * (3 - i), cy - i, 1, 2 * i + 1, TEXT);
                 }
                 continue;
             }
