@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261213m">
+<link rel="stylesheet" href="style.css?v=20261213n">
 </head>
 <body>
 
@@ -65,7 +65,7 @@
         Drop a <code>.sid</code> tune on the panel and its instruments join the patches; the
         PROGRAM switch plays each as the tune did or as plain knob settings. The file stays
         in your browser. In the plugin such patches are saved with your project and are
-        derived from the tune: mind whose tune it is before you share one.
+        derived from the tune: see <a href="#sound">Instruments from a tune</a>.
         <span class="audio-status" aria-live="polite">Sound starts with the first click.</span>
         <button type="button" class="fullscreen">Fullscreen</button>
         <span class="fullscreen-hint">or press F on the panel; Esc or F leaves it.</span>
@@ -102,11 +102,34 @@
         <tr><td>Modulation</td><td>Vibrato rate, depth and delay, pulse-width sweep rate and depth, and an arpeggio with six chord shapes. Stepped 50 times a second, as programs on the C64 did it</td></tr>
         <tr><td>Playing</td><td>MIDI notes and pitch bend from the host, the on-screen keyboard, or the computer keyboard</td></tr>
         <tr><td>Patches</td><td>24 factory patches written for this project. None is taken from a tune</td></tr>
+        <tr><td>Tunes</td><td>Drop a <code>.sid</code> file on the panel to add its instruments as patches, each playable as knob settings or as the tune's own register program</td></tr>
       </table>
     </div>
     <p>
       All 40 settings are ordinary host parameters: they can be automated, and they are saved
       with the DAW project. A fourth note steals the voice that has been held longest.
+    </p>
+    <h3>Instruments from a tune</h3>
+    <p>
+      Drop a <code>.sid</code> file on the panel, in the plugin or on this page. The plugin
+      runs the tune's own player code for its first minute, watches what it writes to the
+      chip note by note, and groups the notes into instruments: up to nine, the most used
+      first. They follow the factory patches in the selector, and the tune's title stays
+      on the panel.
+    </p>
+    <p>
+      Each instrument comes in two forms, with the PROGRAM switch between them. As knobs it
+      is the nearest setting of the ordinary controls, which you can go on editing. As a
+      program it replays what the tune did to the voice 50 times a second: the waveform
+      changes of a drum's first frames, a falling pitch, an exact arpeggio, a one-way pulse
+      sweep. The envelope and the filter stay on the knobs either way. A program is saved
+      with the DAW project; it is not a host parameter and cannot be automated.
+    </p>
+    <p>
+      No tunes and no patches made from tunes come with UndeadSID. Patches you make this way
+      are derived from the tune you dropped and are saved with your project, and the panel
+      says so while one is loaded. If the tune is someone else's work, mind that before you
+      share the project.
     </p>
     <h3>Computer keyboard</h3>
     <p>
@@ -213,6 +236,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261213m" defer></script>
+<script src="player.js?v=20261213n" defer></script>
 </body>
 </html>
