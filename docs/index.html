@@ -29,9 +29,9 @@
     <a class="brand" href="#top"><img src="logo.svg" alt="" width="24" height="24">UndeadSID</a>
     <div class="links">
       <a href="#editor">Editor</a>
+      <a href="#status">Status</a>
       <a href="#sound">Sound</a>
       <a href="#how">How it works</a>
-      <a href="#status">Status</a>
       <a href="#build">Build</a>
       <a href="https://wistrand.github.io/undead-sid/">undead-sid</a>
       <a href="https://github.com/wistrand/undead-sid-synth">GitHub</a>
@@ -97,6 +97,29 @@
     <p class="hint">
       The plugin draws this panel pixel by pixel, without a GPU or a UI toolkit. The page
       runs the same code, compiled to WebAssembly.
+    </p>
+  </div>
+</section>
+
+<section id="status">
+  <div class="container">
+    <h2>Status</h2>
+    <div class="status-note">
+      <strong>Early development.</strong> Test builds are on the
+      <a href="https://github.com/wistrand/undead-sid-synth/releases">releases page</a>.
+      Each archive has an INSTALL.md with the steps for its system.
+    </div>
+    <div class="tablewrap">
+      <table>
+        <tr><th>Platform</th><th>State</th></tr>
+        <tr><td>Linux x64</td><td>Works in REAPER 7.86. No other host has been tried.</td></tr>
+        <tr><td>Windows x64</td><td>Builds. Nobody has run it in a host yet.</td></tr>
+        <tr><td>macOS</td><td>Works in Ableton Live 12 Beta on Apple Silicon. The build is not notarized by Apple, so it needs one extra step that INSTALL.md describes.</td></tr>
+        <tr><td>Web browser</td><td>Works on this page, with the panel, the sound and the tune export. Tried in Chrome on Linux. No MIDI input.</td></tr>
+      </table>
+    </div>
+    <p class="muted">
+      The factory patches have not been tuned by ear yet. PAL timing only.
     </p>
   </div>
 </section>
@@ -215,29 +238,6 @@
       <li>The audio thread never allocates, locks or touches a file.</li>
       <li>The chip, the instrument and the drawing code have no dependencies. The plugin links five reviewed crates for the VST3 interface and the window, none of them GPL.</li>
     </ul>
-  </div>
-</section>
-
-<section id="status">
-  <div class="container">
-    <h2>Status</h2>
-    <div class="status-note">
-      <strong>Early development.</strong> Test builds are on the
-      <a href="https://github.com/wistrand/undead-sid-synth/releases">releases page</a>.
-      Each archive has an INSTALL.md with the steps for its system.
-    </div>
-    <div class="tablewrap">
-      <table>
-        <tr><th>Platform</th><th>State</th></tr>
-        <tr><td>Linux x64</td><td>Works in REAPER 7.86. No other host has been tried.</td></tr>
-        <tr><td>Windows x64</td><td>Builds. Nobody has run it in a host yet.</td></tr>
-        <tr><td>macOS</td><td>Works in Ableton Live 12 Beta on Apple Silicon. The build is not notarized by Apple, so it needs one extra step that INSTALL.md describes.</td></tr>
-        <tr><td>Web browser</td><td>Works on this page, with the panel, the sound and the tune export. Tried in Chrome on Linux. No MIDI input.</td></tr>
-      </table>
-    </div>
-    <p class="muted">
-      The factory patches have not been tuned by ear yet. PAL timing only.
-    </p>
   </div>
 </section>
 
