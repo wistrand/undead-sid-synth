@@ -61,9 +61,10 @@ tunes, the arrows at the right of the PROGRAM switch step through them, and the 
 between them says which one the patches are from. PLAY stops when you close the window.
 
 While a dropped tune is on the panel, an EXPORT button is next to the PROGRAM switch. It
-writes `NAME-export.zip` to the folder `UndeadSID` in your Documents: the first minute's
-notes of the tune chosen as a MIDI file, the instruments, a REAPER project and an Ableton Live set. That
-archive is derived from the tune too.
+writes `NAME-export.zip` to the folder `UndeadSID` in your Documents: the notes of the tune
+chosen as a MIDI file, the instruments, a REAPER project and an Ableton Live set. The small
+button at the right of the title sets how much of the tune it takes: 1, 3 or 5 minutes
+from the start. That archive is derived from the tune too.
 
 That data is saved with your DAW project. The knob settings are saved like any others. The
 register program is saved while the PROGRAM switch is on; a dropped tune's patches start

@@ -295,8 +295,8 @@ pub struct EditorParams {
     pub load_tune: Option<fn(&[u8], u32) -> Result<Box<dyn TuneJob>, String>>,
     /// Starts exporting a `.sid` file's bytes as the archive the web page's export makes.
     /// None where there is nothing to make it with.
-    /// The number is the subsong, 0 the first.
-    pub export_tune: Option<fn(&[u8], u32) -> Result<Box<dyn ExportJob>, String>>,
+    /// The numbers are the subsong, 0 the first, and how many seconds from its start.
+    pub export_tune: Option<fn(&[u8], u32, f64) -> Result<Box<dyn ExportJob>, String>>,
     /// Starts playing a `.sid` file's subsong (0 the first) at a sample rate. None where
     /// there is nothing to play it with.
     pub play_tune: Option<fn(&[u8], u32, u32) -> Result<Box<dyn PreviewJob>, String>>,

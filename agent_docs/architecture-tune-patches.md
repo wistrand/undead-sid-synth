@@ -200,7 +200,11 @@ patches are from. It is not the patches playing.
   belongs in `sid-instrument`).
 - With one instance per instrument nothing ends a note when the tune gave its voice to
   another instrument, and ring modulation and sync have no partner voice. `Program::cut`
-  covers most note ends.
+  covers the note ends the tune wrote an envelope cut for. Where the tune wrote none and
+  another instrument simply took the voice (the snare of `clean_room.sid`, ended by the
+  bass two frames after its gate), the note rings out its full release in a host.
+- A patch holds one filter cutoff. A tune that moves the cutoff through each hit (the
+  same snare: a step lower every frame) is played with the cutoff still.
 - The patch list is not saved: after a reload the sound is there with its name and the
   tune's title, the list is not.
 - Only the page can take a tune's patches out again (Remove tune, `Ui::forget_tune`: back

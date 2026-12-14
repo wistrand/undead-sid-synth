@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 
 use crate::params::{self, COUNT};
 use crate::reaper;
-use crate::zip::crc32;
 
 const HEAD: &str = include_str!("ableton/head.xml");
 const TRACK: &str = include_str!("ableton/track.xml");
@@ -176,7 +175,7 @@ fn parameters(plain: &[i32; COUNT], first_number: u32, out: &mut String) {
 /// the start, and the plugin with tracks[N]'s state. None if the MIDI bytes are not what
 /// the export writes: a tempo track and one note track per entry.
 pub fn set(midi: &[u8], seconds: f64, tracks: &[SetTrack]) -> Option<Vec<u8>> {
-    Some(gzip(xml(midi, seconds, tracks)?.as_bytes()))
+    Some(crate::deflate::gzip(xml(midi, seconds, tracks)?.as_bytes()))
 }
 
 /// The set's XML, before it is packed.
@@ -233,26 +232,6 @@ pub fn xml(midi: &[u8], seconds: f64, tracks: &[SetTrack]) -> Option<String> {
         }
     });
     Some(out)
-}
-
-/// A gzip file holding `bytes` unpacked (stored blocks), which needs no compressor.
-pub fn gzip(bytes: &[u8]) -> Vec<u8> {
-    // Deflate, no name, no time, system unknown.
-    let mut out = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF];
-    let mut blocks = bytes.chunks(0xFFFF).peekable();
-    if blocks.peek().is_none() {
-        out.extend([1, 0, 0, 0xFF, 0xFF]);
-    }
-    while let Some(block) = blocks.next() {
-        let length = block.len() as u16;
-        out.push(blocks.peek().is_none() as u8);
-        out.extend(length.to_le_bytes());
-        out.extend((!length).to_le_bytes());
-        out.extend(block);
-    }
-    out.extend(crc32(bytes).to_le_bytes());
-    out.extend((bytes.len() as u32).to_le_bytes());
-    out
 }
 
 #[cfg(test)]
@@ -334,18 +313,6 @@ mod tests {
         let highest = (0..).take_while(|number| TRACK.contains(&format!("@P{number}@"))).count() as u32;
         assert_eq!(highest, TRACK_NUMBERS);
         assert!(COUNT <= PARAM_SLOTS);
-    }
-
-    #[test]
-    fn gzip_stores_what_it_is_given() {
-        let empty = gzip(&[]);
-        assert_eq!(empty, [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF, 1, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let long = vec![7u8; 0xFFFF + 10];
-        let packed = gzip(&long);
-        assert_eq!(packed.len(), 10 + 5 + 0xFFFF + 5 + 10 + 8);
-        assert_eq!(&packed[10..15], [0, 0xFF, 0xFF, 0, 0]);
-        assert_eq!(&packed[15 + 0xFFFF..20 + 0xFFFF], [1, 10, 0, 0xF5, 0xFF]);
-        assert_eq!(&packed[packed.len() - 4..], (long.len() as u32).to_le_bytes());
     }
 
     #[test]

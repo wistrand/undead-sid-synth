@@ -15,6 +15,7 @@ pub mod player;
 pub mod program;
 pub mod ableton;
 pub mod chips;
+pub mod deflate;
 pub mod reaper;
 #[cfg(feature = "tune")]
 pub mod export;

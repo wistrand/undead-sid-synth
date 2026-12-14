@@ -122,10 +122,6 @@ fn play_tune(bytes: &[u8], subsong: u32, rate: u32) -> Result<Box<dyn sid_editor
     Ok(Box::new(Previewing { stream, frames: Vec::with_capacity(64) }))
 }
 
-/// How much of a tune the panel's export takes, as the web page's does.
-#[cfg(feature = "tune")]
-const EXPORT_SECONDS: f64 = 60.0;
-
 #[cfg(feature = "tune")]
 struct Exporting(crate::export::Export);
 
@@ -140,12 +136,12 @@ impl sid_editor::ExportJob for Exporting {
     }
 }
 
-/// The panel's export: the subsong's first minute with both projects and the
+/// The panel's export: the subsong's first `seconds` with both projects and the
 /// tune's samples, without the tune's own sound (the user has the tune).
 #[cfg(feature = "tune")]
-fn export_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::ExportJob>, String> {
+fn export_tune(bytes: &[u8], subsong: u32, seconds: f64) -> Result<Box<dyn sid_editor::ExportJob>, String> {
     let extras = crate::export::Extras { reference: false, reaper: true, samples: true, ableton: true };
-    Ok(Box::new(Exporting(crate::export::Export::new(bytes, subsong, EXPORT_SECONDS, extras)?)))
+    Ok(Box::new(Exporting(crate::export::Export::new(bytes, subsong, seconds, extras)?)))
 }
 
 /// A tune's or a bank's instruments as the editor's patches.

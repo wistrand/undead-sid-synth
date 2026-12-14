@@ -112,14 +112,56 @@ impl Extras {
 
 /// An export in progress, a slice at a time, for a caller that draws in between.
 pub struct Export {
-    extractor: Extractor,
+    /// Until the tune has been played through; then [Export::song] has what it found.
+    extractor: Option<Extractor>,
+    song: Option<Result<Song, String>>,
     source: Source,
     seconds: f64,
-    extracted: bool,
     reference: Option<Reference>,
     extras: Extras,
     /// The tune, kept to run it once more for its samples.
     tune: Vec<u8>,
+    /// The search for sampled sound, while it runs, and what it found.
+    sampling: Option<Sampling>,
+    sampled: Option<SampledSound>,
+}
+
+/// The tune's sampled sound, found and rendered a slice at a time: first the tune is run
+/// once more for its register writes, then those of the volume register are played
+/// through the chip, if they are sample playback.
+enum Sampling {
+    Trace { tune: sid_player::Tune, writes: Vec<sid_core::trace::RegWrite>, until: u64 },
+    Render { sound: SoundRender, frames: usize },
+}
+
+/// Register writes as sound, a slice at a time: the chip, then the C64's output path.
+/// From cycle 0, so it lines up with the notes.
+struct SoundRender {
+    runner: sid_core::SidRunner,
+    path: sid_core::analog::OutputPath,
+    sound: Vec<f32>,
+    wanted: usize,
+}
+
+impl SoundRender {
+    fn new(model: ChipModel, writes: &[sid_core::trace::RegWrite], duration_cycles: u64) -> SoundRender {
+        let mut runner = sid_core::SidRunner::new(model, REFERENCE_RATE);
+        for write in writes {
+            runner.enqueue(write.cycle, write.addr, write.val);
+        }
+        let wanted = (duration_cycles * REFERENCE_RATE as u64 / sid_core::PAL_CLOCK_HZ as u64) as usize;
+        SoundRender { runner, path: sid_core::analog::OutputPath::c64(REFERENCE_RATE as f64), sound: Vec::with_capacity(wanted), wanted }
+    }
+
+    /// Renders a little more. Returns whether all of it is there.
+    fn step(&mut self) -> bool {
+        let have = self.sound.len();
+        let count = SAMPLES_PER_STEP.min(self.wanted - have);
+        self.sound.resize(have + count, 0.0);
+        self.runner.process(&mut self.sound[have..]);
+        self.path.process_buf(&mut self.sound[have..]);
+        self.sound.len() >= self.wanted
+    }
 }
 
 impl Export {
@@ -140,47 +182,110 @@ impl Export {
             }),
             false => None,
         };
-        Ok(Export { extractor, source, seconds, extracted: false, reference, extras, tune: if extras.samples { bytes.to_vec() } else { Vec::new() } })
+        Ok(Export { extractor: Some(extractor), song: None, source, seconds, reference, extras, tune: if extras.samples { bytes.to_vec() } else { Vec::new() }, sampling: None, sampled: None })
     }
 
     /// Does a little more. Returns how far the export has come, 0 to 1; at 1
     /// [Export::finish] is due.
     pub fn step(&mut self) -> f32 {
-        let share = if self.reference.is_some() { 0.5 } else { 1.0 };
-        if !self.extracted {
-            let done = self.extractor.step(FRAMES_PER_STEP);
-            self.extracted = done >= 1.0;
-            return if self.extracted && self.reference.is_none() { 1.0 } else { (done * share).min(0.999) };
+        // The parts, each as long as the others for the progress: playing the tune
+        // through, its own sound if asked for, its samples if asked for.
+        let parts = 1.0 + self.reference.is_some() as u8 as f32 + self.extras.samples as u8 as f32;
+        let progress = |part: f32, done: f32| ((part + done.clamp(0.0, 1.0)) / parts).min(0.999);
+        if let Some(extractor) = &mut self.extractor {
+            let done = extractor.step(FRAMES_PER_STEP);
+            if done >= 1.0 {
+                self.song = self.extractor.take().map(|extractor| extractor.finish_song());
+                self.start_sampling();
+            }
+            return progress(0.0, done);
         }
-        let Some(reference) = &mut self.reference else { return 1.0 };
-        let have = reference.samples.len();
-        let count = SAMPLES_PER_STEP.min(reference.wanted - have);
-        if count > 0 && reference.stopped.is_none() {
-            reference.samples.resize(have + count, 0.0);
-            let mut frames = Vec::new();
-            if let Err(error) = reference.stream.render(&mut reference.samples[have..], &mut frames) {
-                reference.samples.truncate(have);
-                reference.stopped = Some(error);
+        if let Some(reference) = &mut self.reference {
+            let have = reference.samples.len();
+            let count = SAMPLES_PER_STEP.min(reference.wanted - have);
+            if count > 0 && reference.stopped.is_none() {
+                reference.samples.resize(have + count, 0.0);
+                let mut frames = Vec::new();
+                if let Err(error) = reference.stream.render(&mut reference.samples[have..], &mut frames) {
+                    reference.samples.truncate(have);
+                    reference.stopped = Some(error);
+                }
+                if reference.stopped.is_none() && reference.samples.len() < reference.wanted {
+                    return progress(1.0, reference.samples.len() as f32 / reference.wanted.max(1) as f32);
+                }
             }
         }
-        if reference.stopped.is_some() || reference.samples.len() >= reference.wanted {
-            return 1.0;
+        let before = parts - 1.0;
+        match self.sampling.take() {
+            Some(Sampling::Trace { mut tune, mut writes, mut until }) => {
+                for _ in 0..FRAMES_PER_STEP {
+                    if tune.machine_time() >= until {
+                        break;
+                    }
+                    match tune.play_frame() {
+                        Ok(frame) => writes.extend(frame),
+                        // The extractor stops there too.
+                        Err(_) => until = 0,
+                    }
+                }
+                if tune.machine_time() < until {
+                    let done = tune.machine_time() as f32 / until.max(1) as f32;
+                    self.sampling = Some(Sampling::Trace { tune, writes, until });
+                    return progress(before, done * 0.5);
+                }
+                let found = sid_player::recon::samples(&writes);
+                let duration = self.song.as_ref().and_then(|song| song.as_ref().ok()).map_or(0, |song| song.duration_cycles);
+                if found.frames == 0 {
+                    self.sampled = Some(SampledSound { frames: 0, wav: None });
+                    return 1.0;
+                }
+                self.sampling = Some(Sampling::Render { sound: SoundRender::new(self.source.model, &found.writes, duration), frames: found.frames });
+                progress(before, 0.5)
+            }
+            Some(Sampling::Render { mut sound, frames }) => {
+                if sound.step() {
+                    self.sampled = Some(SampledSound { frames, wav: Some(wav(&sound.sound)) });
+                    return 1.0;
+                }
+                let done = sound.sound.len() as f32 / sound.wanted.max(1) as f32;
+                self.sampling = Some(Sampling::Render { sound, frames });
+                progress(before, 0.5 + done * 0.5)
+            }
+            None => 1.0,
         }
-        (share + share * reference.samples.len() as f32 / reference.wanted.max(1) as f32).min(0.999)
+    }
+
+    /// With samples asked for and notes found: sets up running the tune once more.
+    fn start_sampling(&mut self) {
+        if !self.extras.samples {
+            return;
+        }
+        let Some(Ok(song)) = &self.song else {
+            return;
+        };
+        match sid_player::Tune::load(&self.tune, self.source.subsong) {
+            Ok(tune) => self.sampling = Some(Sampling::Trace { tune, writes: Vec::new(), until: song.duration_cycles }),
+            Err(_) => self.sampled = Some(SampledSound { frames: 0, wav: None }),
+        }
     }
 
     /// The package. Call when [Export::step] has returned 1; earlier, it holds what was
-    /// played so far. With samples asked for this runs the tune once more and renders
-    /// what it finds in one go: a second or two for a minute of a tune that has some.
+    /// played so far, and samples asked for are then looked for in one go.
     pub fn finish(self) -> Result<Package, String> {
-        let song = self.extractor.finish_song().map_err(|error| format!("no notes found in the first {} s: {error}", self.seconds))?;
+        let song = match (self.song, self.extractor) {
+            (Some(song), _) => song,
+            (None, Some(extractor)) => extractor.finish_song(),
+            (None, None) => Err("nothing was played".to_string()),
+        };
+        let song = song.map_err(|error| format!("no notes found in the first {} s: {error}", self.seconds))?;
         if song.notes.is_empty() || song.patches.is_empty() {
             return Err(format!("no notes found in the first {} s", self.seconds));
         }
         let reference = self.reference.map(|reference| (wav(&reference.samples), reference.stopped));
-        let samples = match self.extras.samples {
-            true => Some(samples(&self.tune, &self.source, song.duration_cycles)),
-            false => None,
+        let samples = match (self.extras.samples, self.sampled) {
+            (true, Some(sampled)) => Some(sampled),
+            (true, None) => Some(samples(&self.tune, &self.source, song.duration_cycles)),
+            (false, _) => None,
         };
         Ok(package(&song, &self.source, reference, samples, self.extras.reaper, self.extras.ableton))
     }
@@ -665,6 +770,14 @@ mod tests {
         let loud = |part: &[f32]| part.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         let half = sound.len() / 2;
         assert!(loud(&sound[half + 200..]) > 10.0 * loud(&sound[half / 2..half - 200]).max(1e-4), "the samples are not where they were written");
+        // A slice at a time gives the same sound as one go.
+        let mut sliced = SoundRender::new(ChipModel::Mos6581, &writes, cycles * 9);
+        let mut steps = 1;
+        while !sliced.step() {
+            steps += 1;
+        }
+        assert!(steps > 2, "{steps} steps");
+        assert_eq!(sliced.sound, sampled_sound(ChipModel::Mos6581, &writes, cycles * 9));
         assert_eq!((Extras::from_bits(5), Extras::from_bits(2).reaper), (Extras { reference: true, reaper: false, samples: true, ableton: false }, true));
         assert!(Extras::from_bits(8).ableton && !Extras::from_bits(7).ableton);
     }

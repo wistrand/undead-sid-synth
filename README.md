@@ -34,9 +34,10 @@ No installer, no account, no sample packs, no internet connection.
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
   can edit, or as the frame-by-frame register program the tune used. Step through the
   file's subsongs and press PLAY to hear the tune itself (after v0.1.0)
-- Export a tune as a MIDI file plus its instruments, from the plugin's panel, the web page
-  or the standalone program, to open in a DAW with one UndeadSID per track. A REAPER
-  project and an Ableton Live set with every track set up can be included
+- Export the first 1, 3 or 5 minutes of a tune as a MIDI file plus its instruments, from
+  the plugin's panel, the web page or the standalone program, to open in a DAW with one
+  UndeadSID per track. A REAPER project and an Ableton Live set with every track set up
+  can be included
 
 ## Tunes and saved projects
 

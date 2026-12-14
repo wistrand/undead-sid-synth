@@ -54,6 +54,11 @@ const TUNE_X: i32 = 272;
 const TUNE_NOTICE: [&str; 2] = ["HOLDS DATA DERIVED FROM A TUNE.", "IT IS SAVED WITH YOUR PROJECT."];
 /// The program switch, right of the TUNE label: x, y, width, height.
 const PROGRAM_SWITCH: [i32; 4] = [TUNE_X + 34, FILTER_Y + 3, 56, 15];
+/// The export's length, at the right end of the title's row: x, y, width, height. A
+/// press goes to the next of [EXPORT_MINUTES].
+const LENGTH_BUTTON: [i32; 4] = [W - 12 - 23, FILTER_Y + 18, 23, 13];
+/// The lengths an export from the panel can have, in minutes.
+pub const EXPORT_MINUTES: [u32; 3] = [1, 3, 5];
 /// The play button, where the TUNE label is when there is nothing to play with.
 const PLAY_BUTTON: [i32; 4] = [TUNE_X, PROGRAM_SWITCH[1], 29, PROGRAM_SWITCH[3]];
 /// The subsong stepper, at the row's right end: x, y, width, height. An arrow of
@@ -289,6 +294,26 @@ impl Panel {
     pub fn program_hit(&self, x: i32, y: i32) -> bool {
         let [sx, sy, sw, sh] = PROGRAM_SWITCH;
         x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    /// Whether the point is on the export's length, which [Panel::draw_length] draws.
+    pub fn length_hit(&self, x: i32, y: i32) -> bool {
+        let [sx, sy, sw, sh] = LENGTH_BUTTON;
+        x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    /// How many minutes of the tune EXPORT takes.
+    pub fn draw_length(&self, canvas: &mut Canvas, minutes: u32, highlighted: bool) {
+        let [x, y, w, h] = LENGTH_BUTTON;
+        let text = format!("{minutes}M");
+        canvas.fill_rect(x, y, w, h, BG);
+        canvas.frame_rect(x, y, w, h, if highlighted { TEXT } else { ACCENT_2 });
+        canvas.text(x + (w - text_width(&text)) / 2 + 1, y + 3, &text, ACCENT_2);
+    }
+
+    /// How many characters of a tune's title fit left of the export's length.
+    pub fn title_room(&self) -> usize {
+        ((LENGTH_BUTTON[0] - 4 - TUNE_X) / (text_width("MM") - text_width("M"))) as usize
     }
 
     /// Whether the point is on the play button, which [Panel::draw_play] draws.

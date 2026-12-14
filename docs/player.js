@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261214zf';
+  const VERSION = '20261214zh';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -220,6 +220,7 @@
   // made here in the page (agent_docs/plan-song-export.md). Nothing is uploaded.
   const EXPORT_SECONDS = 60;
   const exportBox = figure.querySelector('.export');
+  const exportLength = exportBox && exportBox.querySelector('select.export-length');
   const exportButton = exportBox && exportBox.querySelector('button:not(.forget)');
   const forgetButton = exportBox && exportBox.querySelector('button.forget');
   // The fallback is for a cached page from before the boxes had classes.
@@ -253,7 +254,8 @@
       const extras = (exportReference && exportReference.checked ? 1 : 0) | (exportReaper && exportReaper.checked ? 2 : 0) | (exportSamples && exportSamples.checked ? 4 : 0) | (exportAbleton && exportAbleton.checked ? 8 : 0);
       // The subsong the panel's stepper is on.
       const song = x.ui_song ? x.ui_song() : 0;
-      if (!x.export_begin(song, EXPORT_SECONDS, extras)) {
+      const seconds = Number(exportLength && exportLength.value) || EXPORT_SECONDS;
+      if (!x.export_begin(song, seconds, extras)) {
         exportSay('Not exported: ' + message());
         return;
       }
@@ -264,8 +266,9 @@
         exportSay('Exporting: ' + Math.round(done * 100) + '%');
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      // With samples asked for, the last step renders them in one go: say so first.
-      if (extras & 4) { exportSay('Exporting: looking for samples'); await new Promise((resolve) => setTimeout(resolve, 30)); }
+      // The last step packs the files, the Live set among them: say so first.
+      exportSay('Exporting: packing');
+      await new Promise((resolve) => setTimeout(resolve, 30));
       const length = x.export_finish();
       if (!length) { exportSay('Not exported: ' + message()); return; }
       const archive = new Uint8Array(x.memory.buffer, x.export_data(), length).slice();

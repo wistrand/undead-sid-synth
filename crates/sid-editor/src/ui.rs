@@ -111,6 +111,9 @@ pub struct Ui {
     preview_block: Vec<f32>,
     /// The pointer is on the play button.
     over_play: bool,
+    /// Which of the panel's export lengths is chosen, and whether the pointer is on it.
+    export_length: usize,
+    over_length: bool,
     /// The pointer is on the export button.
     over_export: bool,
     /// The title of the tune whose instruments are in the patch list. Stays on the panel.
@@ -237,6 +240,8 @@ impl Ui {
             preview: None,
             preview_block: Vec::new(),
             over_play: false,
+            export_length: 0,
+            over_length: false,
         }
     }
 
@@ -314,7 +319,8 @@ impl Ui {
         // Named after the tune's file, and after the subsong if the file has several.
         let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "tune".to_string());
         let name = if self.song.1 > 1 { format!("{stem}-{}-export", self.song.0 + 1) } else { format!("{stem}-export") };
-        match export(&source.bytes, self.song.0) {
+        let minutes = crate::panel::EXPORT_MINUTES[self.export_length % crate::panel::EXPORT_MINUTES.len()];
+        match export(&source.bytes, self.song.0, minutes as f64 * 60.0) {
             Ok(job) => {
                 self.export = Some((job, name, false));
                 self.say("0% EXPORTING".to_string());
@@ -460,6 +466,10 @@ impl Ui {
         }
     }
 
+    fn on_length_button(&self) -> bool {
+        self.can_export() && self.logical().is_some_and(|(x, y)| self.panel.length_hit(x, y))
+    }
+
     fn on_export_button(&self) -> bool {
         self.can_export() && self.logical().is_some_and(|(x, y)| self.panel.export_hit(x, y))
     }
@@ -541,7 +551,10 @@ impl Ui {
         self.panel.draw_dynamic(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base), program.in_use().is_some());
         let can_play = self.panel.params.play_tune.is_some() && self.monitor.is_some() && self.tune.is_some() && shared.source().is_some();
         if let Some(title) = &self.tune {
-            self.panel.draw_tune(&mut canvas, title, !can_play);
+            // Cut where the export's length is, if it is there.
+            let exports = self.panel.params.export_tune.is_some() && shared.source().is_some_and(|source| source.path.is_some());
+            let shown: String = title.chars().take(if exports { self.panel.title_room() } else { usize::MAX }).collect();
+            self.panel.draw_tune(&mut canvas, &shown, !can_play);
         }
         if can_play {
             self.panel.draw_play(&mut canvas, self.preview.is_some(), self.over_play);
@@ -552,6 +565,7 @@ impl Ui {
         let source = shared.source();
         if self.panel.params.export_tune.is_some() && source.as_ref().is_some_and(|source| source.path.is_some()) {
             self.panel.draw_export(&mut canvas, self.export.is_some(), self.over_export);
+            self.panel.draw_length(&mut canvas, crate::panel::EXPORT_MINUTES[self.export_length % crate::panel::EXPORT_MINUTES.len()], self.over_length);
         }
         if self.song.1 > 1 && self.tune.is_some() && source.is_some() {
             self.panel.draw_song(&mut canvas, self.reading_song.unwrap_or(self.song.0), self.over_song);
@@ -579,6 +593,7 @@ impl Ui {
         self.over_export = self.on_export_button();
         self.over_song = self.on_song_arrow();
         self.over_play = self.on_play_button();
+        self.over_length = self.on_length_button();
         match self.drag.as_ref().map(|drag| (drag.control, drag.value)) {
             Some((control, from)) => {
                 let moved = (previous.1 - y) / factor(self.width, self.height) / self.drag_range(control);
@@ -701,6 +716,7 @@ impl Ui {
         self.over_export = false;
         self.over_song = None;
         self.over_play = false;
+        self.over_length = false;
         self.hover = None;
     }
 
@@ -792,7 +808,7 @@ impl Ui {
         mix(self.reading_song.map_or(u64::MAX, u64::from));
         mix(self.shared.label().bytes().fold(7u64, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as u64)));
         mix((self.song.0 as u64) << 32 | (self.song.1 as u64) << 2 | self.over_song.map_or(0, |step| if step < 0 { 1 } else { 2 }));
-        mix(self.can_step_song() as u64 | (self.can_play() as u64) << 1 | (self.over_play as u64) << 2 | (self.preview.is_some() as u64) << 3);
+        mix(self.can_step_song() as u64 | (self.can_play() as u64) << 1 | (self.over_play as u64) << 2 | (self.preview.is_some() as u64) << 3 | (self.over_length as u64) << 4 | (self.export_length as u64) << 5);
         if let Some(frame) = &self.frame {
             for (low, high) in frame.scope {
                 mix((low as u8 as u64) << 8 | high as u8 as u64);
@@ -962,6 +978,14 @@ impl Ui {
         }
         if let Some(step) = self.on_song_arrow() {
             self.step_song(step);
+            self.last_press = None;
+            return;
+        }
+        if self.on_length_button() {
+            if self.export.is_none() {
+                self.export_length = (self.export_length + 1) % crate::panel::EXPORT_MINUTES.len();
+                self.say(format!("EXPORT TAKES {} MIN", crate::panel::EXPORT_MINUTES[self.export_length]));
+            }
             self.last_press = None;
             return;
         }

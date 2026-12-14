@@ -56,6 +56,12 @@ fn main() {
         }
         println!("subsong {} read in {ticks} ticks", ui.song() + 1);
     }
+    // PANEL_LENGTH=N presses the export's length N times first (1, 3, 5 minutes, around).
+    for _ in 0..std::env::var("PANEL_LENGTH").ok().and_then(|presses| presses.parse().ok()).unwrap_or(0) {
+        ui.pointer_moved(456.0, 256.0, false);
+        ui.button(true, 800);
+        ui.button(false, 800);
+    }
     // The export button, in the panel's own pixels (the window is the panel's size).
     ui.pointer_moved(390.0, 242.0, false);
     ui.draw(&mut picture);
