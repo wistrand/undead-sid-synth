@@ -1,0 +1,127 @@
+# Builds the three archives for a version tag and attaches them to a draft release.
+# Started by pushing a tag: git tag v0.1.0 && git push origin v0.1.0. The tag has to be
+# the version in Cargo.toml with a v before it.
+# Nothing is public until the draft is published by hand on the Releases page.
+# Not run yet (written 2026-12-14).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      chip: ${{ steps.revisions.outputs.chip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
+      - uses: actions/checkout@v7
+        with:
+          repository: wistrand/undead-sid
+          path: undead-sid
+      - name: The tag is the version in Cargo.toml
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' undead-sid-synth/Cargo.toml | head -1)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "tag $TAG, Cargo.toml $version" >&2
+            exit 1
+          fi
+      # Every archive is built from this one revision of the chip, named in the notes.
+      - name: Revisions
+        id: revisions
+        run: echo "chip=$(git -C undead-sid rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Draft release
+        working-directory: undead-sid-synth
+        run: |
+          {
+            echo "Early test build. Tested in REAPER on Linux and in Ableton Live on macOS."
+            echo "The Windows build has not been run in a host."
+            echo
+            echo "Install: see INSTALL.md in each archive. The macOS build is not notarized."
+            echo
+            echo "Built from undead-sid-synth $(git rev-parse HEAD)"
+            echo "and undead-sid ${{ steps.revisions.outputs.chip }}."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --draft --prerelease --verify-tag --title "UndeadSID $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+  linux:
+    needs: draft
+    # The oldest image offered, so the plugin loads on older distributions too.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
+      - uses: actions/checkout@v7
+        with:
+          repository: wistrand/undead-sid
+          ref: ${{ needs.draft.outputs.chip }}
+          path: undead-sid
+      - name: Package
+        working-directory: undead-sid-synth
+        run: scripts/package-linux.sh
+      - name: Attach
+        working-directory: undead-sid-synth
+        run: gh release upload "$TAG" dist/UndeadSID-Linux-x64.tar.gz dist/UndeadSID-Linux-x64.tar.gz.sha256
+
+  macos:
+    needs: draft
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
+      - uses: actions/checkout@v7
+        with:
+          repository: wistrand/undead-sid
+          ref: ${{ needs.draft.outputs.chip }}
+          path: undead-sid
+      - name: Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Package
+        working-directory: undead-sid-synth
+        run: scripts/package-macos.sh
+      - name: Attach
+        working-directory: undead-sid-synth
+        run: gh release upload "$TAG" dist/UndeadSID-macOS-universal.zip dist/UndeadSID-macOS-universal.zip.sha256
+
+  windows:
+    needs: draft
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
+      - uses: actions/checkout@v7
+        with:
+          repository: wistrand/undead-sid
+          ref: ${{ needs.draft.outputs.chip }}
+          path: undead-sid
+      - name: Package
+        working-directory: undead-sid-synth
+        run: scripts/package-windows.ps1
+      - name: Attach
+        working-directory: undead-sid-synth
+        run: gh release upload $env:TAG dist/UndeadSID-Windows-x64.zip dist/UndeadSID-Windows-x64.zip.sha256

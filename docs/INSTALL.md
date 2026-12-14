@@ -20,12 +20,8 @@ This is an early test build, tested only in REAPER on Linux and in Ableton Live 
    Go > Go to Folder and paste that path.
 3. Start your DAW and rescan plugins.
 
-The build is not notarized by Apple. If macOS blocks it, open System Settings > Privacy &
-Security, find the message about UndeadSID and choose "Open Anyway" (or "Allow Anyway"),
-then rescan in the DAW.
-
-That button did nothing in the one test so far (Ableton Live 12 on macOS 26). If it does
-not work for you, open Terminal and remove the download mark from the plugin, then rescan:
+The build is not notarized by Apple, so macOS blocks it after a download ("Apple could not
+verify..."). Open Terminal and remove the download mark from the plugin:
 
 ```
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/UndeadSID.vst3
@@ -33,6 +29,14 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/UndeadSID.vst3
 
 This tells macOS to skip its check for this one plugin. Only do it for a copy you
 downloaded from this project's page and whose checksum you compared (see below).
+
+The other way is System Settings > Privacy & Security, the message about UndeadSID and
+"Open Anyway". That button did nothing in the one test so far (Ableton Live 12 on
+macOS 26).
+
+Then rescan. A DAW that already saw the blocked plugin may skip it on a normal rescan. In
+Ableton Live, hold Option while you click Rescan in Settings > Plug-Ins, and check that
+"Use VST3 Plug-In System Folders" is on there.
 
 ## Linux x64
 
