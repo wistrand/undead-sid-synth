@@ -46,6 +46,8 @@ struct Editor {
     values: Vec<f64>,
     keys: [u32; 4],
     samples: Vec<f32>,
+    /// What [ui_preview] took of a playing tune, for the page to send to the audio thread.
+    preview: Vec<f32>,
     text: [u8; TEXT_CAPACITY],
     /// A dropped file's bytes, sized by [ui_file].
     file: Vec<u8>,
@@ -90,6 +92,7 @@ pub extern "C" fn ui_init(width: u32, height: u32) {
         values: vec![0.0; params::COUNT],
         keys: [0; 4],
         samples: vec![0.0; MONITOR_CAPACITY],
+        preview: Vec::new(),
         text: [0; TEXT_CAPACITY],
         file: Vec::new(),
         program: [0; PROGRAM_MESSAGE],
@@ -226,6 +229,13 @@ pub extern "C" fn ui_drop(name_length: u32) -> i32 {
     taken as i32
 }
 
+/// The subsong the patch selector's instruments are from, 0 the first: the one the page
+/// hands to [export_begin]. The panel's stepper changes it.
+#[no_mangle]
+pub extern "C" fn ui_song() -> u32 {
+    editor().map_or(0, |editor| editor.ui.song())
+}
+
 /// Takes a dropped tune's instruments out of the patch selector again, and its program:
 /// what the page's button does when it also empties its storage. Returns 1 if there was
 /// anything to take out.
@@ -308,6 +318,32 @@ pub extern "C" fn ui_monitor(count: u32, envelopes: u32, notes0: u32, notes1: u3
         let notes = std::array::from_fn(|voice| (words[voice / 4] >> (8 * (voice % 4))) as u8);
         editor.monitor.push(&editor.samples[..count], [envelopes as u8, (envelopes >> 8) as u8, (envelopes >> 16) as u8], notes);
     }
+}
+
+/// A tune the panel's PLAY button plays is rendered here, on the main thread, and the
+/// page carries it to the audio thread: takes up to `max` of its samples that are due and
+/// returns how many, which are then at [ui_preview_data]. The page asks for as many as
+/// the audio clock has moved on.
+#[no_mangle]
+pub extern "C" fn ui_preview(max: u32) -> u32 {
+    let Some(editor) = editor() else {
+        return 0;
+    };
+    editor.preview.resize((max as usize).min(sid_editor::monitor::PREVIEW_RING), 0.0);
+    let count = editor.monitor.preview_take(&mut editor.preview);
+    count as u32
+}
+
+#[no_mangle]
+pub extern "C" fn ui_preview_data() -> *const f32 {
+    editor().map_or(std::ptr::null(), |editor| editor.preview.as_ptr())
+}
+
+/// 0 while no tune plays; otherwise a number that changes with every start, so the page
+/// can tell a new tune from the one it was carrying.
+#[no_mangle]
+pub extern "C" fn ui_preview_playing() -> u32 {
+    editor().map_or(0, |editor| if editor.monitor.preview_playing() { editor.monitor.preview_starts().max(1) } else { 0 })
 }
 
 // ------------------------------------------------------- main thread: exporting a tune

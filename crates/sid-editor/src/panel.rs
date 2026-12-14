@@ -54,6 +54,12 @@ const TUNE_X: i32 = 272;
 const TUNE_NOTICE: [&str; 2] = ["HOLDS DATA DERIVED FROM A TUNE.", "IT IS SAVED WITH YOUR PROJECT."];
 /// The program switch, right of the TUNE label: x, y, width, height.
 const PROGRAM_SWITCH: [i32; 4] = [TUNE_X + 34, FILTER_Y + 3, 56, 15];
+/// The play button, where the TUNE label is when there is nothing to play with.
+const PLAY_BUTTON: [i32; 4] = [TUNE_X, PROGRAM_SWITCH[1], 29, PROGRAM_SWITCH[3]];
+/// The subsong stepper, at the row's right end: x, y, width, height. An arrow of
+/// [SONG_ARROW] at each end and the subsong's number between them.
+const SONG_STEPPER: [i32; 4] = [W - 12 - 48, PROGRAM_SWITCH[1], 48, PROGRAM_SWITCH[3]];
+const SONG_ARROW: i32 = 13;
 /// The export button, right of the program switch: x, y, width, height.
 const EXPORT_BUTTON: [i32; 4] = [PROGRAM_SWITCH[0] + PROGRAM_SWITCH[2] + 6, PROGRAM_SWITCH[1], 46, PROGRAM_SWITCH[3]];
 /// Knob columns of the modulation row: the six above and two more to their left.
@@ -285,6 +291,55 @@ impl Panel {
         x >= sx && x < sx + sw && y >= sy && y < sy + sh
     }
 
+    /// Whether the point is on the play button, which [Panel::draw_play] draws.
+    pub fn play_hit(&self, x: i32, y: i32) -> bool {
+        let [sx, sy, sw, sh] = PLAY_BUTTON;
+        x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    /// The button that plays the tune itself, in the place of the TUNE label. It says
+    /// STOP, filled, while the tune plays.
+    pub fn draw_play(&self, canvas: &mut Canvas, playing: bool, highlighted: bool) {
+        let [x, y, w, h] = PLAY_BUTTON;
+        let (back, ink, text) = if playing { (ACCENT_2, BG, "STOP") } else { (BG, ACCENT_2, "PLAY") };
+        canvas.fill_rect(x, y, w, h, back);
+        canvas.frame_rect(x, y, w, h, if highlighted { TEXT } else { ACCENT_2 });
+        canvas.text(x + (w - text_width(text)) / 2 + 1, y + 4, text, ink);
+    }
+
+    /// Which way the arrow of the subsong stepper at the point goes, -1 or 1.
+    pub fn song_hit(&self, x: i32, y: i32) -> Option<i32> {
+        let [sx, sy, sw, sh] = SONG_STEPPER;
+        if y < sy || y >= sy + sh {
+            return None;
+        }
+        if x >= sx && x < sx + SONG_ARROW {
+            Some(-1)
+        } else if x >= sx + sw - SONG_ARROW && x < sx + sw {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    /// The stepper through a tune's subsongs: `song` is the one in the patch list, 0 the
+    /// first; `over` the arrow the pointer is on.
+    pub fn draw_song(&self, canvas: &mut Canvas, song: u32, over: Option<i32>) {
+        let [x, y, w, h] = SONG_STEPPER;
+        canvas.fill_rect(x, y, w, h, BG);
+        canvas.frame_rect(x, y, w, h, ACCENT_2);
+        for step in [-1, 1] {
+            let left = if step < 0 { x } else { x + w - SONG_ARROW };
+            canvas.frame_rect(left, y, SONG_ARROW, h, if over == Some(step) { TEXT } else { ACCENT_2 });
+            let (cx, cy) = (left + SONG_ARROW / 2, y + h / 2);
+            for i in 0..5 {
+                canvas.fill_rect(cx + step * (2 - i), cy - i, 1, 2 * i + 1, ACCENT_2);
+            }
+        }
+        let number = (song + 1).to_string();
+        canvas.text(x + (w - text_width(&number)) / 2 + 1, y + 4, &number, ACCENT_2);
+    }
+
     /// Whether the point is on the export button, which [Panel::draw_export] draws.
     pub fn export_hit(&self, x: i32, y: i32) -> bool {
         let [sx, sy, sw, sh] = EXPORT_BUTTON;
@@ -429,9 +484,17 @@ impl Panel {
 
     /// The tune whose instruments are in the patch list, in the free end of the filter
     /// row, where no readout covers it.
-    pub fn draw_tune(&self, canvas: &mut Canvas, title: &str) {
-        canvas.text(TUNE_X, FILTER_Y + 7, "TUNE", MUTED);
+    pub fn draw_tune(&self, canvas: &mut Canvas, title: &str, label: bool) {
+        if label {
+            canvas.text(TUNE_X, FILTER_Y + 7, "TUNE", MUTED);
+        }
         canvas.text(TUNE_X, FILTER_Y + 22, title, ACCENT_2);
+    }
+
+    /// The name of the sound in hand where a patch's name goes, for a sound that is in no
+    /// list: what a reloaded project holds from a tune.
+    pub fn draw_patch_name(&self, canvas: &mut Canvas, name: &str) {
+        canvas.text(PATCH_NAME_X, FOOTER_Y + 8, name, TEXT);
     }
 
     /// A line of text where the footer shows the value in hand: what a dropped file did.

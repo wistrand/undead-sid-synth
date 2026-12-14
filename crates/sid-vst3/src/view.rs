@@ -25,6 +25,8 @@ fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>, program: 
             // slot (processor in another process) the patch plays as its knobs.
             if let Some(slot) = program {
                 slot.set(bytes.and_then(|bytes| sid_params::program::decode(&bytes)));
+                // What the project saves with it, for the editor to show after a reload.
+                slot.set_label(&shared.label());
             }
         }
         let Some(handler) = handler else {

@@ -5,7 +5,7 @@
 //! simply sees newer samples: stale data is overwritten, never queued. A read can mix
 //! samples from two writes, which a display does not care about.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Ring length in samples. A power of two.
@@ -36,7 +36,25 @@ pub const NO_NOTE: u8 = 255;
 /// Voices that can hold a note: four chips of three.
 pub const VOICES: usize = 12;
 
+/// Room for a tune's sound on its way to the audio thread: a third of a second at the
+/// highest rate a host runs at.
+pub const PREVIEW_RING: usize = 1 << 16;
+
 pub struct Monitor {
+    /// The other direction too: a tune the editor plays for the user to hear which one
+    /// it is. The editor renders it and writes it here; the audio thread adds what it
+    /// finds to its output. One writer, one reader, no lock.
+    preview: Box<[AtomicU32]>,
+    /// Editor: samples written so far.
+    preview_written: AtomicUsize,
+    /// Audio thread: samples read so far.
+    preview_read: AtomicUsize,
+    preview_on: AtomicBool,
+    /// Editor: where in the written samples the tune now playing starts, and how many
+    /// times one was started.
+    preview_from: AtomicUsize,
+    preview_starts: AtomicU32,
+    rate: AtomicU32,
     ring: Box<[AtomicU32]>,
     /// Samples stored so far.
     written: AtomicUsize,
@@ -54,6 +72,13 @@ pub struct Monitor {
 impl Monitor {
     pub fn new() -> Arc<Monitor> {
         Arc::new(Monitor {
+            preview: (0..PREVIEW_RING).map(|_| AtomicU32::new(0)).collect(),
+            preview_written: AtomicUsize::new(0),
+            preview_read: AtomicUsize::new(0),
+            preview_on: AtomicBool::new(false),
+            preview_from: AtomicUsize::new(0),
+            preview_starts: AtomicU32::new(0),
+            rate: AtomicU32::new(DISPLAY_RATE),
             ring: (0..RING).map(|_| AtomicU32::new(0)).collect(),
             written: AtomicUsize::new(0),
             stride: AtomicU32::new(1),
@@ -65,7 +90,95 @@ impl Monitor {
     }
 
     pub fn set_sample_rate(&self, rate: u32) {
+        self.rate.store(rate, Ordering::Relaxed);
         self.stride.store(((rate + DISPLAY_RATE / 2) / DISPLAY_RATE).max(1), Ordering::Relaxed);
+    }
+
+    /// The rate the audio runs at, as last told.
+    pub fn sample_rate(&self) -> u32 {
+        self.rate.load(Ordering::Relaxed)
+    }
+
+    /// Editor: a tune's sound follows. What an earlier one left is not played.
+    pub fn preview_start(&self) {
+        self.preview_from.store(self.preview_written.load(Ordering::Relaxed), Ordering::Release);
+        self.preview_starts.fetch_add(1, Ordering::Release);
+        self.preview_on.store(true, Ordering::Release);
+    }
+
+    /// How many times a tune was started: a reader that buffers what it took drops its
+    /// buffer when this changes.
+    pub fn preview_starts(&self) -> u32 {
+        self.preview_starts.load(Ordering::Acquire)
+    }
+
+    pub fn preview_playing(&self) -> bool {
+        self.preview_on.load(Ordering::Acquire)
+    }
+
+    /// Editor: no more of the tune's sound, and what is waiting is not played.
+    pub fn preview_stop(&self) {
+        self.preview_on.store(false, Ordering::Release);
+    }
+
+    /// Editor: how many samples wait to be played.
+    pub fn preview_waiting(&self) -> usize {
+        self.preview_written.load(Ordering::Relaxed).wrapping_sub(self.preview_read.load(Ordering::Acquire)).min(PREVIEW_RING)
+    }
+
+    /// Editor: hands over samples at [Monitor::sample_rate], as many as there is room
+    /// for. Returns how many that was.
+    pub fn preview_push(&self, samples: &[f32]) -> usize {
+        let written = self.preview_written.load(Ordering::Relaxed);
+        let room = PREVIEW_RING - self.preview_waiting();
+        let count = samples.len().min(room);
+        for (index, sample) in samples[..count].iter().enumerate() {
+            self.preview[written.wrapping_add(index) & (PREVIEW_RING - 1)].store(sample.to_bits(), Ordering::Relaxed);
+        }
+        self.preview_written.store(written.wrapping_add(count), Ordering::Release);
+        count
+    }
+
+    /// Audio thread: the tune's samples that are due, into `out`. Returns how many there
+    /// were; fewer than asked if the editor has not kept up. Never waits, never allocates.
+    pub fn preview_take(&self, out: &mut [f32]) -> usize {
+        // The start first: it is never past what was written when this reads that.
+        let from = self.preview_from.load(Ordering::Acquire);
+        let written = self.preview_written.load(Ordering::Acquire);
+        let mut read = self.preview_read.load(Ordering::Relaxed);
+        // What an earlier tune left before the start of this one is skipped.
+        if written.wrapping_sub(read) > written.wrapping_sub(from) {
+            read = from;
+        }
+        if !self.preview_on.load(Ordering::Acquire) {
+            // Stopped: what is left is dropped, so the next tune starts clean.
+            self.preview_read.store(written, Ordering::Release);
+            return 0;
+        }
+        let count = written.wrapping_sub(read).min(PREVIEW_RING).min(out.len());
+        for (index, sample) in out[..count].iter_mut().enumerate() {
+            *sample = f32::from_bits(self.preview[read.wrapping_add(index) & (PREVIEW_RING - 1)].load(Ordering::Relaxed));
+        }
+        self.preview_read.store(read.wrapping_add(count), Ordering::Release);
+        count
+    }
+
+    /// Audio thread: adds the tune's samples that are due to both sides of a block.
+    pub fn preview_mix(&self, left: &mut [f32], right: &mut [f32]) {
+        let mut block = [0.0f32; 256];
+        let mut done = 0;
+        while done < left.len().min(right.len()) {
+            let want = (left.len().min(right.len()) - done).min(block.len());
+            let count = self.preview_take(&mut block[..want]);
+            for (index, sample) in block[..count].iter().enumerate() {
+                left[done + index] += sample;
+                right[done + index] += sample;
+            }
+            if count < want {
+                return;
+            }
+            done += count;
+        }
     }
 
     /// Editor: presses or releases a key of the on-screen keyboard.

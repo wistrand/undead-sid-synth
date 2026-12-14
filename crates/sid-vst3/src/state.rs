@@ -53,16 +53,21 @@ pub const ENCODED_LEN: usize = HEADER + ENTRY * COUNT;
 const SECTION_HEADER: usize = 8;
 const TAG_PROGRAM: u32 = u32::from_le_bytes(*b"PROG");
 /// The most this build writes: the parameters and a program section.
-const MAX_WRITTEN: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
+const TAG_NAME: u32 = u32::from_le_bytes(*b"NAME");
+/// The length with a program and no label.
+const WITH_PROGRAM: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
+const MAX_WRITTEN: usize = WITH_PROGRAM + SECTION_HEADER + program::LABEL_BYTES;
 /// Bytes read after the most entries a state may declare: room for sections.
 const SECTION_ROOM: usize = 1024;
-const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES));
+const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES) + SECTION_HEADER + program::LABEL_BYTES);
 
 /// What a state holds.
 #[derive(Debug, PartialEq)]
 pub struct Loaded {
     pub plain: [i32; COUNT],
     pub program: Option<Program>,
+    /// The program's label ([program::label]); empty if the state has none.
+    pub label: String,
 }
 /// The most entries a state may declare. Room for future parameters, small enough to read
 /// into a stack buffer.
@@ -146,9 +151,36 @@ pub fn decode_program(bytes: &[u8]) -> Option<Program> {
     None
 }
 
+/// The label in a state's `NAME` section, for the editor to show: empty if there is none
+/// or it is not text.
+pub fn decode_label(bytes: &[u8]) -> String {
+    let find = || -> Option<&[u8]> {
+        let count = u16::from_le_bytes([*bytes.get(6)?, *bytes.get(7)?]) as usize;
+        let mut rest = bytes.get(HEADER + ENTRY * count..)?;
+        while rest.len() >= SECTION_HEADER {
+            let tag = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
+            let length = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
+            let content = rest[SECTION_HEADER..].get(..length)?;
+            if tag == TAG_NAME {
+                return Some(content);
+            }
+            rest = &rest[SECTION_HEADER + length..];
+        }
+        None
+    };
+    let text = find().and_then(|content| std::str::from_utf8(&content[..content.len().min(program::LABEL_BYTES)]).ok()).unwrap_or("");
+    text.chars().filter(|c| (' '..='~').contains(c) || *c == '\n').collect()
+}
+
 /// The parameters and, after them, a section for the program if there is one. Returns
 /// the bytes and how many of them count.
 pub fn encode_all(plain: &[i32; COUNT], program: Option<&Program>) -> ([u8; MAX_WRITTEN], usize) {
+    encode_labelled(plain, program, "")
+}
+
+/// As [encode_all], with a `NAME` section after the program's if there is a program and
+/// a label for it. A build that does not know the section skips it.
+pub fn encode_labelled(plain: &[i32; COUNT], program: Option<&Program>, label: &str) -> ([u8; MAX_WRITTEN], usize) {
     let mut out = [0u8; MAX_WRITTEN];
     out[..ENCODED_LEN].copy_from_slice(&encode(plain));
     let Some(program) = program else {
@@ -156,8 +188,15 @@ pub fn encode_all(plain: &[i32; COUNT], program: Option<&Program>) -> ([u8; MAX_
     };
     out[ENCODED_LEN..ENCODED_LEN + 4].copy_from_slice(&TAG_PROGRAM.to_le_bytes());
     out[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&(program::BYTES as u32).to_le_bytes());
-    out[ENCODED_LEN + SECTION_HEADER..].copy_from_slice(&program::encode(program));
-    (out, MAX_WRITTEN)
+    out[ENCODED_LEN + SECTION_HEADER..WITH_PROGRAM].copy_from_slice(&program::encode(program));
+    let label = &label.as_bytes()[..label.len().min(program::LABEL_BYTES)];
+    if label.is_empty() {
+        return (out, WITH_PROGRAM);
+    }
+    out[WITH_PROGRAM..WITH_PROGRAM + 4].copy_from_slice(&TAG_NAME.to_le_bytes());
+    out[WITH_PROGRAM + 4..WITH_PROGRAM + 8].copy_from_slice(&(label.len() as u32).to_le_bytes());
+    out[WITH_PROGRAM + SECTION_HEADER..WITH_PROGRAM + SECTION_HEADER + label.len()].copy_from_slice(label);
+    (out, WITH_PROGRAM + SECTION_HEADER + label.len())
 }
 
 /// Reads a state from a host stream. Not for the audio thread.
@@ -182,18 +221,18 @@ pub unsafe fn read(stream: *mut IBStream) -> Result<Loaded, StateError> {
     }
     let bytes = &buffer[..len.min(ROOM)];
     let plain = decode(bytes)?;
-    Ok(Loaded { plain, program: decode_program(bytes) })
+    Ok(Loaded { plain, program: decode_program(bytes), label: decode_label(bytes) })
 }
 
 /// Writes a state to a host stream. Returns false if the stream took less than all of it.
 ///
 /// # Safety
 /// `stream` must be null or a valid `IBStream`.
-pub unsafe fn write(stream: *mut IBStream, plain: &[i32; COUNT], program: Option<&Program>) -> bool {
+pub unsafe fn write(stream: *mut IBStream, plain: &[i32; COUNT], program: Option<&Program>, label: &str) -> bool {
     let Some(stream) = ComRef::from_raw(stream) else {
         return false;
     };
-    let (mut bytes, length) = encode_all(plain, program);
+    let (mut bytes, length) = encode_labelled(plain, program, label);
     let mut written = 0;
     let result = stream.write(bytes.as_mut_ptr() as *mut c_void, length as i32, &mut written);
     result == kResultOk && written as usize == length
@@ -268,7 +307,7 @@ mod tests {
     fn a_program_rides_in_a_section() {
         let (plain, program) = (sample(), a_program());
         let (bytes, length) = encode_all(&plain, Some(&program));
-        assert_eq!(length, MAX_WRITTEN);
+        assert_eq!(length, WITH_PROGRAM);
         assert_eq!(decode(&bytes[..length]), Ok(plain));
         assert_eq!(decode_program(&bytes[..length]), Some(program));
         // Without one, the state is the bytes the first builds wrote.
@@ -284,6 +323,17 @@ mod tests {
         let (bytes, length) = encode_all(&plain, Some(&program));
         assert_eq!(sid_params::reaper::plugin_state(&plain, Some(&program)), &bytes[..length]);
         assert_eq!(sid_params::reaper::plugin_state(&plain, None), encode(&plain));
+        // With a label: the same bytes again, and the label comes back whole.
+        let label = program::label("lead", "A Tune's Title");
+        let (bytes, length) = encode_labelled(&plain, Some(&program), &label);
+        assert_eq!(sid_params::reaper::plugin_state_labelled(&plain, Some(&program), &label), &bytes[..length]);
+        assert_eq!(decode_label(&bytes[..length]), "lead\nA Tune's Title");
+        assert_eq!(decode_program(&bytes[..length]), Some(program));
+        assert_eq!(decode_label(&encode(&plain)), "");
+        // A label is cut to what a state holds, and is nothing without a program.
+        let long = program::label(&"n".repeat(80), &"t".repeat(80));
+        assert!(long.len() <= program::LABEL_BYTES);
+        assert_eq!(encode_labelled(&plain, None, &label).1, ENCODED_LEN);
     }
 
     #[test]

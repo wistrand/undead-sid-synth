@@ -95,17 +95,22 @@ impl Engine {
                         self.dirty = false;
                     }
                     instrument.render(left, right);
-                    for (sample, (l, r)) in mean.iter_mut().zip(left.iter().zip(right.iter())) {
-                        *sample = (l + r) * 0.5;
-                    }
-                    #[cfg(feature = "gui")]
-                    self.monitor.push(mean, instrument.envelopes(), instrument.notes());
                 }
                 None => {
                     left.fill(0.0);
                     right.fill(0.0);
-                    mean.fill(0.0);
                 }
+            }
+            // A tune the editor's PLAY button plays, rendered by the editor: only while
+            // its window is open and the user asked for it.
+            #[cfg(feature = "gui")]
+            self.monitor.preview_mix(left, right);
+            for (sample, (l, r)) in mean.iter_mut().zip(left.iter().zip(right.iter())) {
+                *sample = (l + r) * 0.5;
+            }
+            #[cfg(feature = "gui")]
+            if let Some(instrument) = self.instrument.as_deref() {
+                self.monitor.push(mean, instrument.envelopes(), instrument.notes());
             }
             for (index, channel) in channels.iter().enumerate() {
                 if !channel.is_null() {
@@ -349,13 +354,14 @@ impl IComponentTrait for Processor {
         }
         // A state without a program section has none: it replaces the one in use.
         self.program.set(loaded.program);
+        self.program.set_label(&loaded.label);
         // Published after the values, so process sees all of them.
         self.loads.fetch_add(1, Ordering::Release);
         kResultOk
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
-        if state::write(state, &self.shared_plain(), self.program.get().as_ref()) {
+        if state::write(state, &self.shared_plain(), self.program.get().as_ref(), &self.program.label()) {
             kResultOk
         } else {
             kResultFalse

@@ -11,6 +11,8 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
     this.pending = null;  // the newest state message not yet applied
     this.block = new Float32Array(MONITOR_BLOCK);
     this.fill = 0;
+    this.preview = [];    // a tune the panel's PLAY button plays, in blocks from the page
+    this.previewAt = 0;   // how far into the first block
     this.port.onmessage = (e) => this.onMessage(e.data);
   }
 
@@ -26,6 +28,9 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
       }
     } else if (m.type === 'state') {
       this.pending = m;
+    } else if (m.type === 'preview') {
+      if (m.reset) { this.preview = []; this.previewAt = 0; }
+      if (m.samples) this.preview.push(m.samples);
     }
   }
 
@@ -46,6 +51,7 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
       // Samples go out as the chip produced them; the panel's LEVEL knob is the volume.
       const buf = new Float32Array(x.memory.buffer, x.synth_render(n), n);
       const right = new Float32Array(x.memory.buffer, x.synth_right(), n);
+      this.mixPreview(buf, right, n);
       out[0].set(buf);
       if (out.length > 1) out[1].set(right);
       // One channel out, and for the monitor: the mean of the two.
@@ -62,6 +68,23 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
       this.port.postMessage({ type: 'stopped', text: String(err && err.message || err) });
     }
     return true;
+  }
+
+  // Adds the playing tune's samples that have arrived to both sides.
+  mixPreview(left, right, n) {
+    let i = 0;
+    while (i < n && this.preview.length) {
+      const head = this.preview[0];
+      const take = Math.min(n - i, head.length - this.previewAt);
+      for (let k = 0; k < take; k++) {
+        const s = head[this.previewAt + k];
+        left[i + k] += s;
+        right[i + k] += s;
+      }
+      i += take;
+      this.previewAt += take;
+      if (this.previewAt >= head.length) { this.preview.shift(); this.previewAt = 0; }
+    }
   }
 
   flush() {

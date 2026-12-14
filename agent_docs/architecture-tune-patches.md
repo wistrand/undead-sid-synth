@@ -39,6 +39,8 @@ A window opened on a project whose program is playing starts with it on.
 | Program bytes, the slot        | `sid_params::program`: `encode`, `decode`, `Slot`                                                       |
 | Reading in slices              | `sid_editor::TuneJob`, `EditorParams::load_tune`, `Ui::tick`                                            |
 | Export from the panel          | `sid_editor::ExportJob`, `TuneFile`, `EditorParams::export_tune`, `Ui::export_more`, `write_export`     |
+| Subsong stepper                | `Ui::step_song`, `Panel::draw_song`, `Tune::songs` and `song`, `sid_params::tune::songs`, `ui_song`     |
+| Playing the tune (PLAY)        | `sid_editor::PreviewJob`, `Ui::feed_preview`, `Monitor::preview_*`, `editing::play_tune`, `ui_preview`  |
 | Drop, switch, dimming, removal | `sid_editor`: `Ui::drop_files`, `Ui::drop_tune`, `Ui::forget_tune`, `ProgramChoice`, `Kept`, `panel.rs` |
 | Saved state                    | `crates/sid-vst3/src/state.rs`, section `PROG`                                                          |
 | Plugin handoff                 | `link.rs`, `view.rs` (`Gesture::Program`), `processor.rs` (`Engine::program`)                           |
@@ -51,7 +53,7 @@ A window opened on a project whose program is playing starts with it on.
 `TuneJob::step` once per frame (the window adds a second slice, since its frames are 33 ms
 apart) until it returns 1, then `finish`. A slice plays 30 tune frames: 10 to 15 ms
 native, at most 27 ms measured in wasm. A minute of tune is 100 slices. The first 60 s of
-the first subsong are read. A file over 1 MiB or without the `PSID` or `RSID` magic is
+the first subsong are read, or of the one the panel's stepper is moved to. A file over 1 MiB or without the `PSID` or `RSID` magic is
 refused with a footer message.
 
 A file that is not a tune is tried as a `.sidpatch` bank (`sid_params::tune::bank`): text
@@ -134,7 +136,14 @@ after the parameter entries. Format 2 (the same 304 bytes without gate ticks and
 written on 2026-12-14 until the evening) still loads: the gate follows the note and the
 patch's release runs. A section of 40 bytes in format 1, as builds before 2026-12-14 wrote
 it, still loads: speed one, no table. A state without the section has no
-program and clears the one in use. A section that is cut short, or of a format this build
+program and clears the one in use. After it comes a `NAME` section when the program has a
+label: the instrument's name and the tune's title on two lines, printable ASCII, 64 bytes
+at most (`program::label`). Nothing that plays reads it. The editor shows it, in the
+footer and under TUNE, when a project is opened whose patch list is gone, so the user
+sees that the instance holds a tune's sound and which (user, 2026-12-14). The editor sets
+it when a tune's patch is chosen (`Kept::set_label`, carried to the processor's `Slot`
+with the program); the export writes it into each track's state. v0.1.0 skips the
+section. A section that is cut short, or of a format this build
 does not know, is taken as absent and the parameters still load. The byte layout is in
 the header of `crates/sid-params/src/program.rs`.
 
@@ -155,12 +164,36 @@ the header of `crates/sid-params/src/program.rs`.
   archive), and in `README.md` and on the web page. Never remove one without the user.
   The wording states the fact and does not give legal advice; keep it that way.
 
+## Playing the tune itself
+
+The PLAY button, in the place of the TUNE label, plays the dropped tune's own code on the
+chip (`sid_player::stream::TuneStream`), so the user hears which tune and subsong the
+patches are from. It is not the patches playing.
+
+- The editor renders it, never the audio thread: `TuneStream` allocates. `Ui::tick`
+  keeps a quarter of a second ahead in a ring in the `Monitor` (one writer, one reader,
+  atomics), and the audio side adds what it finds to its output (`Monitor::preview_mix`
+  in the processor and the standalone). A late tick is a gap in the sound.
+- On the page the panel and the synth are two wasm instances, so the page carries the
+  samples: each frame `player.js` takes as many as the audio clock has moved on
+  (`ui_preview`) and posts them to the worklet, which mixes them.
+- It plays only while the window is open and the user pressed PLAY: closing the window,
+  a new drop and removing the tune stop it. This is the one sound that does not come
+  from events and parameters; with the editor closed or compiled out the rule "identical
+  events give identical audio" holds as before. It is in a bounce if it plays during one.
+- A step of the subsong stepper restarts a playing tune on that subsong at once. The
+  instruments are read a third of a second after the last press (`SONG_WAIT_TICKS`), so
+  quick presses go through the subsongs without each being read (user, 2026-12-14).
+- The chip is the one the file's header names, a 6581 if it names none. The level is 0.7
+  of the tune's, under the instrument, which plays on top.
+
 ## Known gaps
 
 - The host's undo of a patch change restores the parameters, not the program.
-- Only the first subsong is read, and there is no way to pick another.
-- The panel's EXPORT button is there only for a `.sid` file dropped from a disk in this
-  session: the file is not saved, so a reloaded project has no button until the tune is
+- A stepped-to subsong is not remembered: a new drop, a reloaded page and a reloaded
+  project start at the first subsong (the header's start song is not used either).
+- The subsong stepper and the panel's EXPORT button are there only for a `.sid` file
+  dropped in this session (the button only if it came from a disk): the file is not saved, so a reloaded project has no button until the tune is
   dropped again.
 - A program's first step lasts between one and two ticks, since the instrument's tick is
   not restarted at the note-on (reported by the `undead-sid` session, 2026-12-14; a fix
@@ -168,7 +201,8 @@ the header of `crates/sid-params/src/program.rs`.
 - With one instance per instrument nothing ends a note when the tune gave its voice to
   another instrument, and ring modulation and sync have no partner voice. `Program::cut`
   covers most note ends.
-- The patch list is not saved: after a reload the sound is there, the list is not.
+- The patch list is not saved: after a reload the sound is there with its name and the
+  tune's title, the list is not.
 - Only the page can take a tune's patches out again (Remove tune, `Ui::forget_tune`: back
   to the factory list, the first factory patch if a tune patch was loaded, no program).
   The plugin and the standalone have no control for it; another drop replaces the list.

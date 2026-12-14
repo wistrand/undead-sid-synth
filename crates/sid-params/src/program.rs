@@ -40,6 +40,16 @@ use std::sync::Mutex;
 use sid_instrument::{PitchProgram, PitchStep, Program, PulseProgram, TableEnd, PROGRAM_ARP_STEPS, PROGRAM_PITCH_STEPS, PROGRAM_SPEED_ONE, PROGRAM_WAVE_STEPS};
 
 pub const BYTES: usize = 304;
+/// The most bytes a label takes in a saved state.
+pub const LABEL_BYTES: usize = 64;
+
+/// What a saved state says about where its program came from, for the editor to show
+/// when the project is opened again: the instrument's name and the tune's title, on two
+/// lines, in printable ASCII, cut to [LABEL_BYTES]. Not read by anything that plays.
+pub fn label(name: &str, title: &str) -> String {
+    let clean = |text: &str, most: usize| -> String { text.trim().chars().take(most).map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect() };
+    format!("{}\n{}", clean(name, 24), clean(title, LABEL_BYTES - 25))
+}
 pub const FORMAT_1_BYTES: usize = 40;
 const FORMAT: u8 = 3;
 /// The longest wait a cut can have: byte 37 holds one more.
@@ -195,11 +205,25 @@ pub struct Slot {
     /// Whether there is a program at all, then its bytes.
     present: AtomicU64,
     words: [AtomicU64; WORDS],
+    /// The program's [label]. Never touched by the audio thread.
+    label: Mutex<String>,
 }
 
 impl Slot {
     pub fn new() -> Slot {
-        Slot { writers: Mutex::new(()), sequence: AtomicU32::new(0), present: AtomicU64::new(0), words: std::array::from_fn(|_| AtomicU64::new(0)) }
+        Slot { writers: Mutex::new(()), sequence: AtomicU32::new(0), present: AtomicU64::new(0), words: std::array::from_fn(|_| AtomicU64::new(0)), label: Mutex::new(String::new()) }
+    }
+
+    /// Not for the audio thread.
+    pub fn set_label(&self, label: &str) {
+        let mut held = self.label.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        held.clear();
+        held.push_str(label);
+    }
+
+    /// Not for the audio thread.
+    pub fn label(&self) -> String {
+        self.label.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     /// Not for the audio thread: it may wait for another writer.

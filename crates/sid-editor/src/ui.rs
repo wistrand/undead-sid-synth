@@ -43,6 +43,9 @@ const HIGHEST_BASE: u8 = 96;
 /// Characters of a footer message that fit between the patch name and the controls at
 /// the footer's right end.
 const MESSAGE_CHARS: usize = 28;
+/// How long after a press on the subsong stepper the subsong is read: a third of a
+/// second at the usual sixty ticks a second.
+const SONG_WAIT_TICKS: u32 = 20;
 /// No tune file comes near this; a larger file is not read.
 pub const MAX_TUNE_BYTES: u64 = 1 << 20;
 /// The most computer keys held at once. More than any keyboard reports.
@@ -90,10 +93,24 @@ pub struct Ui {
     over_program: bool,
     /// A dropped tune being read, with the file's name, and the file itself if it is a
     /// `.sid` file from a disk: what the export button then exports.
-    job: Option<(String, Box<dyn crate::TuneJob>, Option<crate::TuneFile>)>,
-    /// An export in progress, the tune's file it is named after, and whether its last
-    /// step is due.
-    export: Option<(Box<dyn crate::ExportJob>, std::path::PathBuf, bool)>,
+    job: Option<(String, Box<dyn crate::TuneJob>, Option<Arc<crate::TuneFile>>)>,
+    /// An export in progress, the name its archive gets (without `.zip`), and whether its
+    /// last step is due.
+    export: Option<(Box<dyn crate::ExportJob>, String, bool)>,
+    /// The subsong the patch list is from, 0 the first, and how many the file has.
+    song: (u32, u32),
+    /// The arrow of the subsong stepper the pointer is on.
+    over_song: Option<i32>,
+    /// The subsong stepped to, until its instruments are in the list.
+    reading_song: Option<u32>,
+    /// Ticks until the subsong stepped to is read: presses in quick succession go
+    /// through the subsongs without each of them being read.
+    song_wait: u32,
+    /// The tune playing, for the user to hear which one it is, and room for its samples.
+    preview: Option<Box<dyn crate::PreviewJob>>,
+    preview_block: Vec<f32>,
+    /// The pointer is on the play button.
+    over_play: bool,
     /// The pointer is on the export button.
     over_export: bool,
     /// The title of the tune whose instruments are in the patch list. Stays on the panel.
@@ -131,11 +148,10 @@ fn documents() -> Option<std::path::PathBuf> {
 }
 
 /// Writes an export to the folder `UndeadSID` in the user's documents, made if it is not
-/// there, as `NAME-export.zip` after the tune's file, or with a number after it if that
-/// file exists: never over a file. One known place, since a tune can lie deep in a
-/// collection (user, 2026-12-14). Beside the tune only if there is no home folder.
-/// Returns the file's name.
-fn write_export(tune: &std::path::Path, bytes: &[u8]) -> Result<String, String> {
+/// there, as `NAME.zip`, or with a number after the name if that file exists: never over
+/// a file. One known place, since a tune can lie deep in a collection (user, 2026-12-14).
+/// The working directory only if there is no home folder. Returns the file's name.
+fn write_export(name: &str, bytes: &[u8]) -> Result<String, String> {
     use std::io::Write;
     let folder = match documents() {
         Some(documents) => {
@@ -143,13 +159,12 @@ fn write_export(tune: &std::path::Path, bytes: &[u8]) -> Result<String, String> 
             std::fs::create_dir_all(&folder).map_err(|error| format!("NOT SAVED: {error}"))?;
             folder
         }
-        None => tune.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+        None => std::path::PathBuf::new(),
     };
-    let stem = tune.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "tune".to_string());
     for number in 1..100 {
-        let name = if number == 1 { format!("{stem}-export.zip") } else { format!("{stem}-export-{number}.zip") };
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
-            Ok(mut file) => return file.write_all(bytes).map(|()| name).map_err(|error| format!("NOT SAVED: {error}")),
+        let file_name = if number == 1 { format!("{name}.zip") } else { format!("{name}-{number}.zip") };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&file_name)) {
+            Ok(mut file) => return file.write_all(bytes).map(|()| file_name).map_err(|error| format!("NOT SAVED: {error}")),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(format!("NOT SAVED: {error}")),
         }
@@ -182,6 +197,7 @@ impl Ui {
         // A tune dropped before the window was last closed is still in the list.
         let mut params = params;
         let kept = shared.tune();
+        let song = kept.as_ref().map_or((0, 1), |tune| (tune.song, tune.songs.max(1)));
         if let Some(tune) = &kept {
             params.patches.extend(tune.patches.iter().cloned());
         }
@@ -214,6 +230,13 @@ impl Ui {
             drawn: None,
             export: None,
             over_export: false,
+            song,
+            over_song: None,
+            reading_song: None,
+            song_wait: 0,
+            preview: None,
+            preview_block: Vec::new(),
+            over_play: false,
         }
     }
 
@@ -227,13 +250,20 @@ impl Ui {
     /// Takes the newest monitor picture. Call at the frame rate, then ask [Ui::stale].
     pub fn tick(&mut self) {
         self.frame = self.monitor.as_ref().map(|monitor| monitor.frame(SCOPE_HALF));
+        if self.song_wait > 0 {
+            self.song_wait -= 1;
+            if self.song_wait == 0 {
+                self.read_song();
+            }
+        }
         self.read_tune();
         self.export_more();
+        self.feed_preview();
     }
 
     /// Whether a dropped tune is being read: [Ui::tick] may then queue gestures.
     pub fn reading(&self) -> bool {
-        self.job.is_some() || self.export.is_some()
+        self.job.is_some() || self.export.is_some() || self.song_wait > 0
     }
 
     /// One more slice of reading a dropped tune, for a caller whose ticks are far apart.
@@ -259,10 +289,10 @@ impl Ui {
             }
             return;
         }
-        let Some((job, tune, _)) = self.export.take() else {
+        let Some((job, name, _)) = self.export.take() else {
             return;
         };
-        let written = job.finish().and_then(|bytes| write_export(&tune, &bytes));
+        let written = job.finish().and_then(|bytes| write_export(&name, &bytes));
         match written {
             Ok(name) => self.say(format!("SAVED {name}")),
             Err(error) => self.say(error),
@@ -278,9 +308,15 @@ impl Ui {
         let (Some(source), Some(export)) = (self.shared.source(), self.panel.params.export_tune) else {
             return;
         };
-        match export(&source.bytes) {
+        let Some(path) = &source.path else {
+            return;
+        };
+        // Named after the tune's file, and after the subsong if the file has several.
+        let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "tune".to_string());
+        let name = if self.song.1 > 1 { format!("{stem}-{}-export", self.song.0 + 1) } else { format!("{stem}-export") };
+        match export(&source.bytes, self.song.0) {
             Ok(job) => {
-                self.export = Some((job, source.path.clone(), false));
+                self.export = Some((job, name, false));
                 self.say("0% EXPORTING".to_string());
             }
             Err(error) => self.say(error),
@@ -289,7 +325,139 @@ impl Ui {
 
     /// Whether the export button is on the panel: a tune from a file is in the patch list.
     fn can_export(&self) -> bool {
-        self.panel.params.export_tune.is_some() && self.shared.source().is_some()
+        self.panel.params.export_tune.is_some() && self.shared.source().is_some_and(|source| source.path.is_some())
+    }
+
+    /// Whether the play button is on the panel: the tune's file is at hand and there is
+    /// an audio side to hear it through.
+    fn can_play(&self) -> bool {
+        self.panel.params.play_tune.is_some() && self.monitor.is_some() && self.tune.is_some() && self.shared.source().is_some()
+    }
+
+    fn on_play_button(&self) -> bool {
+        self.can_play() && self.logical().is_some_and(|(x, y)| self.panel.play_hit(x, y))
+    }
+
+    /// Whether the tune is playing.
+    pub fn playing(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    /// Starts playing a subsong of the tune in the patch list from its start, in place of
+    /// what was playing.
+    fn start_preview(&mut self, song: u32) {
+        self.stop_preview();
+        let (Some(source), Some(play), Some(monitor)) = (self.shared.source(), self.panel.params.play_tune, &self.monitor) else {
+            return;
+        };
+        match play(&source.bytes, song, monitor.sample_rate()) {
+            Ok(job) => {
+                monitor.preview_start();
+                self.preview = Some(job);
+                self.revision += 1;
+                self.feed_preview();
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    /// Ends the tune's playing. What is on its way to the audio side is not played.
+    fn stop_preview(&mut self) {
+        if self.preview.take().is_some() {
+            self.revision += 1;
+        }
+        if let Some(monitor) = &self.monitor {
+            monitor.preview_stop();
+        }
+    }
+
+    /// Renders the playing tune a quarter of a second ahead of the audio side, which
+    /// takes it from the monitor. Called at every tick; a tick that comes late is heard
+    /// as a gap, nothing worse.
+    fn feed_preview(&mut self) {
+        let (Some(job), Some(monitor)) = (self.preview.as_mut(), &self.monitor) else {
+            return;
+        };
+        let ahead = (monitor.sample_rate() as usize / 4).min(crate::monitor::PREVIEW_RING / 2);
+        let waiting = monitor.preview_waiting();
+        if waiting >= ahead {
+            return;
+        }
+        self.preview_block.clear();
+        self.preview_block.resize(ahead - waiting, 0.0);
+        match job.render(&mut self.preview_block) {
+            Ok(()) => {
+                // Under the instrument's own level, which plays on top of it.
+                for sample in &mut self.preview_block {
+                    *sample *= 0.7;
+                }
+                monitor.preview_push(&self.preview_block);
+            }
+            Err(_) => {
+                self.stop_preview();
+                self.say("THE TUNE STOPPED".to_string());
+            }
+        }
+    }
+
+    /// Whether the subsong stepper is on the panel: the tune in the patch list has more
+    /// than one subsong and its file is at hand.
+    fn can_step_song(&self) -> bool {
+        self.song.1 > 1 && self.tune.is_some() && self.shared.source().is_some()
+    }
+
+    fn on_song_arrow(&self) -> Option<i32> {
+        let (x, y) = self.logical()?;
+        self.panel.song_hit(x, y).filter(|_| self.can_step_song())
+    }
+
+    /// The subsong the patch list is from, 0 the first.
+    pub fn song(&self) -> u32 {
+        self.song.0
+    }
+
+    /// Goes to the next or the previous subsong of the tune in the patch list, around
+    /// the ends. The stepper shows it and a playing tune plays it at once; its
+    /// instruments are read a moment later, if no further press came, and replace the
+    /// list when [Ui::tick] has read them through. Until then, and if they cannot be
+    /// read, the list stays as it is.
+    fn step_song(&mut self, step: i32) {
+        if self.shared.source().is_none() {
+            return;
+        }
+        // From the subsong stepped to, if one is: two presses go two subsongs on.
+        let (from, songs) = (self.reading_song.unwrap_or(self.song.0), self.song.1.max(1));
+        let song = (from as i64 + step as i64).rem_euclid(songs as i64) as u32;
+        // A reading under way is of a subsong no longer wanted.
+        self.job = None;
+        self.reading_song = Some(song);
+        self.song_wait = SONG_WAIT_TICKS;
+        self.say(format!("SONG {} OF {songs}", song + 1));
+        // A tune that plays goes on with the subsong stepped to, at once: the quickest
+        // way to hear which one it is.
+        if self.preview.is_some() {
+            self.start_preview(song);
+        }
+    }
+
+    /// Starts reading the subsong stepped to.
+    fn read_song(&mut self) {
+        let (Some(source), Some(load), Some(song)) = (self.shared.source(), self.panel.params.load_tune, self.reading_song) else {
+            self.reading_song = None;
+            return;
+        };
+        let name = format!("SONG {} OF {}", song + 1, self.song.1.max(1));
+        match load(&source.bytes, song) {
+            Ok(job) => {
+                self.say(format!("0% READING {name}"));
+                self.job = Some((name, job, Some(source)));
+            }
+            Err(error) => {
+                self.reading_song = None;
+                self.revision += 1;
+                self.say(error);
+            }
+        }
     }
 
     fn on_export_button(&self) -> bool {
@@ -311,6 +479,7 @@ impl Ui {
         let Some((name, job, source)) = self.job.take() else {
             return;
         };
+        self.reading_song = None;
         match job.finish() {
             Ok(tune) if tune.patches.is_empty() => self.say("NO INSTRUMENT FOUND".to_string()),
             Ok(tune) => {
@@ -320,9 +489,10 @@ impl Ui {
                 self.panel.params.patches.extend(tune.patches.iter().cloned());
                 self.select_patch(self.factory);
                 self.say(format!("{count} FROM {title}"));
-                self.shared.set_tune(crate::Tune { title: title.clone(), patches: tune.patches });
+                self.song = (tune.song, tune.songs.max(1));
+                self.shared.set_tune(crate::Tune { title: title.clone(), patches: tune.patches, songs: tune.songs, song: tune.song });
                 // The export is of the tune now in the list, or of none.
-                self.shared.set_source(source.map(Arc::new));
+                self.shared.set_source(source);
                 self.export = None;
                 self.tune = Some(title);
             }
@@ -360,15 +530,31 @@ impl Ui {
         let patch = self.panel.current_patch(shared.patch(), &value);
         let mut canvas = Canvas::new(&mut self.scratch, pw, ph, scale);
         let program = shared.program();
+        // A reloaded project's sound from a tune is in no list: its saved label names it.
+        let label = if self.tune.is_none() && program.held.is_some() { shared.label() } else { String::new() };
+        let kept = label.split_once('\n').filter(|(name, _)| !name.is_empty());
+        let patch = if kept.is_some() { usize::MAX } else { patch };
+        if let Some((name, title)) = kept {
+            self.panel.draw_patch_name(&mut canvas, name);
+            self.panel.draw_tune(&mut canvas, title, true);
+        }
         self.panel.draw_dynamic(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base), program.in_use().is_some());
+        let can_play = self.panel.params.play_tune.is_some() && self.monitor.is_some() && self.tune.is_some() && shared.source().is_some();
         if let Some(title) = &self.tune {
-            self.panel.draw_tune(&mut canvas, title);
+            self.panel.draw_tune(&mut canvas, title, !can_play);
+        }
+        if can_play {
+            self.panel.draw_play(&mut canvas, self.preview.is_some(), self.over_play);
         }
         if program.held.is_some() {
             self.panel.draw_program(&mut canvas, program.on, self.over_program);
         }
-        if self.panel.params.export_tune.is_some() && shared.source().is_some() {
+        let source = shared.source();
+        if self.panel.params.export_tune.is_some() && source.as_ref().is_some_and(|source| source.path.is_some()) {
             self.panel.draw_export(&mut canvas, self.export.is_some(), self.over_export);
+        }
+        if self.song.1 > 1 && self.tune.is_some() && source.is_some() {
+            self.panel.draw_song(&mut canvas, self.reading_song.unwrap_or(self.song.0), self.over_song);
         }
         if self.tune.is_some() || program.held.is_some() {
             self.panel.draw_tune_notice(&mut canvas);
@@ -391,6 +577,8 @@ impl Ui {
         self.pointer = (x, y);
         self.over_program = self.on_program_switch();
         self.over_export = self.on_export_button();
+        self.over_song = self.on_song_arrow();
+        self.over_play = self.on_play_button();
         match self.drag.as_ref().map(|drag| (drag.control, drag.value)) {
             Some((control, from)) => {
                 let moved = (previous.1 - y) / factor(self.width, self.height) / self.drag_range(control);
@@ -467,6 +655,10 @@ impl Ui {
         self.panel.params.patches.truncate(self.factory);
         self.tune = None;
         self.export = None;
+        self.stop_preview();
+        self.song = (0, 1);
+        self.reading_song = None;
+        self.song_wait = 0;
         self.shared.clear_tune();
         if loaded && self.factory > 0 {
             // A factory patch has no program, so this ends the program too.
@@ -487,10 +679,13 @@ impl Ui {
             return Err("FILE TOO LARGE".to_string());
         }
         let name: String = name.chars().take(MESSAGE_CHARS).collect();
-        // Only a tune can be exported, not a patch bank.
+        // Only a tune has subsongs and can be exported, not a patch bank.
         let is_tune = bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID");
-        let source = path.filter(|_| is_tune).map(|path| crate::TuneFile { path: path.to_path_buf(), bytes: bytes.to_vec() });
-        self.job = Some((name.clone(), load(bytes)?, source));
+        let source = is_tune.then(|| Arc::new(crate::TuneFile { path: path.map(std::path::Path::to_path_buf), bytes: bytes.to_vec() }));
+        self.job = Some((name.clone(), load(bytes, 0)?, source));
+        self.reading_song = None;
+        self.song_wait = 0;
+        self.stop_preview();
         self.say(format!("0% READING {name}"));
         Ok(())
     }
@@ -504,6 +699,8 @@ impl Ui {
     pub fn pointer_left(&mut self) {
         self.over_program = false;
         self.over_export = false;
+        self.over_song = None;
+        self.over_play = false;
         self.hover = None;
     }
 
@@ -531,6 +728,7 @@ impl Ui {
 
     /// The window is going: nothing outlives it.
     pub fn closing(&mut self) {
+        self.stop_preview();
         self.button_down = false;
         self.end_drag();
         self.release_typed();
@@ -591,6 +789,10 @@ impl Ui {
         let program = self.shared.program();
         mix(program.held.map_or(0, |bytes| bytes.iter().fold(1u64, |sum, byte| sum.wrapping_mul(31).wrapping_add(*byte as u64))));
         mix(program.on as u64 | (self.over_program as u64) << 1 | (self.over_export as u64) << 2 | (self.can_export() as u64) << 3 | (self.export.is_some() as u64) << 4);
+        mix(self.reading_song.map_or(u64::MAX, u64::from));
+        mix(self.shared.label().bytes().fold(7u64, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as u64)));
+        mix((self.song.0 as u64) << 32 | (self.song.1 as u64) << 2 | self.over_song.map_or(0, |step| if step < 0 { 1 } else { 2 }));
+        mix(self.can_step_song() as u64 | (self.can_play() as u64) << 1 | (self.over_play as u64) << 2 | (self.preview.is_some() as u64) << 3);
         if let Some(frame) = &self.frame {
             for (low, high) in frame.scope {
                 mix((low as u8 as u64) << 8 | high as u8 as u64);
@@ -715,6 +917,12 @@ impl Ui {
         // After the values, so the host has them when the program arrives; inside the
         // group, so it is part of the same action.
         let program = self.panel.params.patches[next].program;
+        // What the project saves with a tune's sound: its name and the tune's title.
+        let label = match (&program, &self.tune) {
+            (Some(_), Some(title)) => format!("{}\n{title}", self.panel.params.patches[next].name),
+            _ => String::new(),
+        };
+        self.shared.kept.set_label(&label);
         let choice = crate::ProgramChoice { held: program, on: program.is_some() && self.program_wanted };
         self.shared.set_program(choice);
         self.shared.push(Gesture::Program(choice.in_use()));
@@ -749,6 +957,20 @@ impl Ui {
         }
         if self.on_export_button() {
             self.start_export();
+            self.last_press = None;
+            return;
+        }
+        if let Some(step) = self.on_song_arrow() {
+            self.step_song(step);
+            self.last_press = None;
+            return;
+        }
+        if self.on_play_button() {
+            if self.preview.is_some() {
+                self.stop_preview();
+            } else {
+                self.start_preview(self.reading_song.unwrap_or(self.song.0));
+            }
             self.last_press = None;
             return;
         }
@@ -790,6 +1012,7 @@ impl Ui {
 impl Drop for Ui {
     /// No key stays down and no gesture stays open after the editor is gone.
     fn drop(&mut self) {
+        self.stop_preview();
         if let Some(drag) = self.drag.take() {
             if let Some(id) = self.panel.controls.get(drag.control).and_then(|c| self.id(c.param)) {
                 self.shared.push(Gesture::End(id));

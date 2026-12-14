@@ -362,6 +362,13 @@ fn bank_frame_cycles(line: &str) -> Option<u32> {
     digits.parse().ok().filter(|cycles| (1_000..=100_000).contains(cycles))
 }
 
+/// How many subsongs a `.sid` file's header says it has: at least 1, and no more than
+/// the 256 the format allows.
+pub fn songs(bytes: &[u8]) -> u32 {
+    let count = bytes.get(0x0E..0x10).map_or(1, |field| u16::from_be_bytes([field[0], field[1]]) as u32);
+    count.clamp(1, 256)
+}
+
 /// The title in a `.sid` file's header, in printable ASCII; empty if there is none.
 pub fn title(bytes: &[u8]) -> String {
     let field = bytes.get(0x16..0x36).unwrap_or(&[]);

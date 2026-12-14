@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261214zb';
+  const VERSION = '20261214zf';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -251,7 +251,9 @@
       // Bit 0: the tune's own sound. Bit 1: a REAPER project. Bit 2: its samples alone.
       // Bit 3: an Ableton Live set.
       const extras = (exportReference && exportReference.checked ? 1 : 0) | (exportReaper && exportReaper.checked ? 2 : 0) | (exportSamples && exportSamples.checked ? 4 : 0) | (exportAbleton && exportAbleton.checked ? 8 : 0);
-      if (!x.export_begin(0, EXPORT_SECONDS, extras)) {
+      // The subsong the panel's stepper is on.
+      const song = x.ui_song ? x.ui_song() : 0;
+      if (!x.export_begin(song, EXPORT_SECONDS, extras)) {
         exportSay('Not exported: ' + message());
         return;
       }
@@ -272,7 +274,7 @@
       const base = source.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'tune';
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([archive], { type: 'application/zip' }));
-      link.download = base + '-undeadsid.zip';
+      link.download = base + (song ? '-' + (song + 1) : '') + '-undeadsid.zip';
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -329,6 +331,32 @@
   canvas.addEventListener('blur', quiet);
   document.addEventListener('visibilitychange', () => { if (document.hidden) quiet(); });
 
+  // ---- a tune the panel's PLAY button plays
+  // The panel renders it here on the main thread. Each frame the page takes as many
+  // samples as the audio clock has moved on, a little ahead, and sends them to the
+  // audio thread, which adds them to its output.
+  const PREVIEW_AHEAD = 0.15;
+  let carried = 0, carriedFrom = 0, carriedCount = 0;
+  const carry = () => {
+    if (!x.ui_preview_playing || !ready || !node) return;
+    const playing = x.ui_preview_playing();
+    if (playing !== carried) {
+      // Another tune, or none: what the audio thread still holds is not played.
+      carried = playing;
+      carriedFrom = audio.currentTime;
+      carriedCount = 0;
+      node.port.postMessage({ type: 'preview', reset: true });
+    }
+    if (!playing) return;
+    const want = Math.floor((audio.currentTime - carriedFrom + PREVIEW_AHEAD) * audio.sampleRate) - carriedCount;
+    if (want <= 0) return;
+    const n = x.ui_preview(want);
+    if (!n) return;
+    carriedCount += n;
+    const samples = new Float32Array(x.memory.buffer, x.ui_preview_data(), n).slice();
+    node.port.postMessage({ type: 'preview', samples }, [samples.buffer]);
+  };
+
   // ---- picture
   const frame = () => {
     if (x.ui_draw(force ? 1 : 0)) {
@@ -337,6 +365,7 @@
       context.putImageData(new ImageData(new Uint8ClampedArray(x.memory.buffer, x.ui_pixels(), width * height * 4), width, height), 0, 0);
     }
     sync();
+    carry();
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

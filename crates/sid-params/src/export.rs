@@ -363,7 +363,7 @@ fn project_tracks(song: &Song, source: &Source, midi: &midi::MidiFile) -> Vec<(S
             if let Some(at) = params::index_of(params::LEGATO) {
                 plain[at] = (index < song.patches.len() && legato_track(song, index)) as i32;
             }
-            (format!("{:02} {name}", index + 1), plain, reaper::plugin_state(&plain, program.as_ref()))
+            (format!("{:02} {name}", index + 1), plain, reaper::plugin_state_labelled(&plain, program.as_ref(), &crate::program::label(name, &source.title)))
         })
         .collect()
 }

@@ -64,6 +64,7 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
         }
         player.set_keys(monitor.keys());
         player.render_stereo(&mut left, &mut right);
+        monitor.preview_mix(&mut left, &mut right);
         for (sample, (l, r)) in mean.iter_mut().zip(left.iter().zip(&right)) {
             *sample = (l + r) * 0.5;
         }

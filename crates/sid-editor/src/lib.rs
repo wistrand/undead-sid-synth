@@ -86,13 +86,26 @@ impl ProgramChoice {
 pub struct Kept {
     program: Mutex<ProgramChoice>,
     tune: Mutex<Option<Tune>>,
-    /// The file the tune was read from, for the panel's export. Not saved with a project.
+    /// The file the tune was read from, for its other subsongs and the panel's export.
+    /// Not saved with a project.
     source: Mutex<Option<Arc<TuneFile>>>,
+    /// Where the program in hand came from: the instrument's name and the tune's title
+    /// on two lines, or empty. Saved with the project, so the panel can say what a
+    /// reloaded project holds when the patch list is gone.
+    label: Mutex<String>,
 }
 
 impl Kept {
     pub fn new(program: ProgramChoice) -> Kept {
-        Kept { program: Mutex::new(program), tune: Mutex::new(None), source: Mutex::new(None) }
+        Kept { program: Mutex::new(program), tune: Mutex::new(None), source: Mutex::new(None), label: Mutex::new(String::new()) }
+    }
+
+    /// For the plugin, when a project loads; for the editor, when a patch is chosen.
+    pub fn set_label(&self, label: &str) {
+        if let Ok(mut held) = self.label.lock() {
+            held.clear();
+            held.push_str(label);
+        }
     }
 
     /// For the plugin, when a project loads.
@@ -142,8 +155,12 @@ impl Shared {
         self.set_source(None);
     }
 
-    /// The file the tune in the patch list was read from, if it was a `.sid` file dropped
-    /// from a disk.
+    /// The label of the program in hand: see [Kept].
+    pub fn label(&self) -> String {
+        self.kept.label.lock().map(|label| label.clone()).unwrap_or_default()
+    }
+
+    /// The file the tune in the patch list was read from, if it was a `.sid` file.
     fn source(&self) -> Option<Arc<TuneFile>> {
         self.kept.source.lock().ok().and_then(|source| source.clone())
     }
@@ -274,10 +291,15 @@ pub struct EditorParams {
     /// Starts reading the bytes of a file dropped on the panel as a tune, whose instruments
     /// the selector then lists after the factory patches. None where there is nothing to
     /// read them with.
-    pub load_tune: Option<fn(&[u8]) -> Result<Box<dyn TuneJob>, String>>,
+    /// The number is the subsong, 0 the first.
+    pub load_tune: Option<fn(&[u8], u32) -> Result<Box<dyn TuneJob>, String>>,
     /// Starts exporting a `.sid` file's bytes as the archive the web page's export makes.
     /// None where there is nothing to make it with.
-    pub export_tune: Option<fn(&[u8]) -> Result<Box<dyn ExportJob>, String>>,
+    /// The number is the subsong, 0 the first.
+    pub export_tune: Option<fn(&[u8], u32) -> Result<Box<dyn ExportJob>, String>>,
+    /// Starts playing a `.sid` file's subsong (0 the first) at a sample rate. None where
+    /// there is nothing to play it with.
+    pub play_tune: Option<fn(&[u8], u32, u32) -> Result<Box<dyn PreviewJob>, String>>,
     /// The text for a parameter index and normalized value.
     pub display: fn(usize, f64) -> String,
 }
@@ -287,12 +309,23 @@ pub struct EditorParams {
 pub struct Tune {
     pub title: String,
     pub patches: Vec<PatchInfo>,
+    /// How many subsongs the file has, at least 1, and which of them the patches are
+    /// from, 0 the first.
+    pub songs: u32,
+    pub song: u32,
 }
 
-/// A `.sid` file as it was dropped: where it lies and what it holds.
+/// A `.sid` file as it was dropped: what it holds, for reading another of its subsongs,
+/// and where it lies if it came from a disk, for the export.
 pub struct TuneFile {
-    pub path: std::path::PathBuf,
+    pub path: Option<std::path::PathBuf>,
     pub bytes: Vec<u8>,
+}
+
+/// A tune playing, for the user to hear which one it is: the tune's own code on the chip.
+pub trait PreviewJob: Send {
+    /// The next samples. Never called on an audio thread. An error ends the playing.
+    fn render(&mut self, out: &mut [f32]) -> Result<(), String>;
 }
 
 /// Exporting a tune takes some seconds, so it is done a slice at a time as reading is.

@@ -2,7 +2,7 @@
 //! read, presses EXPORT and waits for the archive in Documents/UndeadSID (set HOME to
 //! send it elsewhere).
 //!
-//!   cargo run --release -p sid-params --features editor,tune --example panel_export -- TUNE.sid
+//!   cargo run --release -p sid-params --features editor,tune --example panel_export -- TUNE.sid [+-...]
 
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::Arc;
@@ -18,6 +18,22 @@ fn main() {
     let params = sid_params::editing::editor_params();
     let values: Arc<[AtomicU64]> = params.infos.iter().map(|info| AtomicU64::new(info.default.to_bits())).collect();
     let shared = Shared::new(values, Arc::new(AtomicUsize::new(0)), Arc::new(Kept::new(ProgramChoice::default())));
+    // PANEL_LABEL="name|title" with PANEL_PPM: the panel as a reloaded project shows it,
+    // with a program and its label and no patch list. Nothing is dropped or exported.
+    if let (Ok(label), Some(file)) = (std::env::var("PANEL_LABEL"), std::env::var_os("PANEL_PPM")) {
+        let mut held = [0u8; sid_editor::PROGRAM_BYTES];
+        (held[0], held[1]) = (3, 1);
+        let kept = Arc::new(Kept::new(ProgramChoice { held: Some(held), on: true }));
+        kept.set_label(&label.replace('|', "\n"));
+        let shared = Shared::new(params.infos.iter().map(|info| AtomicU64::new(info.default.to_bits())).collect(), Arc::new(AtomicUsize::new(0)), kept);
+        let mut ui = Ui::new(shared, params, None, WIDTH, HEIGHT);
+        let mut picture = vec![0u32; (WIDTH * HEIGHT) as usize];
+        ui.draw(&mut picture);
+        let mut ppm = format!("P6 {WIDTH} {HEIGHT} 255\n").into_bytes();
+        ppm.extend(picture.iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]));
+        std::fs::write(file, ppm).expect("the picture file");
+        return;
+    }
     let mut ui = Ui::new(shared, params, None, WIDTH, HEIGHT);
     let mut picture = vec![0u32; (WIDTH * HEIGHT) as usize];
     ui.drop_files(&[path]);
@@ -27,10 +43,29 @@ fn main() {
         ticks += 1;
     }
     println!("read in {ticks} ticks");
+    // With a second argument, first step through the subsongs: `+` presses the next
+    // arrow, `-` the previous, once for each character.
+    for way in std::env::args().nth(2).unwrap_or_default().chars() {
+        ui.pointer_moved(if way == '-' { 426.0 } else { 462.0 }, 242.0, false);
+        ui.button(true, 500);
+        ui.button(false, 500);
+        ticks = 0;
+        while ui.reading() {
+            ui.tick();
+            ticks += 1;
+        }
+        println!("subsong {} read in {ticks} ticks", ui.song() + 1);
+    }
     // The export button, in the panel's own pixels (the window is the panel's size).
     ui.pointer_moved(390.0, 242.0, false);
     ui.draw(&mut picture);
     let lit = picture.iter().filter(|pixel| **pixel != picture[0]).count();
+    // PANEL_PPM=FILE writes the picture, to look at the buttons.
+    if let Some(file) = std::env::var_os("PANEL_PPM") {
+        let mut ppm = format!("P6 {WIDTH} {HEIGHT} 255\n").into_bytes();
+        ppm.extend(picture.iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]));
+        std::fs::write(file, ppm).expect("the picture file");
+    }
     ui.button(true, 1000);
     ui.button(false, 1000);
     println!("exporting: {}, {lit} pixels drawn", ui.reading());

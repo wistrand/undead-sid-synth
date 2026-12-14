@@ -21,6 +21,11 @@ const PLUGIN_NUMBER: u32 = 678_638_472;
 /// The plugin's saved state for these parameter values and this program: the bytes
 /// sid-vst3 writes in getState (its state.rs, where a test holds the two together).
 pub fn plugin_state(plain: &[i32; COUNT], program: Option<&Program>) -> Vec<u8> {
+    plugin_state_labelled(plain, program, "")
+}
+
+/// As [plugin_state], with the program's label ([program::label]) for the editor to show.
+pub fn plugin_state_labelled(plain: &[i32; COUNT], program: Option<&Program>, label: &str) -> Vec<u8> {
     let mut out = b"USID".to_vec();
     out.extend(1u16.to_le_bytes());
     out.extend((COUNT as u16).to_le_bytes());
@@ -32,6 +37,12 @@ pub fn plugin_state(plain: &[i32; COUNT], program: Option<&Program>) -> Vec<u8> 
         out.extend(b"PROG");
         out.extend((program::BYTES as u32).to_le_bytes());
         out.extend(program::encode(program));
+        let label = &label.as_bytes()[..label.len().min(program::LABEL_BYTES)];
+        if !label.is_empty() {
+            out.extend(b"NAME");
+            out.extend((label.len() as u32).to_le_bytes());
+            out.extend(label);
+        }
     }
     out
 }

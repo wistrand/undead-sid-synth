@@ -67,6 +67,10 @@ pub fn editor_params() -> EditorParams {
         export_tune: Some(export_tune),
         #[cfg(not(feature = "tune"))]
         export_tune: None,
+        #[cfg(feature = "tune")]
+        play_tune: Some(play_tune),
+        #[cfg(not(feature = "tune"))]
+        play_tune: None,
         display: |index, value| match params::def(index) {
             Some(def) if def.units.is_empty() => def.display(value),
             Some(def) => format!("{} {}", def.display(value), def.units),
@@ -79,14 +83,43 @@ pub fn editor_params() -> EditorParams {
 /// values that come as near as knobs can. A `.sid` file gives those of its first subsong;
 /// a `.sidpatch` bank gives the patches it lists. Chosen by content, not by file name.
 #[cfg(feature = "tune")]
-fn load_tune(bytes: &[u8]) -> Result<Box<dyn sid_editor::TuneJob>, String> {
+fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>, String> {
     if bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") {
-        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, 0)?, title: crate::tune::title(bytes) }));
+        let songs = crate::tune::songs(bytes);
+        let song = subsong.min(songs - 1);
+        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song }));
     }
     match crate::tune::bank(bytes) {
         Some(found) => Ok(Box::new(BankReading { found })),
         None => Err("NOT A TUNE OR A PATCH BANK".to_string()),
     }
+}
+
+#[cfg(feature = "tune")]
+struct Previewing {
+    stream: sid_player::stream::TuneStream,
+    /// What the stream reports of each call of the tune's code. Not used here.
+    frames: Vec<sid_player::stream::Frame>,
+}
+
+#[cfg(feature = "tune")]
+impl sid_editor::PreviewJob for Previewing {
+    fn render(&mut self, out: &mut [f32]) -> Result<(), String> {
+        self.frames.clear();
+        self.stream.render(out, &mut self.frames)
+    }
+}
+
+/// The tune itself, as it sounds on the chip its header asks for (a 6581 if it names
+/// none): what the PLAY button plays.
+#[cfg(feature = "tune")]
+fn play_tune(bytes: &[u8], subsong: u32, rate: u32) -> Result<Box<dyn sid_editor::PreviewJob>, String> {
+    // Header version 2 and up: bits 4 and 5 of the flags at 0x76 name the chip.
+    let version = bytes.get(4..6).map_or(1, |field| u16::from_be_bytes([field[0], field[1]]));
+    let wants_8580 = version >= 2 && bytes.get(0x77).is_some_and(|flags| flags >> 4 & 3 == 2);
+    let model = if wants_8580 { sid_core::ChipModel::Mos8580 } else { sid_core::ChipModel::Mos6581 };
+    let stream = sid_player::stream::TuneStream::new(bytes, Some(subsong), model, rate).map_err(|_| "CANNOT PLAY THIS TUNE".to_string())?;
+    Ok(Box::new(Previewing { stream, frames: Vec::with_capacity(64) }))
 }
 
 /// How much of a tune the panel's export takes, as the web page's does.
@@ -107,12 +140,12 @@ impl sid_editor::ExportJob for Exporting {
     }
 }
 
-/// The panel's export: the first subsong's first minute with both projects and the
+/// The panel's export: the subsong's first minute with both projects and the
 /// tune's samples, without the tune's own sound (the user has the tune).
 #[cfg(feature = "tune")]
-fn export_tune(bytes: &[u8]) -> Result<Box<dyn sid_editor::ExportJob>, String> {
+fn export_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::ExportJob>, String> {
     let extras = crate::export::Extras { reference: false, reaper: true, samples: true, ableton: true };
-    Ok(Box::new(Exporting(crate::export::Export::new(bytes, 0, EXPORT_SECONDS, extras)?)))
+    Ok(Box::new(Exporting(crate::export::Export::new(bytes, subsong, EXPORT_SECONDS, extras)?)))
 }
 
 /// A tune's or a bank's instruments as the editor's patches.
@@ -142,7 +175,7 @@ impl sid_editor::TuneJob for BankReading {
 
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
         // No title: the editor shows the file's name.
-        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found) })
+        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found), songs: 1, song: 0 })
     }
 }
 
@@ -150,6 +183,8 @@ impl sid_editor::TuneJob for BankReading {
 struct TuneReading {
     extraction: crate::tune::Extraction,
     title: String,
+    songs: u32,
+    song: u32,
 }
 
 #[cfg(feature = "tune")]
@@ -161,7 +196,7 @@ impl sid_editor::TuneJob for TuneReading {
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
         let found = self.extraction.finish().map_err(|_| "NO INSTRUMENT FOUND".to_string())?;
         let patches = patch_infos(&found);
-        Ok(sid_editor::Tune { title: self.title, patches })
+        Ok(sid_editor::Tune { title: self.title, patches, songs: self.songs, song: self.song })
     }
 }
 

@@ -121,6 +121,7 @@ impl IEditControllerTrait for Controller {
         {
             let held = loaded.program.as_ref().map(sid_params::program::encode);
             self.kept.set_program(sid_editor::ProgramChoice { held, on: held.is_some() });
+            self.kept.set_label(&loaded.label);
         }
         for (index, value) in loaded.plain.iter().enumerate() {
             if let Some(def) = params::def(index) {

@@ -32,7 +32,7 @@ fn params() -> EditorParams {
         voices: [row(15), row(23), row(31)],
     };
     let patches = vec![PatchInfo { name: "NIGHT DRIVE".to_string(), values: vec![(2, 0.0)], program: None }];
-    EditorParams { infos, map, patches, load_tune: None, export_tune: None, display: |_, value| format!("{:.0}%", value * 100.0) }
+    EditorParams { infos, map, patches, load_tune: None, export_tune: None, play_tune: None, display: |_, value| format!("{:.0}%", value * 100.0) }
 }
 
 /// A PNG with stored (uncompressed) deflate blocks: no dependency needed.

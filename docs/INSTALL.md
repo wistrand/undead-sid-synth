@@ -56,9 +56,13 @@ the panel, the patches it adds are derived from that tune: knob settings fitted 
 instruments, and a short register program that plays each one as the tune did. The same
 goes for a `.sidpatch` patch bank made from a tune, which the panel also takes.
 
+PLAY plays the tune itself, so you can hear which one you have. If the file holds several
+tunes, the arrows at the right of the PROGRAM switch step through them, and the number
+between them says which one the patches are from. PLAY stops when you close the window.
+
 While a dropped tune is on the panel, an EXPORT button is next to the PROGRAM switch. It
 writes `NAME-export.zip` to the folder `UndeadSID` in your Documents: the first minute's
-notes as a MIDI file, the instruments, a REAPER project and an Ableton Live set. That
+notes of the tune chosen as a MIDI file, the instruments, a REAPER project and an Ableton Live set. That
 archive is derived from the tune too.
 
 That data is saved with your DAW project. The knob settings are saved like any others. The

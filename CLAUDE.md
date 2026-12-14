@@ -16,8 +16,9 @@ the invariants below about published builds are in force. `sid-vst3`
 plays one to four chips through `sid-instrument` with host parameters and saves its settings in the
 project. The editor has every control (a legato switch among them), a live monitor, a keyboard,
 factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` bank gives its instruments as
-patches, each with a register program that the project saves. The plugin's panel, the standalone and the web
-page export a tune as MIDI plus its instruments. It needs the sibling checkout at
+patches, each with a register program that the project saves with a label naming it. The panel steps through a
+file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
+plugin's panel, the standalone and the web page export a tune as MIDI plus its instruments. It needs the sibling checkout at
 `../undead-sid` to build, at `62d3634` or later (`Program::gate_ticks` and `cut`; temporary path dependency, see the
 plan).
 
@@ -97,7 +98,11 @@ change to those contracts.
   length-prefixed section after them (`crates/sid-vst3/src/state.rs`). Never write a
   reader that rejects what it does not know inside a version it accepts.
 - Identical events and automation always produce identical audio, whatever the buffer
-  size and whether the editor is open, closed or compiled out.
+  size and whether the editor is open, closed or compiled out. The one exception is the
+  tune the editor's PLAY button plays, which exists only while the window is open and the
+  user pressed it.
+- Never run a tune's code on the audio thread: it allocates. The editor renders PLAY's
+  sound and the audio side only mixes it.
 - Never bundle tunes, recordings or tune-derived patches. Factory patches are written for
   this project.
 - Never change the meaning of a saved program format (`sid_params::program`) once a build
