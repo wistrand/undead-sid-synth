@@ -8,7 +8,7 @@ Try it without installing anything: <https://wistrand.github.io/undead-sid-synth
 Status: early development. The plugin is tested in REAPER on Linux and in Ableton Live 12
 Beta on macOS. The Windows build compiles and has never been run.
 
-Downloads, once a release is published: <https://github.com/wistrand/undead-sid-synth/releases>.
+Downloads (pre-releases): <https://github.com/wistrand/undead-sid-synth/releases>.
 Install steps for each system, with what macOS asks of you for a build Apple has not
 notarized, are in [docs/INSTALL.md](docs/INSTALL.md).
 

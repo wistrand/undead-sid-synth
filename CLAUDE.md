@@ -11,7 +11,8 @@ standalone, the web page, the tune export and the packaging. The chip, the 6502 
 stay in `undead-sid` and are used as a pinned git dependency.
 
 Status: milestones 1 to 4 in progress, tested in REAPER on Linux x64 and in Ableton Live 12
-Beta on macOS. Windows is untested. `sid-vst3`
+Beta on macOS. Windows is untested. v0.1.0 is published as a pre-release (2026-12-14), so
+the invariants below about published builds are in force. `sid-vst3`
 plays one to four chips through `sid-instrument` with host parameters and saves its settings in the
 project. The editor has every control (a legato switch among them), a live monitor, a keyboard,
 factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` bank gives its instruments as

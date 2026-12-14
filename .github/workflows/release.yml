@@ -2,7 +2,8 @@
 # Started by pushing a tag: git tag v0.1.0 && git push origin v0.1.0. The tag has to be
 # the version in Cargo.toml with a v before it.
 # Nothing is public until the draft is published by hand on the Releases page.
-# Not run yet (written 2026-12-14).
+# First run 2026-12-14 for v0.1.0: all three built and attached, no extra packages needed
+# on the Linux runner.
 name: Release
 
 on:
