@@ -8,19 +8,19 @@
 <meta name="theme-color" content="#0e0d1a">
 <meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="dark light">
-<link rel="canonical" href="https://wistrand.github.io/undead-sid-vst3/">
+<link rel="canonical" href="https://wistrand.github.io/undead-sid-synth/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%23f0a04b'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%239a5a14' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="UndeadSID">
 <meta property="og:title" content="UndeadSID: a SID chip VST3 instrument">
 <meta property="og:description" content="A free VST3 instrument that plays the Commodore 64 sound chips, MOS 6581 and 8580. Three voices, one filter, vibrato, pulse sweeps and arpeggios, a built-in pixel-art interface, and the instruments of any .sid tune you drop on it. Free and open source.">
-<meta property="og:url" content="https://wistrand.github.io/undead-sid-vst3/">
-<meta property="og:image" content="https://wistrand.github.io/undead-sid-vst3/screenshot.png">
+<meta property="og:url" content="https://wistrand.github.io/undead-sid-synth/">
+<meta property="og:image" content="https://wistrand.github.io/undead-sid-synth/screenshot.png">
 <meta property="og:image:width" content="960">
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261214v">
+<link rel="stylesheet" href="style.css?v=20261214w">
 </head>
 <body>
 
@@ -34,7 +34,7 @@
       <a href="#status">Status</a>
       <a href="#build">Build</a>
       <a href="https://wistrand.github.io/undead-sid/">undead-sid</a>
-      <a href="https://github.com/wistrand/undead-sid-vst3">GitHub</a>
+      <a href="https://github.com/wistrand/undead-sid-synth">GitHub</a>
     </div>
   </div>
 </nav>
@@ -64,7 +64,7 @@
       </button>
       <div class="panel-bar live-only">
         <button type="button" class="import" title="A .sid tune or a .sidpatch bank from your device. The same as dropping it on the panel.">Import SID</button>
-        <input type="file" class="import-file" hidden>
+        <input type="file" class="import-file sr-only" tabindex="-1" aria-hidden="true">
         <span class="export" hidden>
           <button type="button" title="The tune as a MIDI file plus its instruments, in one ZIP archive.">Export</button>
           <label><input type="checkbox" class="with-sound"> with sound</label>
@@ -243,8 +243,8 @@
       next to this one.
     </p>
 <pre>git clone https://github.com/wistrand/undead-sid
-git clone https://github.com/wistrand/undead-sid-vst3
-cd undead-sid-vst3
+git clone https://github.com/wistrand/undead-sid-synth
+cd undead-sid-synth
 cargo build --release -p sid-vst3      # the plugin
 scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
     <p>
@@ -270,6 +270,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261214v" defer></script>
+<script src="player.js?v=20261214w" defer></script>
 </body>
 </html>

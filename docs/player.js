@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261214v';
+  const VERSION = '20261214w';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -168,7 +168,8 @@
     take(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
   });
   // The same by a button, for a phone or a tablet, where nothing can be dragged in. The
-  // input takes any file: a type filter greys tunes out where the system does not know
+  // input is hidden from view but not from layout (a display:none input does not open
+  // the chooser in every mobile browser; inferred, not tried on one). It takes any file: a type filter greys tunes out where the system does not know
   // the extension, and the panel says what it thinks of a file that is no tune.
   const importButton = figure.querySelector('.import');
   const importInput = figure.querySelector('.import-file');
@@ -234,7 +235,6 @@
     tune = next;
     if (!exportBox || !x.export_begin) return;
     exportBox.hidden = !tune;
-    figure.classList.toggle('has-tune', !!tune);
     if (exportNote) exportNote.hidden = !tune;
     exportSay('');
   }

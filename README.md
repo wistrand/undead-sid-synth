@@ -38,7 +38,7 @@ on the panel" in [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Web page
 
-<https://wistrand.github.io/undead-sid-vst3/>, built from `docs/`. The panel on that page is the plugin's own, compiled to WebAssembly: it can be played there without installing anything.
+<https://wistrand.github.io/undead-sid-synth/>, built from `docs/`. The panel on that page is the plugin's own, compiled to WebAssembly. It can be played there without installing anything, takes a `.sid` tune by drop or by the Import SID button, and exports it as MIDI plus instruments.
 
 ## Plan
 

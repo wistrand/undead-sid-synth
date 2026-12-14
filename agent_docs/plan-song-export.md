@@ -295,6 +295,9 @@ Steps 3 to 5 use `Song` and the MIDI writer of `undead-sid`, which are in its co
     has no type filter (inferred: a filter greys out `.sid` where the system does not
     know the extension). Checked in headless Chrome by setting the input's file: the
     tune is read, export appears, the tune is stored. Not tried on a phone.
+  - The note under the bar is one sentence since 2026-12-14 (user: the long one was not
+    needed): made in the browser, nothing uploaded, derived from the tune. The notice
+    part stays (see the rules in [architecture-tune-patches.md](architecture-tune-patches.md)).
   - Later the same day: the export controls moved into a bar attached under the panel,
     in the panel's colors, with the notice in it; the page keeps a dropped tune in the
     tab's session storage and gives it to the panel again after a reload (a non-tune

@@ -4,8 +4,10 @@ Guidance for agents working in this repo. Read this first, then the relevant fil
 ## What this is
 
 UndeadSID, a VST3 instrument plugin that plays the SID chip model from the sibling
-repository `undead-sid` (https://github.com/wistrand/undead-sid). This repository holds the
-host wrapper, the pixel editor and the packaging. The chip, the 6502 core and the player
+repository `undead-sid` (https://github.com/wistrand/undead-sid). This repository is
+`undead-sid-synth` (renamed from `undead-sid-vst3` on 2026-12-14; a local checkout may
+still have the old folder name). It holds the host wrapper, the pixel editor, the
+standalone, the web page, the tune export and the packaging. The chip, the 6502 core and the player
 stay in `undead-sid` and are used as a pinned git dependency.
 
 Status: milestones 1 to 4 in progress, tested only in REAPER on Linux x64. `sid-vst3`

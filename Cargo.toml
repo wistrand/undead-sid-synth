@@ -1,4 +1,4 @@
-# undead-sid-vst3: the UndeadSID VST3 instrument.
+# undead-sid-synth: the UndeadSID VST3 instrument.
 # External crates are budgeted in agent_docs/plan.md and reviewed in agent_docs/dependencies.md.
 [workspace]
 resolver = "2"
@@ -8,7 +8,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/wistrand/undead-sid-vst3"
+repository = "https://github.com/wistrand/undead-sid-synth"
 
 [profile.release]
 opt-level = 3
