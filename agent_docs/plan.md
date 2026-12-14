@@ -149,7 +149,7 @@ Use the UNDEAD SID concept as a single panel: 3:2 as first planned, 480x422 sinc
 - [ ] Save a versioned patch in the DAW project. Handle truncated or unsupported state safely.
   - Written: `crates/sid-vst3/src/state.rs` documents the format (magic, version 1, plain values keyed by parameter ID). A truncated, foreign or newer state is rejected whole and the instance keeps its settings. Unknown IDs are skipped and missing ones default, so adding a parameter needs no new version.
   - `getState` and `setState` never touch the audio engine: they go through atomics that `process` reads, because hosts call them while audio runs.
-  - Unit tests for the table and the format are written and compile. They have not been run. Not yet tried in a host.
+  - Unit tests for the table and the format pass (workspace run of 2026-12-14). Not yet tried in a host.
 - [ ] Test project reopening, offline bounce, transport resets and multiple instances.
 - [ ] Run the VST3 validator and test at 44.1, 48 and 96 kHz with small, large and changing buffer sizes.
 
@@ -163,7 +163,7 @@ Use the UNDEAD SID concept as a single panel: 3:2 as first planned, 480x422 sinc
   - The window opens at 480x422 device pixels and is resizable (2026-12-12): the host may give it any size from a half (a third until 2026-12-13, which cropped the panel) to 4x and the panel is scaled to fit and centered, so the host never scrolls it (user, 2026-12-12). Nothing picks a larger starting size on a high-DPI display, and the size is not saved with the project.
 - [ ] Implement clipped lines, rectangles, circles, arcs, bitmap text and icons in `sid-draw`. Test reference images at multiple scales. Use the same coordinate transforms for painting and hit testing.
   - Written: `crates/sid-draw` (no dependencies). Everything is drawn in whole logical pixels through `Scale`, which also provides the inverse for hit testing. The 5x7 font was drawn for this project.
-  - Its tests compile but have not been run. The reference images in them were written by hand, so expect some to need correcting on the first run.
+  - Its tests pass (8, workspace run of 2026-12-14).
 - [ ] Implement vertical drag, Shift for fine adjustment, double-click reset and keyboard focus. Send begin, perform and end gestures to the host. End gestures on focus loss and reflect host automation without feedback loops.
   - Written in `crates/sid-editor/src/ui.rs` (first in `window.rs`) for every parameter on the panel: knobs drag, radio buttons (waveform, chip model) and toggles (filter modes) are one-click gestures, values snap to parameter steps. The full panel has not been opened in a host yet.
   - Keyboard: the editor takes focus on a click and plays notes from the computer keys (see "Computer keyboard"). There is no keyboard control of the knobs.
@@ -234,8 +234,11 @@ If ordinary approval consistently fails, label the build experimental and priori
   - Open, found on the way: notes of patches whose attack is faster than their release speak about 30 ms late. The chip's envelope rate counter has to wrap, `sid-core` models it, and players of the time worked around it with a hard restart. Question: a hard restart option in `sid-instrument`.
   - Open before a release: `sid-standalone` links `specmetric` and keeps the extractor's own synth (`crates/sid-standalone/src/tune.rs`) only for the `--wav` comparison. Keep it as a check tool or put it behind a feature.
   - Review of 2026-12-13 fixed: the patch list was lost when the window closed (now in `sid_editor::Kept`); the patch load at the end of reading was not handed to the host on Windows and macOS (the frame timer now calls the wake-up); reading took over 3 s in the plugin (two slices per frame now); a pulse sweep step could overflow on a very long note; the PROGRAM highlight stuck when the pointer left.
-  - Tests: 21 passed on 2026-12-13 before the switch and the review fixes; they compile since and have not been rerun.
+  - Since 2026-12-14 it needs `undead-sid`'s working tree of that day, not committed there: `PitchProgram::Table` and `Program::speed` in `sid-instrument`, `Song` and the MIDI writer in `sid-player`. The stored program is format 2 since then (304 bytes, with speed and pitch table); format 1 still loads.
+  - Tests: 35 passed on 2026-12-14 (workspace, after program format 2).
   - Record of the first spike (2026-12-13): extraction and playback already existed in `sid-player`; `PatchSynth::frame` allocates and starts notes on a 20 ms grid, so the plugin plays programs through `sid-instrument` instead. The first distance figures (knobs 16 to 30 dB off for arpeggios, noise and swept basses) compared raw chip output against the instrument's output stage, without aligning the starts and over the silent tail; the figures in the architecture doc replace them. Extraction of a one-minute tune takes about 1.2 s native and 1.6 s in wasm. The page's wasm grew from 148 kB to about 300 kB. baseview sets `WM_NAME` and not `_NET_WM_NAME`, so the standalone window shows no title on GNOME Wayland (inferred from `xprop`).
+- **Legato (2026-12-14): a parameter and a switch in the panel's footer.** ID 22, a toggle, off by default: a note played while exactly one other is held moves that voice to the new pitch with no new attack (`sid_instrument::Instrument::note_on_tied`, through `sid_params::player::note_on`). Made for the tied notes of an exported tune; the reasons are in [plan-song-export.md](plan-song-export.md), "Tied notes". 41 parameters now. Not tried in a host. `docs/screenshot.png` predates the switch and has to be retaken from the running program.
+- **Song export (2026-12-14): steps 1 to 4 built.** A tune as a MIDI file plus its instruments, to open in a DAW and play with this plugin: a dropped `.sidpatch` bank loads, `undead-sid --export` and the page's export button write the archive. The DAW workflow is untested, and program change and multitimbral playback are open. Its own plan: [plan-song-export.md](plan-song-export.md). It makes two existing open items matter more: the program list, and a hard restart for late attacks.
 
 ## References
 

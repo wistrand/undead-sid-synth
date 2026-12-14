@@ -57,6 +57,13 @@ struct Editor {
 /// then its bytes (`sid_params::program`).
 const PROGRAM_MESSAGE: usize = 1 + sid_params::program::BYTES;
 
+/// How many bytes [ui_program] returns and [synth_program] takes. The same in both
+/// instances; the page asks instead of knowing.
+#[no_mangle]
+pub extern "C" fn program_message_length() -> u32 {
+    PROGRAM_MESSAGE as u32
+}
+
 static mut EDITOR: Option<Editor> = None;
 
 fn editor() -> Option<&'static mut Editor> {
@@ -219,6 +226,14 @@ pub extern "C" fn ui_drop(name_length: u32) -> i32 {
     taken as i32
 }
 
+/// Takes a dropped tune's instruments out of the patch selector again, and its program:
+/// what the page's button does when it also empties its storage. Returns 1 if there was
+/// anything to take out.
+#[no_mangle]
+pub extern "C" fn ui_forget() -> i32 {
+    editor().is_some_and(|editor| editor.ui.forget_tune()) as i32
+}
+
 #[no_mangle]
 pub extern "C" fn ui_value_count() -> u32 {
     params::COUNT as u32
@@ -237,7 +252,7 @@ pub extern "C" fn ui_values() -> *const f64 {
 }
 
 /// The register program the panel's switch has on, for the page to copy to
-/// [synth_program]: 41 bytes, the first 0 if there is none.
+/// [synth_program]: [program_message_length] bytes, the first 0 if there is none.
 #[no_mangle]
 pub extern "C" fn ui_program() -> *const u8 {
     let Some(editor) = editor() else {
@@ -292,6 +307,129 @@ pub extern "C" fn ui_monitor(count: u32, envelopes: u32, notes: u32) {
         let unpack = |word: u32| [word as u8, (word >> 8) as u8, (word >> 16) as u8];
         editor.monitor.push(&editor.samples[..count], unpack(envelopes), unpack(notes));
     }
+}
+
+// ------------------------------------------------------- main thread: exporting a tune
+//
+// agent_docs/plan-song-export.md. The page keeps the bytes of the tune that was dropped
+// and hands them over again here; the package is made in slices between frames, as the
+// reading of a dropped tune is, and comes back as the bytes of a ZIP archive that the
+// page offers as a download. Nothing leaves the browser.
+
+/// The export's state: one at a time.
+#[derive(Default)]
+struct Exporting {
+    /// The tune's bytes, sized by [export_file].
+    file: Vec<u8>,
+    job: Option<sid_params::export::Export>,
+    /// The finished archive.
+    archive: Vec<u8>,
+    /// What to tell the user: a summary when it worked, the reason when it did not.
+    message: String,
+}
+
+static mut EXPORTING: Option<Exporting> = None;
+
+fn exporting() -> &'static mut Exporting {
+    // SAFETY: as in `editor`.
+    unsafe { EXPORTING.get_or_insert_with(Exporting::default) }
+}
+
+/// Makes room for a tune of `length` bytes and returns where the page writes them, or
+/// null if that is larger than any tune. Ends an export in progress.
+#[no_mangle]
+pub extern "C" fn export_file(length: u32) -> *mut u8 {
+    let state = exporting();
+    *state = Exporting::default();
+    if length as u64 > sid_editor::ui::MAX_TUNE_BYTES {
+        return std::ptr::null_mut();
+    }
+    state.file.resize(length as usize, 0);
+    state.file.as_mut_ptr()
+}
+
+/// Starts exporting the first `seconds` of the tune at [export_file], subsong 0 being the
+/// first. Bit 0 of `extras` adds the tune's own sound, bit 1 a REAPER project, bit 2 the
+/// tune's sampled sound alone if it plays any (which makes [export_finish] take a
+/// second or two). Returns 1, or 0 with the reason at [export_message].
+#[no_mangle]
+pub extern "C" fn export_begin(subsong: u32, seconds: f64, extras: u32) -> i32 {
+    let state = exporting();
+    let file = std::mem::take(&mut state.file);
+    state.archive = Vec::new();
+    match sid_params::export::Export::new(&file, subsong, seconds, sid_params::export::Extras::from_bits(extras)) {
+        Ok(job) => {
+            state.job = Some(job);
+            state.message.clear();
+            1
+        }
+        Err(error) => {
+            state.job = None;
+            state.message = error;
+            0
+        }
+    }
+}
+
+/// Does a little more of the export, 10 to 30 ms of work. Returns how far it has come,
+/// 0 to 1; at 1 [export_finish] is due. 1 also when no export is running.
+#[no_mangle]
+pub extern "C" fn export_step() -> f32 {
+    exporting().job.as_mut().map_or(1.0, |job| job.step())
+}
+
+/// Ends the export. Returns the archive's length in bytes, with the bytes at
+/// [export_data] and a summary at [export_message]; or 0 with the reason there.
+#[no_mangle]
+pub extern "C" fn export_finish() -> u32 {
+    let state = exporting();
+    let Some(job) = state.job.take() else {
+        state.message = "no export is running".to_string();
+        return 0;
+    };
+    let packed = job.finish().and_then(|package| package.zip().map(|archive| (archive, package)).map_err(|error| format!("could not pack the files: {error:?}")));
+    match packed {
+        Ok((archive, package)) => {
+            state.message = format!("{} notes, {} instruments, {:.0} seconds", package.notes, package.patches, package.seconds);
+            match package.sample_frames {
+                Some(0) => state.message.push_str(", no samples found"),
+                Some(frames) => state.message.push_str(&format!(", {:.0} s of samples", frames as f64 / 50.0)),
+                None => {}
+            }
+            state.archive = archive;
+            state.archive.len() as u32
+        }
+        Err(error) => {
+            state.message = error;
+            0
+        }
+    }
+}
+
+/// The archive [export_finish] made. Valid until the next `export_*` call that changes it.
+#[no_mangle]
+pub extern "C" fn export_data() -> *const u8 {
+    exporting().archive.as_ptr()
+}
+
+/// Frees the archive once the page has copied it.
+#[no_mangle]
+pub extern "C" fn export_clear() {
+    let state = exporting();
+    state.archive = Vec::new();
+    state.file = Vec::new();
+    state.job = None;
+}
+
+/// The last summary or reason, as ASCII text of [export_message_length] bytes.
+#[no_mangle]
+pub extern "C" fn export_message() -> *const u8 {
+    exporting().message.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn export_message_length() -> u32 {
+    exporting().message.len() as u32
 }
 
 // --------------------------------------------------------- audio thread: the instrument

@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://wistrand.github.io/undead-sid-vst3/">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%238b7ff0'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%234b419f' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%23f0a04b'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%239a5a14' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="UndeadSID">
 <meta property="og:title" content="UndeadSID: a SID chip VST3 instrument">
@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261213n">
+<link rel="stylesheet" href="style.css?v=20261214m">
 </head>
 <body>
 
@@ -57,6 +57,25 @@
     <h2>The editor</h2>
     <figure class="shot">
       <img src="screenshot.png" width="960" height="844" alt="The UndeadSID editor. A header with logo, oscilloscope, three envelope bars, chip selector and level knob. Three voice rows in orange, green and blue, each with waveform buttons, a filter switch and six knobs. A filter row, a modulation row, a piano keyboard with three keys lit, and a footer showing the patch Night Drive.">
+      <button type="button" class="fullscreen live-only" aria-label="Fullscreen" title="Fullscreen. Or press F on the panel; Esc or F leaves it.">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+      <div class="panel-bar live-only">
+        <span class="export" hidden>
+          <button type="button" title="The tune as a MIDI file plus its instruments, in one ZIP archive.">Export</button>
+          <label><input type="checkbox" class="with-sound"> with sound</label>
+          <label><input type="checkbox" class="with-reaper"> REAPER project</label>
+          <label><input type="checkbox" class="with-samples"> samples</label>
+          <button type="button" class="forget" title="Takes the tune off the panel and out of this tab's storage.">Remove tune</button>
+          <span class="export-status" aria-live="polite"></span>
+        </span>
+        <span class="export-note" hidden>
+          A ZIP made in your browser: the first minute as MIDI, a patch bank for the plugin
+          and a description; if you ask for them, a REAPER project with every track set up
+          and the tune's sampled sound as a file of its own. A reconstruction to edit, not the tune. It is derived from the
+          tune: mind whose tune it is before you share it.
+        </span>
+      </div>
       <figcaption class="live-only">
         This is the plugin's own panel and chip model, running in the page. Click the keys,
         or click the panel and play the computer keyboard: Z to M is one octave, Q to P the
@@ -64,11 +83,10 @@
         double-click to reset) and step through the patches with the arrows at the bottom.
         Drop a <code>.sid</code> tune on the panel and its instruments join the patches; the
         PROGRAM switch plays each as the tune did or as plain knob settings. The file stays
-        in your browser. In the plugin such patches are saved with your project and are
+        in your browser, which keeps it for a reload of this tab and no longer; Remove tune
+        under the panel takes it out at once. In the plugin such patches are saved with your project and are
         derived from the tune: see <a href="#sound">Instruments from a tune</a>.
         <span class="audio-status" aria-live="polite">Sound starts with the first click.</span>
-        <button type="button" class="fullscreen">Fullscreen</button>
-        <span class="fullscreen-hint">or press F on the panel; Esc or F leaves it.</span>
       </figcaption>
       <figcaption class="static-only">
         The patch Night Drive holding a C minor chord: <span class="v1">voice 1</span>,
@@ -100,13 +118,13 @@
         <tr><td>Voice, three times</td><td>Triangle, saw, pulse or noise. Tuning in semitones, pulse width, attack, decay, sustain, release, and whether the voice goes through the filter</td></tr>
         <tr><td>Filter</td><td>Cutoff, resonance, and low-pass, band-pass and high-pass outputs that can be combined</td></tr>
         <tr><td>Modulation</td><td>Vibrato rate, depth and delay, pulse-width sweep rate and depth, and an arpeggio with six chord shapes. Stepped 50 times a second, as programs on the C64 did it</td></tr>
-        <tr><td>Playing</td><td>MIDI notes and pitch bend from the host, the on-screen keyboard, or the computer keyboard</td></tr>
+        <tr><td>Playing</td><td>MIDI notes and pitch bend from the host, the on-screen keyboard, or the computer keyboard. With LEGATO on, a note played over one held note moves its pitch without a new attack</td></tr>
         <tr><td>Patches</td><td>24 factory patches written for this project. None is taken from a tune</td></tr>
         <tr><td>Tunes</td><td>Drop a <code>.sid</code> file on the panel to add its instruments as patches, each playable as knob settings or as the tune's own register program</td></tr>
       </table>
     </div>
     <p>
-      All 40 settings are ordinary host parameters: they can be automated, and they are saved
+      All 41 settings are ordinary host parameters: they can be automated, and they are saved
       with the DAW project. A fourth note steals the voice that has been held longest.
     </p>
     <h3>Instruments from a tune</h3>
@@ -118,11 +136,12 @@
       on the panel.
     </p>
     <p>
-      Each instrument comes in two forms, with the PROGRAM switch between them. As knobs it
-      is the nearest setting of the ordinary controls, which you can go on editing. As a
-      program it replays what the tune did to the voice 50 times a second: the waveform
-      changes of a drum's first frames, a falling pitch, an exact arpeggio, a one-way pulse
-      sweep. The envelope and the filter stay on the knobs either way. A program is saved
+      Each instrument comes in two forms, with the PROGRAM switch between them. As knobs,
+      which is how it arrives, it is the nearest setting of the ordinary controls, which
+      you can go on editing. As a
+      program it replays what the tune did to the voice each time its player ran, 50 times
+      a second in most tunes: the waveform changes of a drum's first frames, a falling
+      pitch, a slide, an arpeggio in the tune's own order, a one-way pulse sweep. The envelope and the filter stay on the knobs either way. A program is saved
       with the DAW project; it is not a host parameter and cannot be automated.
     </p>
     <p>
@@ -130,6 +149,26 @@
       are derived from the tune you dropped and are saved with your project, and the panel
       says so while one is loaded. If the tune is someone else's work, mind that before you
       share the project.
+    </p>
+    <h3>A tune as MIDI and instruments</h3>
+    <p>
+      Once a tune is dropped on the panel above, an export button appears under it. It
+      writes the first minute's notes as a MIDI file with one track per instrument, the
+      instruments as a patch bank that the plugin's panel takes by drag and drop, and a
+      description of which track plays which instrument and what was lost on the way.
+      Import the MIDI file in a DAW, put one UndeadSID on each track, drop the bank on it
+      and choose the track's instrument. With the REAPER project box ticked the archive
+      also holds a project that has all of that done: open it in REAPER with the plugin
+      installed. It is written after a project saved by REAPER 7.86 on Linux and is
+      untested elsewhere.
+    </p>
+    <p>
+      The result is a reconstruction to edit, not the tune: each plugin is a chip of its
+      own, where the tune shared one filter between three voices; timing is the tune's own
+      in milliseconds and does not sit on a tempo grid; a note the tune reached without a
+      new attack gets a new attack; filter movement is not exported. Sampled sound is in
+      no instrument: with the samples box ticked, what the tune plays through the volume
+      register comes as a sound file of its own, to lay beside the tracks. The archive is derived from the tune, like the patches.
     </p>
     <h3>Computer keyboard</h3>
     <p>
@@ -236,6 +275,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261213n" defer></script>
+<script src="player.js?v=20261214m" defer></script>
 </body>
 </html>

@@ -21,6 +21,10 @@ pub const PANEL: Color = 0x0017_162A;
 pub const BORDER: Color = 0x002F_2C55;
 pub const TEXT: Color = 0x00E8_E6F5;
 pub const MUTED: Color = 0x009A_96BD;
+/// A control that is not in charge right now: gray, with none of the panel's hue.
+pub const DISABLED: Color = 0x0046_464E;
+/// The pointer and ring of such a knob: readable, plainly not lit.
+pub const DISABLED_INK: Color = 0x006A_6A74;
 pub const ACCENT: Color = 0x008B_7FF0;
 pub const ACCENT_2: Color = 0x00B5_ACFF;
 const VOICE_COLORS: [Color; 3] = [0x00FF_9E64, 0x007E_E0A2, 0x006C_C5FF];
@@ -57,6 +61,12 @@ const FOOTER_Y: i32 = 396;
 /// the controls used most.
 const PATCH_W: i32 = 34;
 const PATCH_H: i32 = 16;
+/// The legato switch, at the footer's right end under the keys it changes: x and width.
+const LEGATO_X: i32 = W - 12 - LEGATO_W;
+const LEGATO_W: i32 = 46;
+/// Where the footer's readout starts, and where it has to end: left of the clock label.
+const READOUT_X: i32 = 200;
+const READOUT_END: i32 = LEGATO_X - 8 - 18 - 6;
 /// Where the patch name starts, right of the two buttons.
 const PATCH_NAME_X: i32 = 12 + 2 * (PATCH_W + 2) + 6;
 
@@ -228,6 +238,9 @@ impl Panel {
             controls.push(knob(param, MOD_X[column], MOD_Y + 20, label, TEXT));
         }
 
+        // How the keys are played: beside them, not among the knobs of the sound.
+        controls.push(button(map.legato, Kind::Toggle, LEGATO_X, FOOTER_Y + 4, LEGATO_W, Face::Text("LEGATO"), TEXT));
+
         if !params.patches.is_empty() {
             for (i, step) in [-1, 1].into_iter().enumerate() {
                 let x = 12 + i as i32 * (PATCH_W + 2);
@@ -373,7 +386,7 @@ impl Panel {
         canvas.text(14, MOD_Y + 4, "MOD", TEXT);
         canvas.hline(8, KEYS_Y - 4, W - 16, BORDER);
         canvas.hline(8, FOOTER_Y - 1, W - 16, BORDER);
-        canvas.text(W - 12 - text_width("PAL"), FOOTER_Y + 8, "PAL", MUTED);
+        canvas.text(LEGATO_X - 8 - text_width("PAL"), FOOTER_Y + 8, "PAL", MUTED);
 
         for control in &self.controls {
             if let (Kind::Knob, Face::Text(label)) = (control.kind, control.face) {
@@ -392,7 +405,10 @@ impl Panel {
 
     /// A line of text where the footer shows the value in hand: what a dropped file did.
     pub fn draw_message(&self, canvas: &mut Canvas, text: &str) {
-        canvas.text(200, FOOTER_Y + 8, text, ACCENT_2);
+        // Cut where the footer's right end begins. A tune's title is in full above.
+        let advance = (text_width("MM") - text_width("M")).max(1);
+        let fits: String = text.chars().take(((READOUT_END - READOUT_X) / advance) as usize).collect();
+        canvas.text(READOUT_X, FOOTER_Y + 8, &fits, ACCENT_2);
     }
 
     /// Everything that follows the values: knobs, buttons and the footer readout.
@@ -461,19 +477,23 @@ impl Panel {
             match control.kind {
                 Kind::Knob => {
                     let dimmed = overridden || control.dim_unless_pulse.is_some_and(|wave| (value(wave) * 3.0).round() as u32 != 2);
-                    let color = if dimmed { MUTED } else { control.color };
+                    let color = if dimmed { DISABLED_INK } else { control.color };
                     let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
                     for r in [KNOB_RADIUS + 3, KNOB_RADIUS + 2] {
-                        canvas.arc(cx, cy, r, SWEEP_START, SWEEP_START + SWEEP, BORDER);
+                        canvas.arc(cx, cy, r, SWEEP_START, SWEEP_START + SWEEP, if dimmed { DISABLED } else { BORDER });
                         if v > 0.0 {
                             canvas.arc(cx, cy, r, SWEEP_START, SWEEP_START + SWEEP * v as f32, color);
                         }
                     }
                     canvas.fill_circle(cx, cy, KNOB_RADIUS, BG);
-                    canvas.circle(cx, cy, KNOB_RADIUS, if highlighted { TEXT } else { ACCENT });
+                    canvas.circle(cx, cy, KNOB_RADIUS, if highlighted { TEXT } else if dimmed { DISABLED } else { ACCENT });
                     let (sin, cos) = (SWEEP_START + SWEEP * v as f32).to_radians().sin_cos();
                     let tip = (KNOB_RADIUS - 3) as f32;
-                    canvas.line(cx, cy, cx + (sin * tip).round() as i32, cy - (cos * tip).round() as i32, TEXT);
+                    canvas.line(cx, cy, cx + (sin * tip).round() as i32, cy - (cos * tip).round() as i32, if dimmed { DISABLED_INK } else { TEXT });
+                    // The label is part of the backdrop: drawn over, glyph for glyph.
+                    if let (true, Face::Text(label)) = (dimmed, control.face) {
+                        canvas.text(cx - text_width(label) / 2, control.y + control.h + 2, label, DISABLED_INK);
+                    }
                 }
                 Kind::Patch(_) => {}
                 Kind::Radio(_) | Kind::Toggle => {
@@ -481,7 +501,8 @@ impl Panel {
                         Kind::Radio(plain) => step == plain,
                         _ => step != 0,
                     };
-                    let color = if overridden { MUTED } else { control.color };
+                    // The chosen one stays readable; the rest sink into the panel.
+                    let color = if !overridden { control.color } else if on { DISABLED_INK } else { DISABLED };
                     let (back, ink) = if on { (color, BG) } else { (BG, color) };
                     canvas.fill_rect(control.x, control.y, control.w, control.h, back);
                     canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { color });
@@ -500,7 +521,7 @@ impl Panel {
         // Footer: the value of the control in hand.
         if let Some(control) = active.and_then(|index| self.controls.get(index)) {
             if let Some(info) = self.params.infos.get(control.param) {
-                let end = canvas.text(200, FOOTER_Y + 8, info.title, TEXT);
+                let end = canvas.text(READOUT_X, FOOTER_Y + 8, info.title, TEXT);
                 canvas.text(end + 6, FOOTER_Y + 8, &(self.params.display)(control.param, value(control.param)), ACCENT_2);
             }
         }

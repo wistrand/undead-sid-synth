@@ -40,8 +40,9 @@ const NOTE_KEYS: [(Code, u8); 34] = [
 /// The note Z plays at first: C3.
 const BASE_NOTE: u8 = 48;
 const HIGHEST_BASE: u8 = 96;
-/// Characters of a footer message that fit between the patch name and the right edge.
-const MESSAGE_CHARS: usize = 34;
+/// Characters of a footer message that fit between the patch name and the clock label
+/// left of the legato switch.
+const MESSAGE_CHARS: usize = 31;
 /// No tune file comes near this; a larger file is not read.
 pub const MAX_TUNE_BYTES: u64 = 1 << 20;
 /// The most computer keys held at once. More than any keyboard reports.
@@ -93,6 +94,10 @@ pub struct Ui {
     tune: Option<String>,
     /// Counts changes the values do not show: a new patch list, a new message.
     revision: u64,
+    /// How the program switch was last left. A patch that has a program plays it only if
+    /// this is set, so a tune's instruments arrive as knobs, which every control works
+    /// on, and stepping through them keeps the user's choice.
+    program_wanted: bool,
 }
 
 /// The one scale both painting and hit testing use: the largest at which the panel fits.
@@ -130,6 +135,9 @@ impl Ui {
             job: None,
             tune: kept.map(|tune| tune.title),
             revision: 0,
+            // A program that is playing (from the project, or left on before the window
+            // closed) was wanted.
+            program_wanted: shared.program().on,
             shared,
             panel: Panel::new(params),
             monitor,
@@ -318,6 +326,33 @@ impl Ui {
         if let Err(error) = self.take_tune(name, bytes) {
             self.say(error);
         }
+        true
+    }
+
+    /// Takes a dropped tune's or bank's instruments out of the patch list again, and the
+    /// program with them: the editor is as it was before the drop, on the first factory
+    /// patch if one of the instruments was loaded. Returns whether there was anything to
+    /// take out. What a saved project already holds is the host's.
+    pub fn forget_tune(&mut self) -> bool {
+        let reading = self.job.take().is_some();
+        if self.tune.is_none() && self.panel.params.patches.len() <= self.factory {
+            if reading {
+                self.say("NOT READ".to_string());
+            }
+            return reading;
+        }
+        let loaded = self.shared.patch() >= self.factory;
+        self.panel.params.patches.truncate(self.factory);
+        self.tune = None;
+        self.shared.clear_tune();
+        if loaded && self.factory > 0 {
+            // A factory patch has no program, so this ends the program too.
+            self.select_patch(0);
+        } else {
+            self.shared.set_program(crate::ProgramChoice::default());
+            self.shared.push(Gesture::Program(None));
+        }
+        self.say("TUNE REMOVED".to_string());
         true
     }
 
@@ -551,8 +586,9 @@ impl Ui {
         // After the values, so the host has them when the program arrives; inside the
         // group, so it is part of the same action.
         let program = self.panel.params.patches[next].program;
-        self.shared.set_program(crate::ProgramChoice { held: program, on: program.is_some() });
-        self.shared.push(Gesture::Program(program));
+        let choice = crate::ProgramChoice { held: program, on: program.is_some() && self.program_wanted };
+        self.shared.set_program(choice);
+        self.shared.push(Gesture::Program(choice.in_use()));
         if grouped {
             self.shared.push(Gesture::GroupEnd);
         }
@@ -576,6 +612,7 @@ impl Ui {
             // Between the patch's program and its knobs alone. The program stays in hand.
             let mut choice = self.shared.program();
             choice.on = !choice.on;
+            self.program_wanted = choice.on;
             self.shared.set_program(choice);
             self.shared.push(Gesture::Program(choice.in_use()));
             self.last_press = None;

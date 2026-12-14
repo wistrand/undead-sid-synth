@@ -1,0 +1,642 @@
+//! A tune as a package for a DAW: its notes as a MIDI file, its instruments as a patch
+//! bank, a description of how the two belong together, and optionally the tune's own
+//! sound to compare with. The plan is agent_docs/plan-song-export.md.
+//!
+//! The notes, the instruments and the MIDI bytes come from `sid-player`; this module
+//! names the files, describes them and packs them. Nothing here touches a file: the
+//! caller gets bytes.
+//!
+//! Everything in a package is derived from the tune. Never write one into the repository
+//! and never bundle one. The package says so itself (README.txt and mapping.json).
+//!
+//! Not for the audio thread: it runs the tune's 6502 code and allocates.
+
+use sid_instrument::ChipModel;
+use sid_player::extract::Extractor;
+use sid_player::midi::{self, Layout};
+use sid_player::song::Song;
+use sid_player::stream::TuneStream;
+
+use crate::params;
+use crate::reaper::{self, AudioTrack, ProjectTrack};
+use crate::tune::{at_frame_rate, bank_rate_comment, calls_per_frame, to_knobs, to_program, MAX_BANK_PATCHES};
+use crate::zip::{self, ZipError};
+
+/// The number in mapping.json's "format". Raise it when a field changes meaning; adding
+/// a field does not need it.
+pub const MAPPING_FORMAT: u32 = 1;
+/// The shortest and longest stretch of a tune an export takes, in seconds.
+pub const MIN_SECONDS: f64 = 1.0;
+pub const MAX_SECONDS: f64 = 1800.0;
+/// Sample rate of the reference audio.
+pub const REFERENCE_RATE: u32 = 44_100;
+
+pub const NOTICE: &str = "Everything in this package is derived from the tune it was made from. If the tune is someone else's work, mind that before you share the package or a project made with it.";
+
+/// Tune frames played by one [Export::step], as [crate::tune::Extraction] does it.
+const FRAMES_PER_STEP: u32 = 30;
+/// Reference audio rendered by one step: a fifth of a second.
+const SAMPLES_PER_STEP: usize = REFERENCE_RATE as usize / 5;
+
+/// A text field of the file's header, in printable ASCII; anything else becomes `?`.
+fn header_text(bytes: &[u8], at: usize) -> String {
+    let field = bytes.get(at..at + 32).unwrap_or(&[]);
+    let text: String = field.iter().take_while(|byte| **byte != 0).map(|byte| if (0x20..0x7F).contains(byte) { *byte as char } else { '?' }).collect();
+    text.trim().to_string()
+}
+
+/// What the file's header says about itself.
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub title: String,
+    pub author: String,
+    pub released: String,
+    /// "PSID" or "RSID".
+    pub kind: &'static str,
+    pub songs: u32,
+    /// The subsong exported, 0 for the first.
+    pub subsong: u32,
+    pub file_bytes: usize,
+    /// The chip the header asks for; 6581 if it does not say.
+    pub model: ChipModel,
+}
+
+impl Source {
+    fn read(bytes: &[u8], subsong: u32) -> Result<Source, String> {
+        let kind = match bytes.get(..4) {
+            Some(b"PSID") => "PSID",
+            Some(b"RSID") => "RSID",
+            _ => return Err("not a .sid file".to_string()),
+        };
+        let word = |at: usize| bytes.get(at..at + 2).map_or(0, |pair| u16::from_be_bytes([pair[0], pair[1]]));
+        let songs = word(14) as u32;
+        if subsong >= songs.max(1) {
+            return Err(format!("the file has {songs} subsongs; {subsong} is not one of them (0 is the first)"));
+        }
+        // Version 2 and later: flag bits 4 and 5 name the chip; 2 is the 8580 alone.
+        let model = if word(4) >= 2 && word(0x76) >> 4 & 3 == 2 { ChipModel::Mos8580 } else { ChipModel::Mos6581 };
+        Ok(Source { title: header_text(bytes, 0x16), author: header_text(bytes, 0x36), released: header_text(bytes, 0x56), kind, songs, subsong, file_bytes: bytes.len(), model })
+    }
+}
+
+/// The reference audio while it is being rendered.
+struct Reference {
+    stream: TuneStream,
+    samples: Vec<f32>,
+    wanted: usize,
+    /// Why the tune's code stopped early, if it did. The audio up to there is kept.
+    stopped: Option<String>,
+}
+
+/// What an export holds besides the notes, the instruments and their description.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// The tune's own sound, to compare with: reference.wav.
+    pub reference: bool,
+    /// A REAPER project of the notes and instruments ([crate::reaper]): song.rpp.
+    pub reaper: bool,
+    /// The digitized sound the tune plays through the volume register, alone, if it
+    /// plays any: samples.wav. No note or instrument holds that sound.
+    pub samples: bool,
+}
+
+impl Extras {
+    /// From bits: 1 the reference, 2 the REAPER project, 4 the samples.
+    pub fn from_bits(bits: u32) -> Extras {
+        Extras { reference: bits & 1 != 0, reaper: bits & 2 != 0, samples: bits & 4 != 0 }
+    }
+}
+
+/// An export in progress, a slice at a time, for a caller that draws in between.
+pub struct Export {
+    extractor: Extractor,
+    source: Source,
+    seconds: f64,
+    extracted: bool,
+    reference: Option<Reference>,
+    extras: Extras,
+    /// The tune, kept to run it once more for its samples.
+    tune: Vec<u8>,
+}
+
+impl Export {
+    /// Starts exporting the first `seconds` of `subsong` (0 is the first) of a `.sid`
+    /// file, with the `extras` asked for.
+    pub fn new(bytes: &[u8], subsong: u32, seconds: f64, extras: Extras) -> Result<Export, String> {
+        if !(MIN_SECONDS..=MAX_SECONDS).contains(&seconds) {
+            return Err(format!("the length must be {MIN_SECONDS} to {MAX_SECONDS} seconds"));
+        }
+        let source = Source::read(bytes, subsong)?;
+        let extractor = Extractor::new(bytes, subsong, seconds, 0)?;
+        let reference = match extras.reference {
+            true => Some(Reference {
+                stream: TuneStream::new(bytes, Some(subsong), source.model, REFERENCE_RATE)?,
+                samples: Vec::new(),
+                wanted: (seconds * REFERENCE_RATE as f64).round() as usize,
+                stopped: None,
+            }),
+            false => None,
+        };
+        Ok(Export { extractor, source, seconds, extracted: false, reference, extras, tune: if extras.samples { bytes.to_vec() } else { Vec::new() } })
+    }
+
+    /// Does a little more. Returns how far the export has come, 0 to 1; at 1
+    /// [Export::finish] is due.
+    pub fn step(&mut self) -> f32 {
+        let share = if self.reference.is_some() { 0.5 } else { 1.0 };
+        if !self.extracted {
+            let done = self.extractor.step(FRAMES_PER_STEP);
+            self.extracted = done >= 1.0;
+            return if self.extracted && self.reference.is_none() { 1.0 } else { (done * share).min(0.999) };
+        }
+        let Some(reference) = &mut self.reference else { return 1.0 };
+        let have = reference.samples.len();
+        let count = SAMPLES_PER_STEP.min(reference.wanted - have);
+        if count > 0 && reference.stopped.is_none() {
+            reference.samples.resize(have + count, 0.0);
+            let mut frames = Vec::new();
+            if let Err(error) = reference.stream.render(&mut reference.samples[have..], &mut frames) {
+                reference.samples.truncate(have);
+                reference.stopped = Some(error);
+            }
+        }
+        if reference.stopped.is_some() || reference.samples.len() >= reference.wanted {
+            return 1.0;
+        }
+        (share + share * reference.samples.len() as f32 / reference.wanted.max(1) as f32).min(0.999)
+    }
+
+    /// The package. Call when [Export::step] has returned 1; earlier, it holds what was
+    /// played so far. With samples asked for this runs the tune once more and renders
+    /// what it finds in one go: a second or two for a minute of a tune that has some.
+    pub fn finish(self) -> Result<Package, String> {
+        let song = self.extractor.finish_song().map_err(|error| format!("no notes found in the first {} s: {error}", self.seconds))?;
+        if song.notes.is_empty() || song.patches.is_empty() {
+            return Err(format!("no notes found in the first {} s", self.seconds));
+        }
+        let reference = self.reference.map(|reference| (wav(&reference.samples), reference.stopped));
+        let samples = match self.extras.samples {
+            true => Some(samples(&self.tune, &self.source, song.duration_cycles)),
+            false => None,
+        };
+        Ok(package(&song, &self.source, reference, samples, self.extras.reaper))
+    }
+}
+
+/// [Export] in one call.
+pub fn export(bytes: &[u8], subsong: u32, seconds: f64, extras: Extras) -> Result<Package, String> {
+    let mut export = Export::new(bytes, subsong, seconds, extras)?;
+    while export.step() < 1.0 {}
+    export.finish()
+}
+
+/// The sampled sound of a tune's first `duration_cycles`, if it plays any.
+struct SampledSound {
+    /// PAL frames in which samples are played; 0 if there are none.
+    frames: usize,
+    /// The file and the gain it was scaled by, if there is sound.
+    wav: Option<(Vec<u8>, f32)>,
+}
+
+fn samples(tune: &[u8], source: &Source, duration_cycles: u64) -> SampledSound {
+    let found = sid_player::recon::original(tune, source.subsong, duration_cycles).map(|writes| sid_player::recon::samples(&writes));
+    match found {
+        Ok(found) if found.frames > 0 => SampledSound { frames: found.frames, wav: Some(wav(&sampled_sound(source.model, &found.writes, duration_cycles))) },
+        _ => SampledSound { frames: 0, wav: None },
+    }
+}
+
+/// Volume-register writes as sound: the chip, then the C64's output path, as the
+/// reference is rendered. From cycle 0, so it lines up with the notes.
+fn sampled_sound(model: ChipModel, writes: &[sid_core::trace::RegWrite], duration_cycles: u64) -> Vec<f32> {
+    let mut sound = sid_core::trace::render(model, writes, duration_cycles, REFERENCE_RATE);
+    sid_core::analog::OutputPath::c64(REFERENCE_RATE as f64).process_buf(&mut sound);
+    sound
+}
+
+/// One note track of the MIDI file.
+#[derive(Clone, Debug)]
+pub struct Track {
+    pub name: String,
+    /// Notes in the track.
+    pub notes: usize,
+}
+
+/// The files of an export and what to tell the user about it.
+pub struct Package {
+    /// Name and content, in archive order.
+    pub files: Vec<(&'static str, Vec<u8>)>,
+    pub tracks: Vec<Track>,
+    pub patches: usize,
+    /// Notes found, including those not in the MIDI file.
+    pub notes: usize,
+    /// Notes left out of the MIDI file: no pitch MIDI can name.
+    pub left_out: usize,
+    /// Notes with no instrument, on the track named `unclassified`.
+    pub unclassified: usize,
+    pub seconds: f64,
+    /// The reference audio was scaled down by this factor to fit; 1 if not.
+    pub reference_gain: f32,
+    /// Why the reference audio is shorter than asked for, if it is.
+    pub reference_stopped: Option<String>,
+    /// PAL frames in which the tune plays samples: None if not asked for, 0 if it plays
+    /// none (and the package has no samples.wav).
+    pub sample_frames: Option<usize>,
+}
+
+impl Package {
+    /// The package as one uncompressed ZIP archive.
+    pub fn zip(&self) -> Result<Vec<u8>, ZipError> {
+        let files: Vec<(&str, &[u8])> = self.files.iter().map(|(name, content)| (*name, content.as_slice())).collect();
+        zip::stored(&files)
+    }
+}
+
+/// Mono 16-bit PCM. Scaled down as a whole if it would clip: the chip's filter can pass
+/// full scale, and clipping is not the chip. Returns the bytes and the gain used.
+fn wav(samples: &[f32]) -> (Vec<u8>, f32) {
+    let peak = samples.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+    let gain = if peak > 1.0 { 1.0 / peak } else { 1.0 };
+    let data = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&REFERENCE_RATE.to_le_bytes());
+    out.extend_from_slice(&(REFERENCE_RATE * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    for sample in samples {
+        out.extend_from_slice(&(((sample * gain).clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+    }
+    (out, gain)
+}
+
+/// A JSON string. The input is ASCII by construction; anything else is escaped anyway.
+fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(character);
+            }
+            ' '..='~' => out.push(character),
+            other => {
+                let mut units = [0u16; 2];
+                for unit in other.encode_utf16(&mut units) {
+                    out.push('\\');
+                    out.push_str(&format!("u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn list(items: &[String]) -> String {
+    format!("[{}]", items.join(", "))
+}
+
+fn model_name(model: ChipModel) -> &'static str {
+    match model {
+        ChipModel::Mos8580 => "8580",
+        _ => "6581",
+    }
+}
+
+/// The bank: one patch per line in the order of the MIDI file's tracks, in the format of
+/// `sid-player`'s patch.rs (and of its export_song example).
+fn bank(song: &Song, source: &Source) -> String {
+    let name = if source.title.is_empty() { "a tune" } else { source.title.as_str() };
+    // `#` starts a comment in the format, so it cannot be part of one.
+    let mut text = format!("# sidpatch v0: the instruments of {} (subsong {}), in the track order of song.mid\n", name.replace('#', "?"), source.subsong);
+    text.push_str("# Derived from the tune. Mind whose tune it is before you share this file.\n");
+    // The plugin reads this line to play the programs at the tune's speed.
+    if song.frame_cycles as u64 != sid_player::PAL_FRAME_CYCLES {
+        text.push_str(&bank_rate_comment(song.frame_cycles));
+        text.push('\n');
+    }
+    for (index, patch) in song.patches.iter().enumerate() {
+        let notes = song.notes.iter().filter(|note| note.patch == Some(index)).count();
+        text.push_str(&format!("{}   # {notes} notes\n", patch.to_line()));
+    }
+    text
+}
+
+/// Whether the notes of track `index` can be played with the plugin's legato on: some
+/// are tied, and no two sound together otherwise. Legato ties a note to the one note
+/// held, so a track that also plays chords would lose them to it.
+fn legato_track(song: &Song, index: usize) -> bool {
+    let mut notes: Vec<_> = song.notes.iter().filter(|note| note.root.is_some() && note.patch == Some(index)).collect();
+    notes.sort_by_key(|note| note.start_cycle);
+    notes.iter().any(|note| note.tied) && notes.windows(2).all(|pair| pair[1].tied || pair[1].start_cycle >= pair[0].end_cycle)
+}
+
+/// The REAPER project of an export: every track of the MIDI file with its notes and a
+/// plugin that holds the track's instrument, its program on, on the tune's chip.
+fn reaper_project(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: f64, with_samples: bool) -> Option<String> {
+    let model = (source.model == ChipModel::Mos8580) as i32;
+    let tracks: Vec<ProjectTrack> = midi
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            // Past the last patch: the notes with no instrument, on the default sound.
+            let (mut plain, program) = match song.patches.get(index) {
+                Some(patch) => (to_knobs(&at_frame_rate(patch, song.frame_cycles)).plain, Some(to_program(patch, song.frame_cycles).0)),
+                None => (params::default_plain(), None),
+            };
+            if let Some(at) = params::index_of(params::MODEL) {
+                plain[at] = model;
+            }
+            if let Some(at) = params::index_of(params::LEGATO) {
+                plain[at] = (index < song.patches.len() && legato_track(song, index)) as i32;
+            }
+            ProjectTrack { name: format!("{:02} {name}", index + 1), state: reaper::plugin_state(&plain, program.as_ref()) }
+        })
+        .collect();
+    let title = format!("UndeadSID export of: {}", if source.title.is_empty() { "(no title in the file)" } else { source.title.as_str() });
+    let audio = [AudioTrack { name: "samples", file: "samples.wav", seconds }];
+    reaper::project(&midi.bytes, seconds, &tracks, if with_samples { &audio } else { &[] }, &[&title, NOTICE, "A reconstruction to edit, not the tune. See README.txt in the export."])
+}
+
+fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Option<String>)>, samples: Option<SampledSound>, reaper: bool) -> Package {
+    let midi = midi::to_midi(song, Layout::ByPatch);
+    let seconds = song.duration_cycles as f64 / song.clock_hz.max(1) as f64;
+    let unclassified = song.notes.iter().filter(|note| note.root.is_some() && note.patch.is_none_or(|index| index >= song.patches.len())).count();
+
+    let mut tracks = Vec::new();
+    let mut entries = Vec::new();
+    for (index, name) in midi.tracks.iter().enumerate() {
+        let patch = song.patches.get(index);
+        // The notes the MIDI writer put in this track: those with a pitch and this patch,
+        // or, past the last patch, those with a pitch and no patch.
+        let notes: Vec<_> = song
+            .notes
+            .iter()
+            .filter(|note| note.root.is_some())
+            .filter(|note| match patch {
+                Some(_) => note.patch == Some(index),
+                None => note.patch.is_none_or(|of| of >= song.patches.len()),
+            })
+            .collect();
+        tracks.push(Track { name: name.clone(), notes: notes.len() });
+        let mut fields = vec![
+            format!("\"track\": {}", index + 1),
+            format!("\"channel\": {}", index % 16 + 1),
+            format!("\"name\": {}", quoted(name)),
+            format!("\"bank_patch\": {}", if patch.is_some() { (index + 1).to_string() } else { "null".to_string() }),
+            format!("\"notes\": {}", notes.len()),
+        ];
+        let voices: Vec<String> = (0..3u8).filter(|voice| notes.iter().any(|note| note.voice == *voice)).map(|voice| (voice + 1).to_string()).collect();
+        fields.push(format!("\"voices\": {}", list(&voices)));
+        if let (Some(low), Some(high)) = (notes.iter().filter_map(|note| note.root).min(), notes.iter().filter_map(|note| note.root).max()) {
+            fields.push(format!("\"lowest_key\": {low}"));
+            fields.push(format!("\"highest_key\": {high}"));
+            // The MIDI file and the plugin play equal temperament: this is what is lost.
+            let cents = notes.iter().map(|note| note.tuning_cents);
+            fields.push(format!("\"tuning_cents\": [{}, {}]", cents.clone().min().unwrap_or(0), cents.max().unwrap_or(0)));
+        }
+        if let Some(patch) = patch {
+            fields.push(format!("\"patch\": {}", quoted(&patch.to_line())));
+            // Tied notes, and none that sound together: the plugin's Legato can play it.
+            fields.push(format!("\"tied_notes\": {}", notes.iter().filter(|note| note.tied).count()));
+            fields.push(format!("\"legato\": {}", legato_track(song, index)));
+            let lost = |items: Vec<String>| list(&items.iter().map(|item| quoted(item)).collect::<Vec<_>>());
+            // As the plugin plays it: the program at the tune's own rate, the knobs once
+            // a frame.
+            fields.push(format!("\"not_in_the_program\": {}", lost(to_program(patch, song.frame_cycles).1)));
+            fields.push(format!("\"not_in_the_knobs\": {}", lost(to_knobs(&at_frame_rate(patch, song.frame_cycles)).lost)));
+        }
+        entries.push(format!("    {{{}}}", fields.join(", ")));
+    }
+
+    let mut json = String::from("{\n");
+    let mut line = |key: &str, value: String| json.push_str(&format!("  {}: {value},\n", quoted(key)));
+    line("format", MAPPING_FORMAT.to_string());
+    line("made_by", quoted(concat!("UndeadSID ", env!("CARGO_PKG_VERSION"))));
+    line("notice", quoted(NOTICE));
+    line(
+        "source",
+        format!(
+            "{{\"title\": {}, \"author\": {}, \"released\": {}, \"kind\": {}, \"subsongs\": {}, \"subsong\": {}, \"file_bytes\": {}, \"chip\": {}}}",
+            quoted(&source.title),
+            quoted(&source.author),
+            quoted(&source.released),
+            quoted(source.kind),
+            source.songs,
+            source.subsong + 1,
+            source.file_bytes,
+            quoted(model_name(source.model))
+        ),
+    );
+    line("clock_hz", song.clock_hz.to_string());
+    // Cycles between two calls of the tune's player: what one step of a patch in the
+    // bank lasts. With PROGRAM on the plugin steps at that rate; its knobs step once a
+    // frame, so for them a patch is re-timed when it is loaded.
+    line("frame_cycles", song.frame_cycles.to_string());
+    line("player_calls_per_frame", calls_per_frame(song.frame_cycles).to_string());
+    line("seconds", format!("{seconds:.3}"));
+    line("midi", format!("{{\"file\": \"song.mid\", \"layout\": \"one track per patch\", \"ticks_per_second\": {}, \"velocity\": {}}}", midi::TICKS_PER_SECOND, midi::VELOCITY));
+    line("bank", format!("{{\"file\": \"song.sidpatch\", \"patches\": {}}}", song.patches.len()));
+    let sample_frames = samples.as_ref().map(|samples| samples.frames);
+    let sampled = samples.and_then(|samples| samples.wav.map(|wav| (wav, samples.frames)));
+    if let Some(((_, gain), frames)) = &sampled {
+        line("samples", format!("{{\"file\": \"samples.wav\", \"sample_rate\": {REFERENCE_RATE}, \"chip\": {}, \"frames\": {frames}, \"gain\": {gain:.4}, \"what\": \"the volume register's sound alone\"}}", quoted(model_name(source.model))));
+    }
+    let project = if reaper { reaper_project(song, source, &midi, seconds, sampled.is_some()) } else { None };
+    if project.is_some() {
+        line("project", "{\"file\": \"song.rpp\", \"host\": \"REAPER\", \"program\": \"on\"}".to_string());
+    }
+    line("notes", song.notes.len().to_string());
+    line("notes_left_out", midi.left_out.to_string());
+    line("notes_without_patch", unclassified.to_string());
+    let (mut reference_gain, mut reference_stopped) = (1.0, None);
+    if let Some(((_, gain), stopped)) = &reference {
+        (reference_gain, reference_stopped) = (*gain, stopped.clone());
+        line(
+            "reference",
+            format!("{{\"file\": \"reference.wav\", \"sample_rate\": {REFERENCE_RATE}, \"chip\": {}, \"gain\": {gain:.4}, \"stopped\": {}}}", quoted(model_name(source.model)), stopped.as_deref().map_or("null".to_string(), quoted)),
+        );
+    }
+    json.push_str(&format!("  \"tracks\": [\n{}\n  ]\n}}\n", entries.join(",\n")));
+
+    let readme = readme(song, source, &tracks, midi.left_out, unclassified, seconds, reference.is_some(), project.is_some(), sampled.as_ref().map(|(_, frames)| *frames));
+    let mut files: Vec<(&'static str, Vec<u8>)> = vec![("README.txt", readme.into_bytes()), ("song.mid", midi.bytes), ("song.sidpatch", bank(song, source).into_bytes()), ("mapping.json", json.into_bytes())];
+    if let Some(project) = project {
+        files.push(("song.rpp", project.into_bytes()));
+    }
+    if let Some(((bytes, _), _)) = sampled {
+        files.push(("samples.wav", bytes));
+    }
+    if let Some(((bytes, _), _)) = reference {
+        files.push(("reference.wav", bytes));
+    }
+    Package { files, tracks, patches: song.patches.len(), notes: song.notes.len(), left_out: midi.left_out, unclassified, seconds, reference_gain, reference_stopped, sample_frames }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, unclassified: usize, seconds: f64, reference: bool, project: bool, sample_frames: Option<usize>) -> String {
+    let mut text = String::new();
+    let mut say = |line: &str| {
+        text.push_str(line);
+        text.push_str("\r\n");
+    };
+    let title = if source.title.is_empty() { "(no title in the file)" } else { source.title.as_str() };
+    say(&format!("UndeadSID export of: {title}"));
+    if !source.author.is_empty() {
+        say(&format!("By: {}", source.author));
+    }
+    if !source.released.is_empty() {
+        say(&format!("Released: {}", source.released));
+    }
+    say(&format!("Subsong {} of {}, the first {seconds:.0} seconds.", source.subsong + 1, source.songs.max(1)));
+    say("");
+    say(NOTICE);
+    say("");
+    say("FILES");
+    say("  song.mid       the notes, one track per instrument");
+    say("  song.sidpatch  the instruments, one per line, in track order");
+    say("  mapping.json   which track plays which instrument, and what was lost");
+    if project {
+        say("  song.rpp       a REAPER project: every track with its notes and its instrument");
+    }
+    if sample_frames.is_some() {
+        say("  samples.wav    the tune's sampled sound alone, from the tune's start");
+    }
+    if reference {
+        say("  reference.wav  the tune itself, to compare by ear");
+    }
+    say("");
+    if project {
+        say("IN REAPER");
+        say("  Install UndeadSID, then open song.rpp. Each track has its notes and an");
+        say("  UndeadSID that holds the track's instrument with the PROGRAM switch on,");
+        say("  on the chip the tune asks for, and with Legato on where the track has tied");
+        say("  notes and no chords. Nothing else is needed: the project does");
+        say("  not read song.mid or song.sidpatch. It was made after a project saved by");
+        say("  REAPER 7.86 on Linux; if a track opens with the plugin's default sound,");
+        say("  use the steps below for it.");
+        if sample_frames.is_some() {
+            say("  The last track plays samples.wav, which must stay beside song.rpp.");
+        }
+        say("");
+    }
+    say(if project { "IN ANOTHER DAW" } else { "HOW TO USE IT" });
+    say("  1. Import song.mid in your DAW. Each track is one instrument.");
+    say("  2. Put one UndeadSID on each track.");
+    say("  3. Drop song.sidpatch on the plugin's panel. Its instruments follow the");
+    say("     factory patches in the patch selector, in track order.");
+    say("  4. On track N choose instrument N and turn the PROGRAM switch on: the");
+    say("     instrument then plays as the tune played it. Off, it is the nearest");
+    say("     setting of the knobs, which you can edit.");
+    say("  5. Save the project. Each plugin keeps its own instrument.");
+    if sample_frames.is_some() {
+        say("  6. Put samples.wav on an audio track of its own, at the start.");
+    }
+    if song.patches.len() > MAX_BANK_PATCHES {
+        say(&format!("  The panel takes the first {MAX_BANK_PATCHES} instruments of a bank; this one has {}.", song.patches.len()));
+    }
+    say("");
+    say("WHAT THIS IS NOT");
+    say("  It is not the tune. It is a reconstruction to edit and build on.");
+    say("  - Each plugin is a chip of its own. The tune had one chip: one filter");
+    say("    shared by three voices, and voices that could modulate each other.");
+    say("  - Timing is the tune's own, in milliseconds. The tempo in the file (60)");
+    say("    is not the tune's tempo, so the notes do not sit on your DAW's grid.");
+    say("  - A note is as long as the tune held it. Where the tune changed the");
+    say("    pitch without a new attack, song.mid has a new note that overlaps the");
+    say("    one before by 10 ms, on another track if the instrument changed too.");
+    say("    The plugin's Legato parameter (in the DAW's parameter list; off unless");
+    say("    set) plays such a note without a new attack when it is the only other");
+    say("    note held. mapping.json says for which tracks that is safe (\"legato\"):");
+    say("    a track that also plays chords would lose them to it.");
+    say("  - Notes are in equal temperament; a tune tuned otherwise is retuned.");
+    say("  - An instrument keeps at most 8 waveform steps and 64 pitch steps.");
+    say("    mapping.json lists what each instrument lost.");
+    match sample_frames {
+        Some(frames) => {
+            say(&format!("  - samples.wav is the sound the tune plays through the volume register ({:.1} s", frames as f64 / 50.0));
+            say("    of it), without the three voices. Samples played another way are not");
+            say("    found. Filter movement over time is not exported.");
+        }
+        None => say("  - Sampled sound and filter movement over time are not exported."),
+    }
+    let calls = calls_per_frame(song.frame_cycles);
+    if calls > 1 {
+        say(&format!("  - This tune runs its player {calls} times a frame. With PROGRAM on the plugin"));
+        say("    does the same. As knobs an instrument steps once a frame and misses");
+        say("    what the tune did in between.");
+    } else if (song.frame_cycles as f64 / sid_player::PAL_FRAME_CYCLES as f64 - 1.0).abs() > 0.02 {
+        say(&format!("  - This tune runs its player {:.2} times a frame, on a timer of its own.", sid_player::PAL_FRAME_CYCLES as f64 / song.frame_cycles.max(1) as f64));
+        say("    With PROGRAM on the plugin does the same. As knobs an instrument steps");
+        say("    once a frame and only follows the tune's speed roughly.");
+    }
+    say("");
+    say("CONTENT");
+    say(&format!("  {} notes, {} instruments.", song.notes.len(), song.patches.len()));
+    if left_out > 0 {
+        say(&format!("  {left_out} notes have no pitch MIDI can name and are not in song.mid."));
+    }
+    if unclassified > 0 {
+        say(&format!("  {unclassified} notes have no instrument; they are on the last track."));
+    }
+    for (index, track) in tracks.iter().enumerate() {
+        say(&format!("  track {:>2}: {:<16} {:>5} notes", index + 1, track.name, track.notes));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_strings_escape_what_json_requires() {
+        assert_eq!(quoted("plain"), "\"plain\"");
+        assert_eq!(quoted("a\"b\\c"), "\"a\\\"b\\\\c\"");
+        assert_eq!(quoted("tab\there"), format!("\"tab{}u0009here\"", '\\'));
+    }
+
+    #[test]
+    fn a_wav_that_would_clip_is_scaled_as_a_whole() {
+        let (bytes, gain) = wav(&[0.5, -2.0]);
+        assert_eq!(gain, 0.5);
+        assert_eq!(bytes.len(), 44 + 4);
+        assert_eq!(&bytes[44..], &[0x00, 0x20, 0x01, 0x80]);
+        assert_eq!(wav(&[0.25]).1, 1.0);
+    }
+
+    #[test]
+    fn volume_writes_become_sound_from_the_start() {
+        // A square wave on the volume nibble for the second half of a tenth of a second.
+        let cycles = 98_525u64;
+        let writes: Vec<sid_core::trace::RegWrite> = (0..200).map(|step| sid_core::trace::RegWrite { cycle: cycles / 2 + step * 200, addr: 0x18, val: if step % 2 == 0 { 15 } else { 0 } }).collect();
+        let sound = sampled_sound(ChipModel::Mos6581, &writes, cycles);
+        assert!((sound.len() as i64 - REFERENCE_RATE as i64 / 10).abs() <= 2, "{} samples", sound.len());
+        let loud = |part: &[f32]| part.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        let half = sound.len() / 2;
+        assert!(loud(&sound[half + 200..]) > 10.0 * loud(&sound[half / 2..half - 200]).max(1e-4), "the samples are not where they were written");
+        assert_eq!((Extras::from_bits(5), Extras::from_bits(2).reaper), (Extras { reference: true, reaper: false, samples: true }, true));
+    }
+
+    #[test]
+    fn what_is_not_a_tune_or_not_in_it_is_refused() {
+        assert!(Export::new(b"hello", 0, 60.0, Extras::default()).is_err());
+        assert!(Export::new(&[0u8; 200], 0, 60.0, Extras::from_bits(7)).is_err());
+        let mut header = vec![0u8; 0x7C + 4];
+        header[..4].copy_from_slice(b"PSID");
+        header[15] = 1; // one song
+        assert!(Export::new(&header, 1, 60.0, Extras::default()).is_err());
+        assert!(Export::new(&header, 0, 0.0, Extras::default()).is_err());
+        assert!(Export::new(&header, 0, f64::NAN, Extras::default()).is_err());
+    }
+}

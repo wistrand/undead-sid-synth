@@ -29,12 +29,12 @@ use sid_player::patch::{Patch, PatchSynth};
 const SETTLE_FRAMES: u32 = 25;
 
 /// The tune's instruments, most used first, each with the number of notes that used it.
-pub fn extract(path: &str, subsong: u32) -> Result<Vec<(Patch, usize)>, String> {
+pub fn extract(path: &str, subsong: u32) -> Result<sid_params::tune::Instruments, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
     sid_params::tune::extract(&bytes, subsong)
 }
 
-pub use sid_params::tune::{to_knobs, to_program, Knobs};
+pub use sid_params::tune::Knobs;
 
 /// One extracted patch on a chip, played from a set of held keys, a frame at a time.
 pub struct TunePlayer {

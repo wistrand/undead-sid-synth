@@ -12,7 +12,8 @@ publish = false
 editor = ["dep:sid-editor"]
 # Instruments extracted from a .sid file as knob patches. Links the tune player and its
 # 6502 core from the sibling checkout: own code, no external crate.
-tune = ["dep:sid-player"]
+# sid-core by name too: the export renders a tune's sampled sound with it.
+tune = ["dep:sid-player", "dep:sid-core"]
 
 # No external crate. Shared by the plugin, the standalone player and the web build.
 [dependencies]
@@ -20,3 +21,4 @@ tune = ["dep:sid-player"]
 sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }
 sid-editor = { path = "../sid-editor", default-features = false, optional = true }
 sid-player = { path = "../../../undead-sid/crates/sid-player", optional = true }
+sid-core = { path = "../../../undead-sid/crates/sid-core", optional = true }

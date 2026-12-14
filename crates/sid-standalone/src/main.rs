@@ -88,6 +88,15 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
 ///   --silent         start no audio player; everything else runs
 ///   --title TEXT     the window title, to tell two windows apart
 ///   --drop FILE      load a .sid file as if it had been dropped on the panel
+/// Export, no window (agent_docs/plan-song-export.md):
+///   --export OUT.zip write the --sid tune's notes (song.mid), instruments (song.sidpatch)
+///                    and a description as one archive, and stop. Never overwrites.
+///   --seconds S      how much of the tune to export (60 if not given)
+///   --reference      add the tune's own sound to the archive (reference.wav)
+///   --samples        add the tune's sampled sound alone (samples.wav), if it plays any
+///                    through the volume register
+///   --reaper         add a REAPER project to the archive (song.rpp): a track per
+///                    instrument with its notes and the plugin holding the instrument
 /// Spike, see tune.rs:
 ///   --sid FILE       list this tune's instruments in the patch selector, each played by
 ///                    its register program on top of its knob values; --patch N picks one
@@ -110,10 +119,15 @@ struct Options {
     list: bool,
     knobs: bool,
     wav: Option<String>,
+    export: Option<String>,
+    seconds: f64,
+    reference: bool,
+    reaper: bool,
+    samples: bool,
 }
 
 fn options() -> Options {
-    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None };
+    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, reaper: false, samples: false };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -128,8 +142,14 @@ fn options() -> Options {
             "--list" => options.list = true,
             "--knobs" => options.knobs = true,
             "--wav" => options.wav = arguments.next(),
+            "--export" => options.export = arguments.next(),
+            // An unreadable number is refused by the export, not replaced by a default.
+            "--seconds" => options.seconds = arguments.next().and_then(|n| n.parse().ok()).unwrap_or(f64::NAN),
+            "--reference" => options.reference = true,
+            "--reaper" => options.reaper = true,
+            "--samples" => options.samples = true,
             other => {
-                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT, --drop FILE, --sid FILE, --subsong N, --model 8580, --list, --knobs, --wav FILE");
+                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT, --drop FILE, --sid FILE, --subsong N, --model 8580, --list, --knobs, --wav FILE, --export OUT.zip, --seconds S, --reference, --reaper, --samples");
                 std::process::exit(2);
             }
         }
@@ -159,7 +179,12 @@ fn tune_mode(options: &mut Options) -> Option<Tune> {
         eprintln!("undead-sid: {error}");
         std::process::exit(1);
     };
-    let ranked = tune::extract(&path, options.subsong).unwrap_or_else(|error| fail(error));
+    let found = tune::extract(&path, options.subsong).unwrap_or_else(|error| fail(error));
+    let ranked = &found.patches;
+    if found.frame_cycles as u64 != sid_player::PAL_FRAME_CYCLES {
+        // The reference synth of --wav steps once a frame whatever the tune did.
+        println!("the tune's player is called every {} cycles, not once a frame", found.frame_cycles);
+    }
     let chosen = options.patch.min(ranked.len() - 1);
     for (index, (patch, notes)) in ranked.iter().enumerate() {
         println!("{} {index}: {} ({notes} notes)", if index == chosen { ">" } else { " " }, patch.to_line());
@@ -168,8 +193,8 @@ fn tune_mode(options: &mut Options) -> Option<Tune> {
         std::process::exit(0);
     }
     options.title = format!("{}: {}{}", options.title, ranked[chosen].0.name, if options.knobs { " as knobs" } else { " as program" });
-    let converted: Vec<tune::Knobs> = ranked.iter().map(|(patch, _)| tune::to_knobs(patch)).collect();
-    let programs: Vec<(sid_instrument::Program, Vec<String>)> = ranked.iter().map(|(patch, _)| tune::to_program(patch)).collect();
+    let converted: Vec<tune::Knobs> = (0..ranked.len()).map(|index| found.knobs(index)).collect();
+    let programs: Vec<(sid_instrument::Program, Vec<String>)> = (0..ranked.len()).map(|index| found.program(index)).collect();
     for lost in &programs[chosen.min(programs.len() - 1)].1 {
         println!("  not in the program: {lost}");
     }
@@ -189,7 +214,7 @@ fn tune_mode(options: &mut Options) -> Option<Tune> {
     if let Some(index) = params::index_of(params::MODEL) {
         plain[index] = options.model_8580 as i32;
     }
-    let player = tune::TunePlayer::new(ranked.into_iter().map(|(patch, _)| patch).collect(), chosen, model, RATE);
+    let player = tune::TunePlayer::new(ranked.iter().map(|(patch, _)| patch.clone()).collect(), chosen, model, RATE);
     if let Some(wav) = &options.wav {
         let program = tune::render_program(player, &options.hold);
         let converted = tune::render_knobs(&plain, None, &options.hold, RATE);
@@ -218,8 +243,57 @@ fn tune_mode(options: &mut Options) -> Option<Tune> {
     Some(Tune { names, knobs: converted.into_iter().map(|knobs| knobs.plain).collect(), programs: programs.into_iter().map(|(program, _)| program).collect(), with_programs: !options.knobs, chosen })
 }
 
+/// --export: writes the package and ends the program.
+fn export(options: &Options, out: &str) -> ! {
+    let fail = |error: String| -> ! {
+        eprintln!("undead-sid: {error}");
+        std::process::exit(1);
+    };
+    let Some(path) = &options.sid else { fail("--export needs --sid FILE".to_string()) };
+    let bytes = std::fs::read(path).unwrap_or_else(|error| fail(format!("{path}: {error}")));
+    let package = sid_params::export::export(&bytes, options.subsong, options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
+    let archive = package.zip().unwrap_or_else(|error| fail(format!("could not pack the files: {error:?}")));
+    // create_new: an existing file is left as it is, whatever it is.
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(out).and_then(|mut file| file.write_all(&archive));
+    if let Err(error) = written {
+        // Half an archive is worse than none. Only what this run created is removed:
+        // a file that was already there made the open fail, and is not ours.
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            let _ = std::fs::remove_file(out);
+        }
+        fail(format!("{out}: {error}"));
+    }
+    println!("{} notes, {} instruments, {:.1} s", package.notes, package.patches, package.seconds);
+    for (index, track) in package.tracks.iter().enumerate() {
+        println!("  track {:>2}: {:<16} {:>5} notes", index + 1, track.name, track.notes);
+    }
+    if package.left_out > 0 {
+        println!("{} notes have no pitch MIDI can name and are not in song.mid", package.left_out);
+    }
+    if package.unclassified > 0 {
+        println!("{} notes have no instrument and are on the last track", package.unclassified);
+    }
+    match package.sample_frames {
+        Some(0) => println!("the tune plays no samples through the volume register: no samples.wav"),
+        Some(frames) => println!("samples.wav: samples in {frames} frames ({:.1} s)", frames as f64 / 50.0),
+        None => {}
+    }
+    if let Some(reason) = &package.reference_stopped {
+        println!("reference.wav is short: the tune's code stopped ({reason})");
+    }
+    if package.reference_gain < 1.0 {
+        println!("reference.wav was scaled by {:.3} so that it does not clip", package.reference_gain);
+    }
+    println!("wrote {out} ({} bytes): {}", archive.len(), package.files.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "));
+    println!("It is derived from the tune. Mind whose tune it is before you share it.");
+    std::process::exit(0);
+}
+
 fn main() {
     let mut options = options();
+    if let Some(out) = options.export.clone() {
+        export(&options, &out);
+    }
     let tune = tune_mode(&mut options);
     let mut player = None;
     let sink: Box<dyn Write + Send> = if options.silent {

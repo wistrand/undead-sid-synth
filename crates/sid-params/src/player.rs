@@ -8,6 +8,23 @@ use crate::params::{self, Settings};
 /// "No note" in [Player::notes].
 pub const NO_NOTE: u8 = 255;
 
+/// Starts a note. With `legato`, a note played while exactly one other note is held is
+/// tied to that note: the voice moves to the new pitch with no new attack, and the
+/// first note's note-off, when it comes, does nothing. With no note or with two held it
+/// is an ordinary note: an overlap alone cannot tell a line from a chord, so a chord
+/// has to be played with legato off. No allocation.
+pub fn note_on(instrument: &mut Instrument, note: u8, legato: bool) {
+    if legato {
+        let mut others = (0..sid_instrument::VOICES).filter_map(|voice| instrument.held_note(voice)).filter(|held| *held != note);
+        if let (Some(from), None) = (others.next(), others.next()) {
+            // Still an ordinary note if this one is already held.
+            instrument.note_on_tied(note, from);
+            return;
+        }
+    }
+    instrument.note_on(note);
+}
+
 pub struct Player {
     settings: Settings,
     dirty: bool,
@@ -52,7 +69,7 @@ impl Player {
                 changed &= changed - 1;
                 let note = (word * 64 + bit as usize) as u8;
                 if *now >> bit & 1 == 1 {
-                    self.instrument.note_on(note);
+                    note_on(&mut self.instrument, note, self.settings.legato);
                 } else {
                     self.instrument.note_off(note);
                 }
@@ -81,5 +98,55 @@ impl Player {
     /// The note each voice holds, or [NO_NOTE].
     pub fn notes(&self) -> [u8; 3] {
         std::array::from_fn(|voice| self.instrument.held_note(voice).unwrap_or(NO_NOTE))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(notes: &[u8]) -> [u64; 2] {
+        let mut keys = [0u64; 2];
+        for note in notes {
+            keys[*note as usize / 64] |= 1 << (*note % 64);
+        }
+        keys
+    }
+
+    fn held(player: &Player) -> Vec<u8> {
+        let mut notes: Vec<u8> = player.notes().into_iter().filter(|note| *note != NO_NOTE).collect();
+        notes.sort();
+        notes
+    }
+
+    #[test]
+    fn legato_ties_a_note_to_the_one_note_held() {
+        let legato = params::index_of(params::LEGATO).unwrap();
+        let mut out = [0.0f32; 512];
+        // Off: two keys are two voices.
+        let mut player = Player::new(44_100);
+        player.set_keys(keys(&[60]));
+        player.set_keys(keys(&[60, 64]));
+        assert_eq!(held(&player), [60, 64]);
+        // On: the second key takes the first one's voice, and the first key's release
+        // does not end it.
+        let mut player = Player::new(44_100);
+        player.set_value(legato, 1.0);
+        player.render(&mut out);
+        player.set_keys(keys(&[60]));
+        player.set_keys(keys(&[60, 64]));
+        assert_eq!(held(&player), [64]);
+        player.set_keys(keys(&[64]));
+        assert_eq!(held(&player), [64]);
+        // With no note held, and with two, a note is a note of its own.
+        player.set_keys(keys(&[]));
+        player.set_keys(keys(&[48]));
+        assert_eq!(held(&player), [48]);
+        let mut player = Player::new(44_100);
+        player.set_keys(keys(&[60]));
+        player.set_keys(keys(&[60, 64]));
+        player.set_value(legato, 1.0);
+        player.set_keys(keys(&[60, 64, 67]));
+        assert_eq!(held(&player), [60, 64, 67]);
     }
 }

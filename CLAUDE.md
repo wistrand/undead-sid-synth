@@ -11,9 +11,10 @@ stay in `undead-sid` and are used as a pinned git dependency.
 Status: milestones 1 to 4 in progress, tested only in REAPER on Linux x64. `sid-vst3`
 plays the chip through `sid-instrument` with host parameters and saves its settings in the
 project. The editor has every control, a live monitor, a keyboard, factory patches and a
-resizable window. A dropped `.sid` file gives its instruments as patches, each with a
-register program that the project saves. It needs the sibling checkout at `../undead-sid` to build (temporary
-path dependency, see the plan).
+resizable window. A dropped `.sid` file or `.sidpatch` bank gives its instruments as
+patches, each with a register program that the project saves. The standalone and the web
+page export a tune as MIDI plus its instruments. It needs the sibling checkout at
+`../undead-sid` to build (temporary path dependency, see the plan).
 
 ```
 DAW host -> sid-vst3 (events, automation, state) -> sid-instrument (notes to register writes)
@@ -28,18 +29,18 @@ a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a re
 
 ## Layout
 
-| Path                       | Role                                                                                                                                                    |
-|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `agent_docs/`              | the plan, the dependency record and the gotchas (linked below)                                                                                          |
-| `crates/sid-vst3/`         | the plugin module: factory, processor, controller, parameters                                                                                           |
-| `crates/sid-draw/`         | software drawing into a caller-owned pixel buffer, bitmap font                                                                                          |
-| `crates/sid-params/`       | parameter table, factory patches, `Player`, `tune` (a `.sid` file's instruments as patches), `program` (program bytes and the slot to the audio thread) |
-| `crates/sid-editor/`       | the panel, its input logic (`ui.rs`: drag, keys, file drop, program switch) and, behind feature `window`, its window                                    |
-| `crates/sid-web/`          | the `ui_*` and `synth_*` wasm exports for the web page                                                                                                  |
-| `crates/sid-standalone/`   | `undead-sid`: the editor as its own program (Linux, piped audio), and the tune-patch check tool                                                         |
-| `scripts/`                 | user-run packaging per platform and the dependency listing                                                                                              |
-| `docs/INSTALL.md`          | the user install guide shipped in every archive                                                                                                         |
-| `docs/` (the rest)         | the project web page with the live panel; `undead_sid.wasm` is a committed build product                                                                |
+| Path                               | Role                                                                                                                                                                                                                                                                                                                                |
+|------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `agent_docs/`                      | the plan, the dependency record and the gotchas (linked below)                                                                                                                                                                                                                                                                      |
+| `crates/sid-vst3/`                 | the plugin module: factory, processor, controller, parameters                                                                                                                                                                                                                                                                       |
+| `crates/sid-draw/`                 | software drawing into a caller-owned pixel buffer, bitmap font                                                                                                                                                                                                                                                                      |
+| `crates/sid-params/`               | parameter table, factory patches, `Player`, `tune` (a `.sid` file's or a `.sidpatch` bank's instruments as patches), `program` (program bytes and the slot to the audio thread), `zip` (an uncompressed archive writer), `export` (a tune as MIDI, bank and description in one archive), `reaper` (that export as a REAPER project) |
+| `crates/sid-editor/`               | the panel, its input logic (`ui.rs`: drag, keys, file drop, program switch) and, behind feature `window`, its window                                                                                                                                                                                                                |
+| `crates/sid-web/`                  | the `ui_*`, `synth_*` and `export_*` wasm exports for the web page                                                                                                                                                                                                                                                                  |
+| `crates/sid-standalone/`           | `undead-sid`: the editor as its own program (Linux, piped audio), the tune-patch check tool and `--export`                                                                                                                                                                                                                          |
+| `scripts/`                         | user-run packaging per platform and the dependency listing                                                                                                                                                                                                                                                                          |
+| `docs/INSTALL.md`                  | the user install guide shipped in every archive                                                                                                                                                                                                                                                                                     |
+| `docs/` (the rest)                 | the project web page with the live panel; `undead_sid.wasm` is a committed build product                                                                                                                                                                                                                                            |
 
 ## Commands
 
@@ -49,6 +50,7 @@ The packaging and listing scripts are user-run.
 cargo build --release -p sid-vst3                        # with the editor (feature gui, default)
 cargo build --release -p sid-vst3 --no-default-features  # host-generic controls only
 cargo run --release -p sid-standalone                    # the standalone player (Linux)
+cargo run --release -p sid-standalone -- --export OUT.zip --sid TUNE.sid   # a tune as MIDI plus instruments (--reaper adds a REAPER project, --samples its sampled sound); never commit the result
 scripts/package-linux.sh                                 # dist/UndeadSID-Linux-x64.tar.gz
 scripts/package-macos.sh                                 # on macOS, universal, ad-hoc signed
 scripts/package-windows.ps1                              # on Windows x64
@@ -59,14 +61,15 @@ scripts/dep-review.sh [--editor]                         # crates and licenses p
 ## Docs
 
 - [agent_docs/plan.md](agent_docs/plan.md): architecture, editor design, the five milestones and their pass criteria. Read "Licensing" before adding any dependency and "Open questions" before starting a milestone.
-- [agent_docs/architecture-tune-patches.md](agent_docs/architecture-tune-patches.md): how a dropped tune becomes patches, how a register program reaches the chip, what the project saves. Read before touching `sid_params::tune`, `sid_params::program`, the `PROG` state section or the PROGRAM switch.
+- [agent_docs/architecture-tune-patches.md](agent_docs/architecture-tune-patches.md): how a dropped tune or patch bank becomes patches, what a register program is and how it reaches the chip, what the project saves. Read before touching `sid_params::tune`, `sid_params::program`, the `PROG` state section or the PROGRAM switch.
+- [agent_docs/plan-song-export.md](agent_docs/plan-song-export.md): exporting a tune as MIDI plus its instruments, the plugin's part: bank loading, the package, the standalone's `--export`, the page's export button and the optional REAPER project are built; the DAW workflow and program change are not. The song and MIDI layout are owned by `undead-sid`'s plan of the same name.
 - [agent_docs/dependencies.md](agent_docs/dependencies.md): every linked crate with version, license and cost. Update it with any `Cargo.toml` or `Cargo.lock` change.
 - [agent_docs/gotchas.md](agent_docs/gotchas.md): licensing, dependency and VST3 module traps. Skim before touching `Cargo.toml` or the entry points.
 
 ## Related repositories
 
-| Repository   | Provides                                                            | Entry point     |
-|--------------|---------------------------------------------------------------------|-----------------|
+| Repository   | Provides                                                             | Entry point     |
+|--------------|----------------------------------------------------------------------|-----------------|
 | `undead-sid` | `sid-core` (chip), `sid-player` (tunes, extractor), `sid-instrument` | its `CLAUDE.md` |
 
 `undead-sid` owns the clean-room rules, the chip's determinism rule, and the `SidRunner`

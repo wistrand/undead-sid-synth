@@ -23,6 +23,8 @@ account, no sample packs, no internet connection.
 - Pitch bend
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
   can edit, or as the frame-by-frame register program the tune used
+- Export a tune as a MIDI file plus its instruments, from the web page or the standalone
+  program, to open in a DAW with one UndeadSID per track
 - 6581 or 8580, selectable
 - Its own pixel-art interface, and a build without it for hosts that show their own controls
 
@@ -30,7 +32,8 @@ account, no sample packs, no internet connection.
 
 UndeadSID includes no tunes and no patches made from tunes. Patches made by dropping a
 `.sid` file are derived from that tune and are saved with your DAW project. If the tune is
-someone else's work, sharing the project shares data derived from it. See "Tunes you drop
+someone else's work, sharing the project shares data derived from it. The same goes for
+an archive exported from a tune. See "Tunes you drop
 on the panel" in [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Web page

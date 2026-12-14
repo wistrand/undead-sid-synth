@@ -19,6 +19,10 @@ pub const BEND_RANGE: u32 = 20;
 /// The pitch wheel, as a parameter: VST3 delivers it through `IMidiMapping`
 /// (`controller.rs`). It is not part of a sound: saved states never restore it.
 pub const PITCH_BEND: u32 = 21;
+/// A note played while exactly one other is held moves that voice to the new pitch
+/// with no new attack ([crate::player::note_on]). Off, every note starts anew. How notes
+/// are played, not part of a sound: a patch leaves it alone.
+pub const LEGATO: u32 = 22;
 pub const VIBRATO_RATE: u32 = 30;
 pub const VIBRATO_DEPTH: u32 = 31;
 pub const VIBRATO_DELAY: u32 = 32;
@@ -114,7 +118,7 @@ macro_rules! voice {
     };
 }
 
-const GLOBAL_COUNT: usize = 16;
+const GLOBAL_COUNT: usize = 17;
 const VOICE_COUNT: usize = 8;
 
 const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
@@ -135,6 +139,7 @@ const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     number(SWEEP_DEPTH, "Pulse Sweep Depth", "PWM Depth", "", 0, 15, 0),
     ParamDef { id: ARP, title: "Arpeggio", short: "Arp", units: "", min: 0, max: 6, default: 0, kind: Kind::Choice(ARPS) },
     number(ARP_SPEED, "Arpeggio Speed", "Arp Speed", "ticks", 1, 16, 2),
+    toggle(LEGATO, "Legato", "Legato"),
 ];
 const VOICE_1: [ParamDef; VOICE_COUNT] = voice!("1", 0);
 const VOICE_2: [ParamDef; VOICE_COUNT] = voice!("2", 1);
@@ -217,6 +222,8 @@ pub struct Settings {
     pub patch: Patch,
     /// Pitch wheel position, -8192..=8191.
     pub bend: i32,
+    /// Whether a note played over one held note is tied to it.
+    pub legato: bool,
 }
 
 impl Settings {
@@ -226,7 +233,7 @@ impl Settings {
     }
 
     pub fn from_plain(plain: &[i32; COUNT]) -> Settings {
-        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0 };
+        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0, legato: false };
         for (index, value) in plain.iter().enumerate() {
             settings.set_plain(index, *value);
         }
@@ -262,6 +269,7 @@ impl Settings {
             BAND_PASS => self.patch.band_pass = plain != 0,
             HIGH_PASS => self.patch.high_pass = plain != 0,
             BEND_RANGE => self.patch.bend_range = plain as u8,
+            LEGATO => self.legato = plain != 0,
             PITCH_BEND => self.bend = plain,
             VIBRATO_RATE => self.patch.modulation.vibrato_rate = plain as u8,
             VIBRATO_DEPTH => self.patch.modulation.vibrato_depth = plain as u8,

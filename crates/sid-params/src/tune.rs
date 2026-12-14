@@ -10,8 +10,8 @@
 //!
 //! Not for the audio thread: extraction runs the tune's 6502 code and allocates.
 
-use sid_instrument::{PitchProgram, Program, PulseProgram, PROGRAM_ARP_STEPS, PROGRAM_WAVE_STEPS};
-use sid_player::patch::{FilterProg, Patch, PitchProg, PulseProg};
+use sid_instrument::{PitchProgram, Program, PulseProgram, PROGRAM_ARP_STEPS, PROGRAM_PITCH_STEPS, PROGRAM_SPEED_ONE, PROGRAM_WAVE_STEPS};
+use sid_player::patch::{FilterProg, Patch, PitchProg, PitchStep, PulseProg, TableEnd};
 
 use crate::params::{self, COUNT};
 
@@ -20,11 +20,40 @@ const EXTRACT_SECONDS: f64 = 60.0;
 const MAX_PATCHES: usize = 9;
 
 /// Parameters a patch from a tune leaves alone, as the factory patches do.
-pub const NOT_IN_A_PATCH: [u32; 4] = [params::MODEL, params::LEVEL, params::BEND_RANGE, params::PITCH_BEND];
+pub const NOT_IN_A_PATCH: [u32; 5] = [params::MODEL, params::LEVEL, params::BEND_RANGE, params::PITCH_BEND, params::LEGATO];
 
-/// The instruments of a `.sid` file's subsong (0 is the first), most used first, each
-/// with the number of notes that used it.
-pub fn extract(bytes: &[u8], subsong: u32) -> Result<Vec<(Patch, usize)>, String> {
+/// Instruments as a tune had them, and how often the tune called its player: what one
+/// step of their programs lasts.
+pub struct Instruments {
+    /// Most used first, each with the number of notes that used it (0 from a bank).
+    pub patches: Vec<(Patch, usize)>,
+    /// Chip cycles between two calls of the tune's player. A PAL frame for most tunes.
+    pub frame_cycles: u32,
+}
+
+impl Instruments {
+    /// Patch `index` as the instrument's register program, at the tune's own speed.
+    pub fn program(&self, index: usize) -> (Program, Vec<String>) {
+        to_program(&self.patches[index].0, self.frame_cycles)
+    }
+
+    /// Patch `index` as knob values. The knobs' modulation steps once a frame, so a patch
+    /// of a tune that stepped more often is re-timed first ([at_frame_rate]).
+    pub fn knobs(&self, index: usize) -> Knobs {
+        to_knobs(&at_frame_rate(&self.patches[index].0, self.frame_cycles))
+    }
+}
+
+/// [Program::speed] for a tune that calls its player every `frame_cycles` chip cycles:
+/// program ticks for each of the instrument's 50 ticks a second, in 1/256.
+pub fn program_speed(frame_cycles: u32) -> u16 {
+    let speed = (sid_player::PAL_FRAME_CYCLES as f64 * PROGRAM_SPEED_ONE as f64 / frame_cycles.max(1) as f64).round();
+    // What the instrument reads: 1/16 to 16.
+    speed.clamp(PROGRAM_SPEED_ONE as f64 / 16.0, PROGRAM_SPEED_ONE as f64 * 16.0) as u16
+}
+
+/// The instruments of a `.sid` file's subsong (0 is the first).
+pub fn extract(bytes: &[u8], subsong: u32) -> Result<Instruments, String> {
     let mut extraction = Extraction::new(bytes, subsong)?;
     while extraction.step() < 1.0 {}
     extraction.finish()
@@ -48,13 +77,289 @@ impl Extraction {
         self.0.step(FRAMES_PER_STEP)
     }
 
-    pub fn finish(self) -> Result<Vec<(Patch, usize)>, String> {
-        let ranked = self.0.finish()?;
+    /// The instruments as the tune had them, with the tune's call rate.
+    pub fn finish(self) -> Result<Instruments, String> {
+        // The song, not the plain list: only the song says how often the player ran.
+        let song = self.0.finish_song()?;
+        let ranked: Vec<(Patch, usize)> = song
+            .patches
+            .iter()
+            .enumerate()
+            .take(MAX_PATCHES)
+            .map(|(index, patch)| (patch.clone(), song.notes.iter().filter(|note| note.patch == Some(index)).count()))
+            .collect();
         if ranked.is_empty() {
             return Err(format!("no instrument found in the first {EXTRACT_SECONDS} s"));
         }
-        Ok(ranked)
+        Ok(Instruments { patches: ranked, frame_cycles: song.frame_cycles })
     }
+}
+
+/// How many times a frame a tune calls its player, given the cycles between two calls:
+/// 1 for most tunes, 2 or 4 for a "multispeed" one. 1 also for a call rate that is not
+/// a whole number of calls a frame (a tune on a timer of its own), which is played as
+/// it is: its programs then run up to a few percent off, or, for a tune slower than the
+/// frame, faster than it did.
+pub fn calls_per_frame(frame_cycles: u32) -> u32 {
+    let ratio = sid_player::PAL_FRAME_CYCLES as f64 / frame_cycles.max(1) as f64;
+    let whole = ratio.round();
+    if (2.0..=16.0).contains(&whole) && (ratio - whole).abs() < 0.05 * whole {
+        whole as u32
+    } else {
+        1
+    }
+}
+
+/// The longest program, in frames, that re-timing looks at: five seconds.
+const RETIME_FRAMES: usize = 250;
+
+/// A patch whose programs step every `frame_cycles` chip cycles, as one whose programs
+/// step once a PAL frame. For knob mode, whose modulation steps 50 times a second
+/// whatever the tune did; a register program keeps the tune's own steps and plays them
+/// at [program_speed].
+///
+/// A tune that calls its player several times a frame has programs that move that many
+/// times faster than a frame. Played a step a frame they would run that many times too
+/// slowly. Every program is therefore sampled at the frame's rate: the instrument plays
+/// what the tune's voice was doing at each frame's start and misses what happened in
+/// between (a one-call noise click after the first, an arpeggio faster than the frame).
+/// Rates per step are multiplied instead, which loses nothing.
+pub fn at_frame_rate(patch: &Patch, frame_cycles: u32) -> Patch {
+    let calls = calls_per_frame(frame_cycles) as usize;
+    if calls == 1 {
+        // A tune on a timer of its own: not a whole number of calls a frame.
+        let ratio = sid_player::PAL_FRAME_CYCLES as f64 / frame_cycles.max(1) as f64;
+        return if (ratio - 1.0).abs() > 0.02 && (1.0 / 16.0..=16.0).contains(&ratio) { at_ratio(patch, ratio) } else { patch.clone() };
+    }
+    let mut out = patch.clone();
+
+    // Waveform steps: the control byte in force at the start of each frame.
+    let fast: Vec<u8> = patch.wave.iter().flat_map(|(control, frames)| std::iter::repeat(*control).take((*frames).max(1) as usize)).take(RETIME_FRAMES * calls).collect();
+    let mut wave: Vec<(u8, u8)> = Vec::new();
+    for control in fast.iter().step_by(calls) {
+        match wave.last_mut() {
+            Some((last, frames)) if *last == *control && *frames < u8::MAX => *frames += 1,
+            _ => wave.push((*control, 1)),
+        }
+    }
+    // The last step sustains: it is the tune's last, whether or not a frame began on it.
+    if let (Some(last), Some(end)) = (wave.last().copied(), patch.wave.last().copied()) {
+        if last.0 != end.0 {
+            wave.push((end.0, 1));
+        }
+    }
+    if !wave.is_empty() {
+        out.wave = wave;
+    }
+
+    let faster = |delta: i16| (delta as i32 * calls as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+    out.pulse = match patch.pulse {
+        PulseProg::Sweep { start, delta } => PulseProg::Sweep { start, delta: faster(delta) },
+        PulseProg::Pwm { lo, hi, delta } => PulseProg::Pwm { lo, hi, delta: faster(delta) },
+        ref other => other.clone(),
+    };
+
+    out.pitch = match &patch.pitch {
+        PitchProg::Steady => PitchProg::Steady,
+        PitchProg::Drum { total_st, per_frame_st } => PitchProg::Drum { total_st: *total_st, per_frame_st: per_frame_st * calls as f32 },
+        PitchProg::Vib { depth_st, period_frames } => PitchProg::Vib { depth_st: *depth_st, period_frames: (period_frames / calls as f32).max(1.0) },
+        PitchProg::Arp { offsets, frames_per_step } => {
+            // As a table, so that a step shorter than a frame is sampled, not stretched.
+            let steps: Vec<PitchStep> = offsets.iter().flat_map(|offset| std::iter::repeat(PitchStep::Rel(*offset as i16 * 100)).take((*frames_per_step).max(1) as usize)).collect();
+            retimed_table(&steps, TableEnd::Loop(0), calls)
+        }
+        PitchProg::Table { steps, end } => retimed_table(steps, *end, calls),
+    };
+    out
+}
+
+/// [at_frame_rate] for a tune that calls its player `ratio` times a frame, `ratio` not
+/// being a whole number: the same sampling, but a frame begins on a different part of a
+/// step each time, so a loop is given the nearest whole number of frames and drifts
+/// against the tune's. Good enough for the knobs, which is all that uses it.
+fn at_ratio(patch: &Patch, ratio: f64) -> Patch {
+    let mut out = patch.clone();
+    let fast: Vec<u8> = patch.wave.iter().flat_map(|(control, frames)| std::iter::repeat(*control).take((*frames).max(1) as usize)).take((RETIME_FRAMES as f64 * ratio) as usize + 1).collect();
+    let mut wave: Vec<(u8, u8)> = Vec::new();
+    for control in (0..RETIME_FRAMES).map_while(|frame| fast.get((frame as f64 * ratio) as usize)) {
+        match wave.last_mut() {
+            Some((last, frames)) if *last == *control && *frames < u8::MAX => *frames += 1,
+            _ => wave.push((*control, 1)),
+        }
+    }
+    if let (Some(last), Some(end)) = (wave.last().copied(), patch.wave.last().copied()) {
+        if last.0 != end.0 {
+            wave.push((end.0, 1));
+        }
+    }
+    if !wave.is_empty() {
+        out.wave = wave;
+    }
+    let faster = |delta: i16| (delta as f64 * ratio).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+    out.pulse = match patch.pulse {
+        PulseProg::Sweep { start, delta } => PulseProg::Sweep { start, delta: faster(delta) },
+        PulseProg::Pwm { lo, hi, delta } => PulseProg::Pwm { lo, hi, delta: faster(delta) },
+        ref other => other.clone(),
+    };
+    out.pitch = match &patch.pitch {
+        PitchProg::Steady => PitchProg::Steady,
+        PitchProg::Drum { total_st, per_frame_st } => PitchProg::Drum { total_st: *total_st, per_frame_st: per_frame_st * ratio as f32 },
+        PitchProg::Vib { depth_st, period_frames } => PitchProg::Vib { depth_st: *depth_st, period_frames: (period_frames / ratio as f32).max(1.0) },
+        PitchProg::Arp { offsets, frames_per_step } => {
+            let steps: Vec<PitchStep> = offsets.iter().flat_map(|offset| std::iter::repeat(PitchStep::Rel(*offset as i16 * 100)).take((*frames_per_step).max(1) as usize)).collect();
+            resampled_table(&steps, TableEnd::Loop(0), ratio)
+        }
+        PitchProg::Table { steps, end } => resampled_table(steps, *end, ratio),
+    };
+    out
+}
+
+/// A pitch table sampled every `ratio` steps, `ratio` not being a whole number.
+fn resampled_table(steps: &[PitchStep], end: TableEnd, ratio: f64) -> PitchProg {
+    let len = steps.len();
+    if len == 0 {
+        return PitchProg::Steady;
+    }
+    // The steps on which a frame begins, before step `until`.
+    let sampled = |until: usize| (0..RETIME_FRAMES).map(|frame| (frame as f64 * ratio) as usize).take_while(|at| *at < until).collect::<Vec<usize>>();
+    let ended = |mut at: Vec<usize>| {
+        // The table stays on, or slides from, its last step: that step must be there.
+        if at.last() != Some(&(len - 1)) {
+            at.push(len - 1);
+        }
+        at.into_iter().map(|at| steps[at]).collect::<Vec<PitchStep>>()
+    };
+    match end {
+        TableEnd::Loop(from) if from < len => {
+            let mut out: Vec<PitchStep> = sampled(from).into_iter().map(|at| steps[at]).collect();
+            let back = out.len();
+            let frames = (((len - from) as f64 / ratio).round() as usize).clamp(1, RETIME_FRAMES);
+            out.extend((0..frames).map(|frame| steps[from + ((frame as f64 * ratio) as usize).min(len - from - 1)]));
+            PitchProg::Table { steps: out, end: TableEnd::Loop(back) }
+        }
+        TableEnd::Slide { step, frames } => {
+            let step = (step as f64 * ratio).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+            let frames = if frames == 0 { 0 } else { ((frames as f64 / ratio).ceil() as u16).max(1) };
+            PitchProg::Table { steps: ended(sampled(len)), end: TableEnd::Slide { step, frames } }
+        }
+        _ => PitchProg::Table { steps: ended(sampled(len)), end: TableEnd::Hold },
+    }
+}
+
+/// A pitch table sampled every `calls` steps.
+fn retimed_table(steps: &[PitchStep], end: TableEnd, calls: usize) -> PitchProg {
+    let len = steps.len();
+    if len == 0 {
+        return PitchProg::Steady;
+    }
+    // The ages, in the tune's own steps, at which a frame begins.
+    let frames_within = |until: usize| (0..until).step_by(calls).map(|age| steps[age]).collect::<Vec<_>>();
+    match end {
+        TableEnd::Loop(from) if from < len => {
+            // Before the loop as it comes; then the loop until a frame begins on a step
+            // it has begun on before, which is where the sampled table loops to.
+            let cycle = len - from;
+            let step_at = |age: usize| steps[if age < len { age } else { from + (age - len) % cycle }];
+            let mut out = Vec::new();
+            let mut seen: Vec<(usize, usize)> = Vec::new();
+            let mut age = 0;
+            loop {
+                if age >= from {
+                    let phase = (age - from) % cycle;
+                    if let Some((_, at)) = seen.iter().find(|(earlier, _)| *earlier == phase) {
+                        return PitchProg::Table { steps: out, end: TableEnd::Loop(*at) };
+                    }
+                    seen.push((phase, out.len()));
+                }
+                if out.len() >= RETIME_FRAMES {
+                    return PitchProg::Table { steps: out, end: TableEnd::Hold };
+                }
+                out.push(step_at(age));
+                age += calls;
+            }
+        }
+        TableEnd::Slide { step, frames } => {
+            let mut out = frames_within(len);
+            // The slide starts from the table's last step, so that step must be there.
+            if (len - 1) % calls != 0 {
+                out.push(steps[len - 1]);
+            }
+            let step = (step as i32 * calls as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            // 0 frames means for as long as the note is held: it stays 0.
+            let frames = if frames == 0 { 0 } else { frames.div_ceil(calls as u16).max(1) };
+            PitchProg::Table { steps: out, end: TableEnd::Slide { step, frames } }
+        }
+        _ => {
+            let mut out = frames_within(len);
+            // The table stays on its last step, whether or not a frame began on it.
+            if (len - 1) % calls != 0 {
+                out.push(steps[len - 1]);
+            }
+            PitchProg::Table { steps: out, end: TableEnd::Hold }
+        }
+    }
+}
+
+/// The most patches taken from a bank, and the most characters of a patch's name shown.
+pub const MAX_BANK_PATCHES: usize = 64;
+pub const NAME_CHARS: usize = 14;
+
+/// The patches of a `.sidpatch` bank (one `patch ...` line each, `#` comments), or None if
+/// the bytes are not one: not text, a line that is not a patch line, or no patch that
+/// parses. The first [MAX_BANK_PATCHES] are taken.
+///
+/// A patch line this build cannot read (a bank from a newer build, say) keeps its place
+/// as a plain patch with `?` after its name: an exported song's track N plays line N, so
+/// dropping the line would shift every instrument after it.
+pub fn bank(bytes: &[u8]) -> Option<Instruments> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (mut patches, mut read) = (Vec::new(), 0);
+    let mut frame_cycles = sid_player::PAL_FRAME_CYCLES as u32;
+    for line in text.lines() {
+        if let Some(cycles) = bank_frame_cycles(line) {
+            frame_cycles = cycles;
+        }
+        let content = line.split('#').next().unwrap_or("").trim();
+        let mut words = content.split_whitespace();
+        match words.next() {
+            None => continue,
+            Some("patch") => {}
+            Some(_) => return None,
+        }
+        // A patch with no waveform step has nothing a program can hold a place for.
+        let patch = match Patch::parse_line(line) {
+            Ok(Some(patch)) if !patch.wave.is_empty() => {
+                read += 1;
+                patch
+            }
+            _ => {
+                let name: String = words.next().unwrap_or("unreadable").chars().filter(char::is_ascii_graphic).take(NAME_CHARS - 1).collect();
+                Patch::parse_line(&format!("patch {name}? 0000 41 - steady -")).ok()??
+            }
+        };
+        if patches.len() < MAX_BANK_PATCHES {
+            patches.push(patch);
+        }
+    }
+    // A bank from a tune that calls its player several times a frame says so.
+    (read > 0).then(|| Instruments { patches: patches.into_iter().map(|patch| (patch, 0)).collect(), frame_cycles })
+}
+
+/// The words a bank's comment uses to say how often its tune called the player
+/// (`undead-sid`'s export_song and [crate::export] write them; see [bank_rate_comment]).
+const RATE_COMMENT: (&str, &str) = ("the tune's player is called every ", " cycles");
+
+/// The comment line a bank carries when its programs do not step once a frame.
+pub fn bank_rate_comment(frame_cycles: u32) -> String {
+    format!("# {}{frame_cycles}{}, not once a frame: the programs below step at that rate", RATE_COMMENT.0, RATE_COMMENT.1)
+}
+
+/// The cycles between two player calls that a bank's comment line states, if it is one.
+fn bank_frame_cycles(line: &str) -> Option<u32> {
+    let comment = line.trim().strip_prefix('#')?;
+    let rest = &comment[comment.find(RATE_COMMENT.0)? + RATE_COMMENT.0.len()..];
+    let digits = &rest[..rest.find(RATE_COMMENT.1)?];
+    digits.parse().ok().filter(|cycles| (1_000..=100_000).contains(cycles))
 }
 
 /// The title in a `.sid` file's header, in printable ASCII; empty if there is none.
@@ -137,20 +442,26 @@ pub fn to_knobs(patch: &Patch) -> Knobs {
             vibrato_rate = ((50.0 / (*period_frames as f64).max(1.0) / 0.8).round() as i32).clamp(1, 15);
             vibrato_depth = ((*depth_st as f64 * 256.0 / 8.0).round() as i32).clamp(1, 15);
         }
-        PitchProg::Arp { offsets, frames_per_step } => {
-            const CHORDS: [(&[i8], i32); 6] = [(&[0, 12], 1), (&[0, 7], 2), (&[0, 4, 7], 3), (&[0, 3, 7], 4), (&[0, 4, 7, 12], 5), (&[0, 3, 7, 12], 6)];
-            arp_speed = (*frames_per_step as i32).clamp(1, 16);
-            match CHORDS.iter().find(|(chord, _)| *chord == offsets.as_slice()) {
-                Some((_, choice)) => arp = *choice,
-                None => {
-                    arp = 3;
-                    lost.push(format!("arpeggio {offsets:?}: not one of the six chords, major used"));
-                }
-            }
-        }
+        PitchProg::Arp { offsets, frames_per_step } => (arp, arp_speed) = arp_knobs(offsets, *frames_per_step, &mut lost),
         PitchProg::Drum { total_st, per_frame_st } => {
             lost.push(format!("drum pitch fall of {total_st} semitones at {per_frame_st} a frame: the note stays at pitch"));
         }
+        // The extractor writes every pitch movement as a table. One that is an arpeggio
+        // is one for the knobs too; anything else has no knob.
+        PitchProg::Table { steps, end } => match table_as_arp(steps, *end) {
+            // One note is no arpeggio: a table that stays within a quarter tone of the
+            // note rounds to that, and is a vibrato or nothing.
+            Some(PitchProgram::Arp { offsets, len, ticks_per_step }) if len > 1 => (arp, arp_speed) = arp_knobs(&offsets[..len as usize], ticks_per_step, &mut lost),
+            _ if steps.iter().all(|step| *step == PitchStep::Rel(0)) => {}
+            _ => match table_as_vibrato(steps, *end) {
+                Some((depth_st, period_frames)) => {
+                    vibrato_rate = ((50.0 / period_frames / 0.8).round() as i32).clamp(1, 15);
+                    vibrato_depth = ((depth_st * 256.0 / 8.0).round() as i32).clamp(1, 15);
+                }
+                // A drum's fall, a slide, a fixed-pitch click: no knob does these.
+                None => lost.push(format!("pitch table of {} steps that is neither an arpeggio nor a vibrato: the note stays at pitch", steps.len())),
+            },
+        },
     }
 
     for voice in 0..3u32 {
@@ -179,10 +490,75 @@ pub fn to_knobs(patch: &Patch) -> Knobs {
     Knobs { plain, lost }
 }
 
+/// The arpeggio knob and its speed for a chord of semitone offsets.
+fn arp_knobs(offsets: &[i8], frames_per_step: u8, lost: &mut Vec<String>) -> (i32, i32) {
+    const CHORDS: [(&[i8], i32); 6] = [(&[0, 12], 1), (&[0, 7], 2), (&[0, 4, 7], 3), (&[0, 3, 7], 4), (&[0, 4, 7, 12], 5), (&[0, 3, 7, 12], 6)];
+    let speed = (frames_per_step as i32).clamp(1, 16);
+    match CHORDS.iter().find(|(chord, _)| *chord == offsets) {
+        Some((_, choice)) => (*choice, speed),
+        None => {
+            lost.push(format!("arpeggio {offsets:?}: not one of the six chords, major used"));
+            (3, speed)
+        }
+    }
+}
+
+/// A table that swings around the note for ever, as the vibrato knobs can: the depth
+/// either side in semitones and the frames one swing takes.
+fn table_as_vibrato(steps: &[PitchStep], end: TableEnd) -> Option<(f64, f64)> {
+    let TableEnd::Loop(from) = end else { return None };
+    let cycle = steps.get(from..)?;
+    if cycle.len() < 3 {
+        return None;
+    }
+    let mut cents = Vec::with_capacity(steps.len());
+    for step in steps {
+        let PitchStep::Rel(value) = *step else { return None };
+        cents.push(value as f64);
+    }
+    let (low, high) = cents[from..].iter().fold((f64::MAX, f64::MIN), |(low, high), value| (low.min(*value), high.max(*value)));
+    let depth = (high - low) / 2.0;
+    // Around the note, not beside it; more than the tuning of a frequency table; less
+    // than a trill of two notes. What is played once before the swing stays within it.
+    let around = (high + low).abs() / 2.0 <= depth.max(1.0);
+    let before = cents[..from].iter().all(|value| (low - depth..=high + depth).contains(value));
+    // A loop may hold several swings: one for each time it rises through its middle.
+    let middle = (high + low) / 2.0;
+    let swings = (0..cycle.len()).filter(|at| cents[from + at] <= middle && cents[from + (at + 1) % cycle.len()] > middle).count().max(1);
+    (around && before && (5.0..=150.0).contains(&depth)).then_some((depth / 100.0, cycle.len() as f64 / swings as f64))
+}
+
+fn table_as_arp(steps: &[PitchStep], end: TableEnd) -> Option<PitchProgram> {
+    if end != TableEnd::Loop(0) || steps.is_empty() {
+        return None;
+    }
+    let mut semitones = Vec::with_capacity(steps.len());
+    for step in steps {
+        let PitchStep::Rel(cents) = *step else { return None };
+        // A tune's frequency table puts its notes some cents off; a slide is further off.
+        let nearest = (cents as f32 / 100.0).round();
+        if (cents as f32 - nearest * 100.0).abs() > 25.0 || nearest.abs() > 127.0 {
+            return None;
+        }
+        semitones.push(nearest as i8);
+    }
+    let run = (1..=semitones.len()).rev().find(|run| semitones.len() % run == 0 && semitones.chunks(*run).all(|chunk| chunk.iter().all(|note| *note == chunk[0])))?;
+    let notes: Vec<i8> = semitones.chunks(run).map(|chunk| chunk[0]).collect();
+    if notes.len() > PROGRAM_ARP_STEPS || run > u8::MAX as usize {
+        return None;
+    }
+    let mut offsets = [0i8; PROGRAM_ARP_STEPS];
+    offsets[..notes.len()].copy_from_slice(&notes);
+    Some(PitchProgram::Arp { offsets, len: notes.len() as u8, ticks_per_step: run as u8 })
+}
+
 /// An extracted patch as the instrument's register program: its waveform steps, pulse
 /// program and pitch program as the tune played them. Used on top of [to_knobs], which
 /// supplies the envelope and filter. Returns what did not fit.
-pub fn to_program(patch: &Patch) -> (Program, Vec<String>) {
+///
+/// `frame_cycles` is how often the tune called its player: the program keeps the tune's
+/// steps and plays them that often ([program_speed]).
+pub fn to_program(patch: &Patch, frame_cycles: u32) -> (Program, Vec<String>) {
     let mut lost = Vec::new();
     let mut wave = [(0x40u8, 1u8); PROGRAM_WAVE_STEPS];
     let steps = patch.wave.len().min(PROGRAM_WAVE_STEPS);
@@ -212,6 +588,122 @@ pub fn to_program(patch: &Patch) -> (Program, Vec<String>) {
         }
         PitchProg::Drum { total_st, per_frame_st } => PitchProgram::Fall { from: (total_st * 256.0).round() as i32, per_tick: (per_frame_st * 256.0).round() as i32 },
         PitchProg::Vib { depth_st, period_frames } => PitchProgram::Vibrato { depth: (depth_st * 256.0).round() as i32, period: (period_frames.round() as u32).max(1) },
+        PitchProg::Table { steps: table, end } => {
+            let mut all = [sid_instrument::PitchStep::Offset(0); PROGRAM_PITCH_STEPS];
+            let len = table.len().clamp(1, PROGRAM_PITCH_STEPS);
+            for (to, from) in all.iter_mut().zip(table) {
+                *to = match *from {
+                    PitchStep::Rel(cents) => sid_instrument::PitchStep::Offset((cents as f64 * 2.56).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16),
+                    PitchStep::Abs(register) => sid_instrument::PitchStep::Register(register),
+                };
+            }
+            let end = match *end {
+                _ if table.len() > PROGRAM_PITCH_STEPS => {
+                    lost.push(format!("pitch table of {} steps: the first {PROGRAM_PITCH_STEPS} are kept", table.len()));
+                    sid_instrument::TableEnd::Hold
+                }
+                TableEnd::Hold => sid_instrument::TableEnd::Hold,
+                TableEnd::Loop(from) => sid_instrument::TableEnd::Loop(from.min(len - 1) as u8),
+                TableEnd::Slide { step, frames } => sid_instrument::TableEnd::Slide { step, ticks: frames },
+            };
+            PitchProgram::Table { steps: all, len: len as u8, end }
+        }
     };
-    (Program { wave, wave_len: steps.max(1) as u8, pulse, pitch }, lost)
+    (Program { wave, wave_len: steps.max(1) as u8, pulse, pitch, speed: program_speed(frame_cycles) }, lost)
+}
+
+#[cfg(test)]
+mod retime_tests {
+    use super::*;
+
+    const HALF: u32 = sid_player::PAL_FRAME_CYCLES as u32 / 2;
+
+    fn patch(line: &str) -> Patch {
+        Patch::parse_line(line).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_tune_called_once_a_frame_is_left_alone() {
+        let p = patch("patch a 0A0A 81,41x3,11 sweep:800:10 arp:0,12@2 -");
+        assert_eq!(at_frame_rate(&p, sid_player::PAL_FRAME_CYCLES as u32), p);
+        // A timer of its own, not a whole number of calls a frame: as it is.
+        assert_eq!(calls_per_frame(15_000), 1);
+        assert_eq!((calls_per_frame(HALF), calls_per_frame(HALF / 2), calls_per_frame(40_000)), (2, 4, 1));
+    }
+
+    #[test]
+    fn programs_called_twice_a_frame_play_at_the_same_speed() {
+        let fast = at_frame_rate(&patch("patch a 0A0A 81x2,41x4,11 sweep:800:10 arp:0,12@2 -"), HALF);
+        assert_eq!(fast.wave, vec![(0x81, 1), (0x41, 2), (0x11, 1)]);
+        assert_eq!(fast.pulse, PulseProg::Sweep { start: 0x800, delta: 20 });
+        assert_eq!(fast.pitch, PitchProg::Table { steps: vec![PitchStep::Rel(0), PitchStep::Rel(1200)], end: TableEnd::Loop(0) });
+    }
+
+    #[test]
+    fn what_falls_between_frames_is_missed_but_the_sustain_is_kept() {
+        // A click one call long after the first call, and a last step no frame begins on.
+        let fast = at_frame_rate(&patch("patch a 0A0A 41,81,41,21 - steady -"), HALF);
+        assert_eq!(fast.wave, vec![(0x41, 2), (0x21, 1)]);
+        // An arpeggio of one call a note, two calls a frame: every other note, looping.
+        let arp = at_frame_rate(&patch("patch a 0A0A 41 - arp:0,4,7@1 -"), HALF);
+        let rel = |semitones: i16| PitchStep::Rel(semitones * 100);
+        assert_eq!(arp.pitch, PitchProg::Table { steps: vec![rel(0), rel(7), rel(4)], end: TableEnd::Loop(0) });
+    }
+
+    #[test]
+    fn a_bank_says_how_often_its_tune_called_the_player() {
+        assert_eq!(bank_frame_cycles(&bank_rate_comment(HALF)), Some(HALF));
+        assert_eq!(bank_frame_cycles("# sidpatch v0: the instruments of a tune"), None);
+        assert_eq!(bank_frame_cycles("patch a 0A0A 41 - steady -"), None);
+        let text = format!("{}\npatch a 0A0A 81x2,41 sweep:800:10 steady -\n", bank_rate_comment(HALF));
+        // The bank's patches are kept as the tune had them; the rate goes with them.
+        let found = bank(text.as_bytes()).unwrap();
+        assert_eq!((found.frame_cycles, found.patches[0].0.pulse.clone()), (HALF, PulseProg::Sweep { start: 0x800, delta: 10 }));
+        // The program plays the tune's steps twice as often; the knobs get them re-timed.
+        assert_eq!(found.program(0).0.speed, 2 * PROGRAM_SPEED_ONE);
+        assert_eq!(found.program(0).0.wave[0], (0x81, 2));
+        assert_eq!(bank(b"patch a 0A0A 41 - steady -").unwrap().program(0).0.speed, PROGRAM_SPEED_ONE);
+    }
+
+    #[test]
+    fn a_rate_that_is_no_whole_number_of_calls_a_frame_is_followed_too() {
+        // Three calls every two frames: a note of three calls lasts two frames.
+        let cycles = sid_player::PAL_FRAME_CYCLES as u32 * 2 / 3;
+        let text = format!("{}\npatch a 0A0A 81x3,41 sweep:800:10 tab:loop:0,0,0,12,12,12 -\n", bank_rate_comment(cycles));
+        let found = bank(text.as_bytes()).unwrap();
+        assert_eq!((calls_per_frame(cycles), found.program(0).0.speed), (1, 384));
+        // The program is the tune's; the knobs get two frames a note and a faster sweep.
+        assert_eq!(found.program(0).0.wave[0], (0x81, 3));
+        let slower = at_frame_rate(&found.patches[0].0, cycles);
+        assert_eq!((slower.wave.clone(), slower.pulse.clone()), (vec![(0x81, 2), (0x41, 1)], PulseProg::Sweep { start: 0x800, delta: 15 }));
+        let knobs = found.knobs(0).plain;
+        assert_eq!((knobs[params::index_of(params::ARP).unwrap()], knobs[params::index_of(params::ARP_SPEED).unwrap()]), (1, 2));
+        // Slower than the frame: every step lasts longer.
+        let slow = at_frame_rate(&patch("patch a 0A0A 41 - tab:hold:12,0 -"), sid_player::PAL_FRAME_CYCLES as u32 * 2);
+        assert_eq!(slow.pitch, PitchProg::Table { steps: vec![PitchStep::Rel(1200), PitchStep::Rel(1200), PitchStep::Rel(0), PitchStep::Rel(0)], end: TableEnd::Hold });
+        // Within two percent of a frame it is a frame.
+        let near = patch("patch a 0A0A 41 sweep:800:10 steady -");
+        assert_eq!(at_frame_rate(&near, sid_player::PAL_FRAME_CYCLES as u32 + 100), near);
+    }
+
+    #[test]
+    fn a_table_becomes_the_knob_that_can_do_it() {
+        let knob = |line: &str, id: u32| to_knobs(&patch(line)).plain[params::index_of(id).unwrap()];
+        // An arpeggio, a vibrato of a fifth of a semitone every eight frames, a drum.
+        assert_eq!(knob("patch a 0A0A 41 - tab:loop:0,0,12,12 -", params::ARP), 1);
+        assert_eq!(knob("patch a 0A0A 41 - tab:loop:0,0,12,12 -", params::ARP_SPEED), 2);
+        let vibrato = "patch a 0A0A 41 - tab:loop:0,0.1,0.2,0.1,0,-0.1,-0.2,-0.1 -";
+        assert_eq!((knob(vibrato, params::VIBRATO_RATE), knob(vibrato, params::VIBRATO_DEPTH), knob(vibrato, params::ARP)), (8, 6, 0));
+        // Two swings in one loop are a vibrato twice as fast.
+        let twice = "patch a 0A0A 41 - tab:loop:0,0.2,0,-0.2,0,0.2,0,-0.2 -";
+        assert_eq!((knob(vibrato, params::VIBRATO_RATE), knob(twice, params::VIBRATO_RATE)), (8, 15));
+        // The same swing an octave of cents smaller is still a vibrato, not a chord.
+        let shallow = "patch a 0A0A 41 - tab:loop:0,0.06,0.12,0.06,0,-0.06,-0.12,-0.06 -";
+        assert_eq!((knob(shallow, params::ARP), knob(shallow, params::VIBRATO_DEPTH) > 0), (0, true));
+        assert_eq!((knob("patch a 0A0A 41 - tab:loop:0,0,0 -", params::ARP), to_knobs(&patch("patch a 0A0A 41 - tab:loop:0,0,0 -")).lost.len()), (0, 0));
+        let drum = "patch a 0A0A 41 - tab:hold:24,12,6,0 -";
+        assert_eq!((knob(drum, params::VIBRATO_DEPTH), knob(drum, params::ARP)), (0, 0));
+        assert!(to_knobs(&patch(drum)).lost.iter().any(|lost| lost.contains("pitch table")));
+        assert_eq!((program_speed(HALF), program_speed(sid_player::PAL_FRAME_CYCLES as u32), program_speed(1), program_speed(u32::MAX)), (512, 256, 4096, 16));
+    }
 }

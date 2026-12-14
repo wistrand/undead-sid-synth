@@ -602,6 +602,7 @@ dependencies = [
 name = "sid-params"
 version = "0.1.0"
 dependencies = [
+ "sid-core",
  "sid-editor",
  "sid-instrument",
  "sid-player",

@@ -42,6 +42,7 @@ pub fn editor_params() -> EditorParams {
         arp: index(params::ARP),
         arp_speed: index(params::ARP_SPEED),
         bend_range: index(params::BEND_RANGE),
+        legato: index(params::LEGATO),
         voices: [voice(0), voice(1), voice(2)],
     };
     let patches = crate::patches::FACTORY
@@ -68,14 +69,49 @@ pub fn editor_params() -> EditorParams {
     }
 }
 
-/// Starts reading a `.sid` file's first subsong for its instruments: each a register
-/// program on top of knob values that come as near as knobs can.
+/// Starts reading a dropped file for instruments, each a register program on top of knob
+/// values that come as near as knobs can. A `.sid` file gives those of its first subsong;
+/// a `.sidpatch` bank gives the patches it lists. Chosen by content, not by file name.
 #[cfg(feature = "tune")]
 fn load_tune(bytes: &[u8]) -> Result<Box<dyn sid_editor::TuneJob>, String> {
-    if !(bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID")) {
-        return Err("NOT A SID FILE".to_string());
+    if bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") {
+        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, 0)?, title: crate::tune::title(bytes) }));
     }
-    Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, 0)?, title: crate::tune::title(bytes) }))
+    match crate::tune::bank(bytes) {
+        Some(found) => Ok(Box::new(BankReading { found })),
+        None => Err("NOT A TUNE OR A PATCH BANK".to_string()),
+    }
+}
+
+/// A tune's or a bank's instruments as the editor's patches.
+#[cfg(feature = "tune")]
+fn patch_infos(found: &crate::tune::Instruments) -> Vec<PatchInfo> {
+    (0..found.patches.len())
+        .map(|index| PatchInfo {
+            // What fits between the arrows and the footer's readout.
+            name: found.patches[index].0.name.chars().take(crate::tune::NAME_CHARS).collect(),
+            values: found.knobs(index).patch_values(),
+            program: Some(crate::program::encode(&found.program(index).0)),
+        })
+        .collect()
+}
+
+/// A bank is parsed at the drop: there is nothing to do in slices.
+#[cfg(feature = "tune")]
+struct BankReading {
+    found: crate::tune::Instruments,
+}
+
+#[cfg(feature = "tune")]
+impl sid_editor::TuneJob for BankReading {
+    fn step(&mut self) -> f32 {
+        1.0
+    }
+
+    fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
+        // No title: the editor shows the file's name.
+        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found) })
+    }
 }
 
 #[cfg(feature = "tune")]
@@ -91,8 +127,8 @@ impl sid_editor::TuneJob for TuneReading {
     }
 
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
-        let ranked = self.extraction.finish().map_err(|_| "NO INSTRUMENT FOUND".to_string())?;
-        let patches = ranked.iter().map(|(patch, _)| PatchInfo { name: patch.name.clone(), values: crate::tune::to_knobs(patch).patch_values(), program: Some(crate::program::encode(&crate::tune::to_program(patch).0)) }).collect();
+        let found = self.extraction.finish().map_err(|_| "NO INSTRUMENT FOUND".to_string())?;
+        let patches = patch_infos(&found);
         Ok(sid_editor::Tune { title: self.title, patches })
     }
 }

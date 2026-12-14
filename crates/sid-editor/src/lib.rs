@@ -61,7 +61,7 @@ pub enum Gesture {
 }
 
 /// A register program as the editor passes it on: bytes it does not look into.
-pub const PROGRAM_BYTES: usize = 40;
+pub const PROGRAM_BYTES: usize = 304;
 pub type ProgramBytes = [u8; PROGRAM_BYTES];
 
 /// The register program that belongs to the sound in hand, and whether its notes play it.
@@ -130,6 +130,12 @@ impl Shared {
     fn set_tune(&self, tune: Tune) {
         if let Ok(mut kept) = self.kept.tune.lock() {
             *kept = Some(tune);
+        }
+    }
+
+    fn clear_tune(&self) {
+        if let Ok(mut kept) = self.kept.tune.lock() {
+            *kept = None;
         }
     }
 
@@ -226,6 +232,8 @@ pub struct ParamMap {
     pub arp: usize,
     pub arp_speed: usize,
     pub bend_range: usize,
+    /// Whether a note played over one held note is tied to it.
+    pub legato: usize,
     pub voices: [VoiceMap; 3],
 }
 

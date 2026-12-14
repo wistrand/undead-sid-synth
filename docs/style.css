@@ -76,6 +76,7 @@ section li { margin-bottom: 6px; }
 /* The screenshot is pixel art at twice its size and is shown smaller than that, so it is
    left to the browser's smooth scaling: hard-edged scaling by a fraction drops pixels. */
 figure.shot {
+  position: relative;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -99,13 +100,42 @@ figure.shot:not(.live) .live-only { display: none; }
 /* Fullscreen: the canvas takes the whole screen and the panel centers itself in it. */
 figure.shot canvas:fullscreen { width: 100vw; height: 100vh; max-width: none; aspect-ratio: auto; border-radius: 0; background: #0e0d1a; }
 figure.shot canvas:-webkit-full-screen { width: 100vw; height: 100vh; max-width: none; aspect-ratio: auto; border-radius: 0; background: #0e0d1a; }
-figure.shot button.fullscreen {
-  margin-top: 10px; padding: 4px 12px; font: inherit; color: var(--accent-2); background: transparent;
-  border: 1px solid var(--border); border-radius: 4px; cursor: pointer;
+/* The bar under the live panel: part of the instrument, in the panel's own colors
+   whatever the page's theme. Export appears in it (player.js) once a tune is dropped. */
+figure.shot.live.has-tune canvas { border-radius: 4px 4px 0 0; }
+figure.shot:not(.has-tune) .panel-bar { display: none; }
+figure.shot .panel-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  max-width: 720px; margin: 0 auto; padding: 6px 10px 8px; border-radius: 0 0 4px 4px;
+  background: #0e0d1a; color: #9a96bd;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.72rem;
+  letter-spacing: 0.04em; text-transform: uppercase;
 }
-figure.shot button.fullscreen:hover { border-color: var(--accent); }
-figure.shot button.fullscreen[hidden], figure.shot button.fullscreen[hidden] + .fullscreen-hint { display: none; }
-figure.shot .fullscreen-hint { margin-left: 8px; }
+figure.shot .panel-bar button {
+  padding: 3px 9px; font: inherit; letter-spacing: inherit; text-transform: inherit;
+  color: #b5acff; background: #0e0d1a; border: 1px solid #b5acff; border-radius: 0; cursor: pointer;
+}
+figure.shot .panel-bar button:hover:not(:disabled) { border-color: #e8e6f5; color: #e8e6f5; }
+figure.shot .panel-bar button:disabled { color: #6a6a74; border-color: #46464e; cursor: default; }
+figure.shot .panel-bar .export { display: contents; }
+figure.shot .panel-bar .export[hidden], figure.shot .panel-bar [hidden] { display: none; }
+figure.shot .panel-bar label { white-space: nowrap; cursor: pointer; }
+figure.shot .panel-bar input { accent-color: #8b7ff0; vertical-align: -2px; margin: 0 4px 0 0; }
+/* The status has a line of its own, under the controls and above the note: beside
+   three boxes and two buttons there is no room for it, and it was cut short.
+   Its line is there from the start, so an export does not move the page under it. */
+figure.shot .panel-bar .export-status { order: 1; flex: 0 0 100%; min-height: 1.4em; line-height: 1.4; overflow-wrap: anywhere; color: #e8e6f5; }
+/* Fullscreen: an icon in the block's top right corner, clear of the panel. */
+figure.shot .fullscreen {
+  position: absolute; top: 8px; right: 10px; width: 18px; height: 18px; padding: 1px;
+  color: var(--muted); background: none; border: 0; border-radius: 3px; cursor: pointer;
+}
+figure.shot .fullscreen svg { display: block; }
+/* Room for it above the panel, which on a narrow screen reaches the block's sides. */
+figure.shot.live { padding-top: 32px; }
+figure.shot .fullscreen:hover, figure.shot .fullscreen:focus-visible { color: var(--accent); }
+figure.shot .fullscreen[hidden] { display: none; }
+figure.shot .panel-bar .export-note { order: 2; flex-basis: 100%; text-transform: none; letter-spacing: 0; line-height: 1.4; }
 figure.shot .audio-status { display: block; margin-top: 6px; color: var(--accent-2); }
 figure.shot figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 14px; }
 .v1 { color: var(--v1); }

@@ -19,10 +19,12 @@ fn params() -> EditorParams {
     for _ in 0..3 {
         infos.extend(voice.iter().map(|(title, steps)| ParamInfo { id: 0, title, default: 0.5, steps: *steps }));
     }
+    infos.push(ParamInfo { id: 0, title: "Legato", default: 0.0, steps: 1 });
     let row = |base: usize| VoiceMap { wave: base, tune: base + 1, width: base + 2, attack: base + 3, decay: base + 4, sustain: base + 5, release: base + 6, filter: base + 7 };
     let map = ParamMap {
         model: 0, level: 1, cutoff: 2, resonance: 3, low_pass: 4, band_pass: 5, high_pass: 6,
         vibrato_rate: 7, vibrato_depth: 8, vibrato_delay: 9, sweep_rate: 10, sweep_depth: 11, arp: 12, arp_speed: 13, bend_range: 14,
+        legato: 39,
         voices: [row(15), row(23), row(31)],
     };
     let patches = vec![PatchInfo { name: "NIGHT DRIVE".to_string(), values: vec![(2, 0.0)], program: None }];

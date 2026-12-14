@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261213n';
+  const VERSION = '20261214m';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -78,7 +78,7 @@
     const values = new Float64Array(x.memory.buffer, x.ui_values(), count).slice();
     const keys = Array.from(new Uint32Array(x.memory.buffer, x.ui_keys(), 4));
     // The register program of a tune patch, when the panel's PROGRAM switch is on.
-    const program = new Uint8Array(x.memory.buffer, x.ui_program(), 41).slice();
+    const program = new Uint8Array(x.memory.buffer, x.ui_program(), x.program_message_length()).slice();
     const now = values.join() + '|' + keys.join() + '|' + program.join();
     if (now === sent) return;
     sent = now;
@@ -158,20 +158,134 @@
     e.preventDefault();
     const dropped = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
     if (!dropped) return;
-    const name = dropped.name.replace(/[^\x20-\x7e]/g, '?').slice(0, 32);
     let data = new Uint8Array(0);
     // Larger than any tune: hand over nothing, and the panel says what it thinks of that.
     if (dropped.size <= 1 << 20) {
       try { data = new Uint8Array(await dropped.arrayBuffer()); } catch (err) { /* unreadable: as above */ }
     }
+    remember(give(dropped.name, data) ? { name: dropped.name, data } : null);
+  });
+
+  // Hands a file to the panel as a drop. Returns whether it is a tune, which can be
+  // exported and is worth remembering; a patch bank or anything else is neither.
+  function give(fileName, data) {
+    const name = fileName.replace(/[^\x20-\x7e]/g, '?').slice(0, 32);
     const at = x.ui_file(data.length);
-    if (!at && data.length > 0) return;
+    if (!at && data.length > 0) return false;
     if (data.length > 0) new Uint8Array(x.memory.buffer, at, data.length).set(data);
     const text = new Uint8Array(x.memory.buffer, x.ui_text(), 32);
     for (let i = 0; i < name.length; i++) text[i] = name.charCodeAt(i);
-    x.ui_drop(name.length);
+    const taken = x.ui_drop(name.length);
     sync();
+    const magic = String.fromCharCode(...data.subarray(0, 4));
+    const isTune = !!taken && (magic === 'PSID' || magic === 'RSID');
+    offerExport(isTune ? { name: fileName, data } : null);
+    return isTune;
+  }
+
+  // ---- the dropped tune outlives a reload: it is kept in this tab's session storage,
+  // which the browser empties when the tab closes. It never leaves the browser.
+  const STORE_KEY = 'undead-sid.tune';
+  function remember(kept) {
+    try {
+      if (!kept) { sessionStorage.removeItem(STORE_KEY); return; }
+      let binary = '';
+      for (let i = 0; i < kept.data.length; i += 0x8000) binary += String.fromCharCode(...kept.data.subarray(i, i + 0x8000));
+      sessionStorage.setItem(STORE_KEY, JSON.stringify({ name: kept.name, data: btoa(binary) }));
+    } catch (err) {
+      // No storage, or no room in it: the tune is simply not there after a reload.
+      try { sessionStorage.removeItem(STORE_KEY); } catch (err2) { /* no storage at all */ }
+    }
+  }
+
+  // ---- export: the dropped tune as a MIDI file plus its instruments, in one archive
+  // made here in the page (agent_docs/plan-song-export.md). Nothing is uploaded.
+  const EXPORT_SECONDS = 60;
+  const exportBox = figure.querySelector('.export');
+  const exportButton = exportBox && exportBox.querySelector('button:not(.forget)');
+  const forgetButton = exportBox && exportBox.querySelector('button.forget');
+  // The fallback is for a cached page from before the boxes had classes.
+  const exportReference = exportBox && (exportBox.querySelector('input.with-sound') || exportBox.querySelector('input:not([class])'));
+  const exportReaper = exportBox && exportBox.querySelector('input.with-reaper');
+  const exportSamples = exportBox && exportBox.querySelector('input.with-samples');
+  const exportStatus = exportBox && exportBox.querySelector('.export-status');
+  const exportNote = figure.querySelector('.export-note');
+  let tune = null, exporting = false;
+  const exportSay = (text) => { if (exportStatus) { exportStatus.textContent = text; exportStatus.title = text; } };
+  const message = () => String.fromCharCode(...new Uint8Array(x.memory.buffer, x.export_message(), x.export_message_length()));
+  function offerExport(next) {
+    tune = next;
+    if (!exportBox || !x.export_begin) return;
+    exportBox.hidden = !tune;
+    figure.classList.toggle('has-tune', !!tune);
+    if (exportNote) exportNote.hidden = !tune;
+    exportSay('');
+  }
+  const runExport = async () => {
+    if (!tune || exporting) return;
+    exporting = true;
+    exportButton.disabled = true;
+    try {
+      const source = tune;
+      const at = x.export_file(source.data.length);
+      if (!at) { exportSay('The file is too large.'); return; }
+      new Uint8Array(x.memory.buffer, at, source.data.length).set(source.data);
+      // Bit 0: the tune's own sound. Bit 1: a REAPER project. Bit 2: its samples alone.
+      const extras = (exportReference && exportReference.checked ? 1 : 0) | (exportReaper && exportReaper.checked ? 2 : 0) | (exportSamples && exportSamples.checked ? 4 : 0);
+      if (!x.export_begin(0, EXPORT_SECONDS, extras)) {
+        exportSay('Not exported: ' + message());
+        return;
+      }
+      // A slice at a time, so the panel keeps drawing and playing in between.
+      for (;;) {
+        const done = x.export_step();
+        if (done >= 1) break;
+        exportSay('Exporting: ' + Math.round(done * 100) + '%');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      // With samples asked for, the last step renders them in one go: say so first.
+      if (extras & 4) { exportSay('Exporting: looking for samples'); await new Promise((resolve) => setTimeout(resolve, 30)); }
+      const length = x.export_finish();
+      if (!length) { exportSay('Not exported: ' + message()); return; }
+      const archive = new Uint8Array(x.memory.buffer, x.export_data(), length).slice();
+      const summary = message();
+      x.export_clear();
+      const base = source.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'tune';
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([archive], { type: 'application/zip' }));
+      link.download = base + '-undeadsid.zip';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      exportSay(summary + ': ' + link.download);
+    } catch (err) {
+      exportSay('Not exported: ' + err.message);
+    } finally {
+      exporting = false;
+      exportButton.disabled = false;
+    }
+  };
+  if (exportButton) exportButton.addEventListener('click', runExport);
+  // The tune off the panel and out of the storage: nothing of it stays in the page.
+  if (forgetButton) forgetButton.addEventListener('click', () => {
+    if (exporting) return;
+    remember(null);
+    if (x.ui_forget) x.ui_forget();
+    sync();
+    offerExport(null);
   });
+
+  // The tune kept from before a reload, now that everything a drop touches exists.
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null');
+    if (kept && typeof kept.name === 'string' && typeof kept.data === 'string') {
+      const binary = atob(kept.data);
+      const data = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) data[i] = binary.charCodeAt(i);
+      if (!give(kept.name, data)) remember(null);
+    }
+  } catch (err) { /* nothing kept, or not readable: start as a fresh page */ }
 
   // ---- keys, while the panel has the focus. Keys the panel does not use stay the page's.
   const key = (e, down) => {

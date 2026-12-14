@@ -46,6 +46,7 @@ impl Engine {
     #[cfg(feature = "gui")]
     fn apply_keys(&mut self) {
         let keys = self.monitor.keys();
+        let legato = self.settings.legato;
         let Some(instrument) = self.instrument.as_deref_mut() else {
             return;
         };
@@ -56,7 +57,7 @@ impl Engine {
                 changed &= changed - 1;
                 let note = (word * 64 + bit as usize) as u8;
                 if *now >> bit & 1 == 1 {
-                    instrument.note_on(note);
+                    sid_params::player::note_on(instrument, note, legato);
                 } else {
                     instrument.note_off(note);
                 }
@@ -105,6 +106,7 @@ impl Engine {
     }
 
     fn apply_event(&mut self, event: &Event) {
+        let legato = self.settings.legato;
         let Some(instrument) = self.instrument.as_deref_mut() else {
             return;
         };
@@ -114,7 +116,7 @@ impl Engine {
             let note = unsafe { event.__field0.noteOn };
             let pitch = note.pitch.clamp(0, 127) as u8;
             if note.velocity > 0.0 {
-                instrument.note_on(pitch);
+                sid_params::player::note_on(instrument, pitch, legato);
             } else {
                 instrument.note_off(pitch);
             }
@@ -428,9 +430,10 @@ impl IAudioProcessorTrait for Processor {
             engine.settings = Settings::from_plain(&self.shared_plain());
             engine.dirty = true;
         }
-        // A write under way reads as None: the program is picked up by the next block.
-        if let Some((written, program)) = self.program.read() {
-            if written != engine.program_seen {
+        // One load tells that nothing changed, which is nearly every block. A write under
+        // way reads as None: the program is picked up by the next block.
+        if self.program.written() != engine.program_seen {
+            if let Some((written, program)) = self.program.read() {
                 engine.program_seen = written;
                 engine.program = program;
                 engine.dirty = true;

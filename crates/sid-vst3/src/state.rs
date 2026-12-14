@@ -56,6 +56,7 @@ const TAG_PROGRAM: u32 = u32::from_le_bytes(*b"PROG");
 const MAX_WRITTEN: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
 /// Bytes read after the most entries a state may declare: room for sections.
 const SECTION_ROOM: usize = 1024;
+const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES));
 
 /// What a state holds.
 #[derive(Debug, PartialEq)]
@@ -260,7 +261,7 @@ mod tests {
 
     fn a_program() -> Program {
         use sid_instrument::{PitchProgram, PulseProgram};
-        Program { wave: [(0x81, 1), (0x41, 2), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1)], wave_len: 2, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Arp { offsets: [0, 4, 7, 0, 0, 0, 0, 0], len: 3, ticks_per_step: 1 } }
+        Program { wave: [(0x81, 1), (0x41, 2), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1)], wave_len: 2, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Arp { offsets: [0, 4, 7, 0, 0, 0, 0, 0], len: 3, ticks_per_step: 1 }, speed: sid_instrument::PROGRAM_SPEED_ONE }
     }
 
     #[test]
@@ -274,6 +275,15 @@ mod tests {
         let (bytes, length) = encode_all(&plain, None);
         assert_eq!(bytes[..length], encode(&plain));
         assert_eq!(decode_program(&bytes[..length]), None);
+    }
+
+    /// The export writes a state into a REAPER project without this crate.
+    #[test]
+    fn the_exports_state_is_this_one() {
+        let (plain, program) = (sample(), a_program());
+        let (bytes, length) = encode_all(&plain, Some(&program));
+        assert_eq!(sid_params::reaper::plugin_state(&plain, Some(&program)), &bytes[..length]);
+        assert_eq!(sid_params::reaper::plugin_state(&plain, None), encode(&plain));
     }
 
     #[test]
@@ -297,9 +307,21 @@ mod tests {
         let mut endless = with_program;
         endless[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(decode_program(&endless[..length]), None);
+        // Format 2 is this build's; 3 is not known yet.
         let mut newer = with_program;
-        newer[ENCODED_LEN + SECTION_HEADER] = 2;
+        newer[ENCODED_LEN + SECTION_HEADER] = 3;
         assert_eq!(decode(&newer[..length]), Ok(plain));
         assert_eq!(decode_program(&newer[..length]), None);
+        // What a build before format 2 saved: a 40-byte section, format 1.
+        let mut older = with_program[..ENCODED_LEN].to_vec();
+        older.extend_from_slice(&TAG_PROGRAM.to_le_bytes());
+        older.extend_from_slice(&(program::FORMAT_1_BYTES as u32).to_le_bytes());
+        let mut section = program::encode(&program)[..program::FORMAT_1_BYTES].to_vec();
+        section[0] = 1;
+        section[38] = 0;
+        section[39] = 0;
+        older.extend_from_slice(&section);
+        assert_eq!(decode(&older), Ok(plain));
+        assert_eq!(decode_program(&older), Some(program));
     }
 }

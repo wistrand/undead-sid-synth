@@ -12,31 +12,38 @@ instruments (at most nine, most used first) follow the factory patches in the se
 the first is loaded. The tune's title stays in the filter row. Each tune patch is two
 things at once:
 
-- knob values: the nearest the 40 parameters come to the instrument, editable as any patch;
+- knob values: the nearest the parameters come to the instrument, editable as any patch;
 - a register program: what the tune's player did to the voice frame by frame.
 
 The PROGRAM switch beside the title chooses between them. On, notes play the program and
-the controls it overrides are drawn dim. Off, the same patch plays as its knobs alone and
-the program stays in hand.
+the controls it overrides are drawn gray, labels included (`DISABLED`, `DISABLED_INK` in
+`panel.rs`). Off, the same patch plays as its knobs alone and the program stays in hand.
+
+A dropped tune or bank arrives with the switch off (the user's decision, 2026-12-14):
+knobs are what every control works on. The switch is then sticky: `Ui::program_wanted`
+holds how it was last left, and stepping to another patch that has a program keeps it.
+A window opened on a project whose program is playing starts with it on.
 
 ## Where the code is
 
-| Step                           | Code                                                                                 |
-|--------------------------------|--------------------------------------------------------------------------------------|
-| Run the tune, find instruments | `sid_player::extract::Extractor` (`undead-sid`), stepwise                            |
-| Extraction for this project    | `sid_params::tune`: `Extraction`, `title`, `NOT_IN_A_PATCH`                          |
-| Instrument to knob values      | `sid_params::tune::to_knobs`, which also lists what the knobs cannot say             |
-| Instrument to program          | `sid_params::tune::to_program`                                                       |
-| Program type and playback      | `sid_instrument::Program` in `Patch::program` (`undead-sid`)                         |
-| Program bytes, the slot        | `sid_params::program`: `encode`, `decode`, `Slot`                                    |
-| Reading in slices              | `sid_editor::TuneJob`, `EditorParams::load_tune`, `Ui::tick`                         |
-| Drop, switch, dimming          | `sid_editor`: `Ui::drop_files`, `Ui::drop_tune`, `ProgramChoice`, `Kept`, `panel.rs` |
-| Saved state                    | `crates/sid-vst3/src/state.rs`, section `PROG`                                       |
-| Plugin handoff                 | `link.rs`, `view.rs` (`Gesture::Program`), `processor.rs` (`Engine::program`)        |
-| Web page                       | `ui_file`, `ui_drop`, `ui_program`, `synth_program` in `sid-web`                     |
-| Standalone                     | `--drop FILE`, `--sid FILE`, `--knobs`, `--wav` in `sid-standalone`                  |
+| Step                             | Code                                                                                       |
+|----------------------------------|--------------------------------------------------------------------------------------------|
+| Run the tune, find instruments   | `sid_player::extract::Extractor` (`undead-sid`), stepwise                                  |
+| Extraction for this project      | `sid_params::tune`: `Extraction`, `Instruments`, `title`, `NOT_IN_A_PATCH`                 |
+| A bank's patches                 | `sid_params::tune::bank`, `BankReading` in `editing.rs`                                    |
+| The tune's call rate             | `tune::program_speed` (programs), `tune::at_frame_rate` (knobs)                            |
+| Instrument to knob values        | `sid_params::tune::to_knobs`, which also lists what the knobs cannot say                   |
+| Instrument to program            | `sid_params::tune::to_program`                                                             |
+| Program type and playback        | `sid_instrument::Program` in `Patch::program` (`undead-sid`)                               |
+| Program bytes, the slot          | `sid_params::program`: `encode`, `decode`, `Slot`                                          |
+| Reading in slices                | `sid_editor::TuneJob`, `EditorParams::load_tune`, `Ui::tick`                               |
+| Drop, switch, dimming            | `sid_editor`: `Ui::drop_files`, `Ui::drop_tune`, `ProgramChoice`, `Kept`, `panel.rs`       |
+| Saved state                      | `crates/sid-vst3/src/state.rs`, section `PROG`                                             |
+| Plugin handoff                   | `link.rs`, `view.rs` (`Gesture::Program`), `processor.rs` (`Engine::program`)              |
+| Web page                         | `ui_file`, `ui_drop`, `ui_program`, `synth_program`, `program_message_length` in `sid-web` |
+| Standalone                       | `--drop FILE`, `--sid FILE`, `--knobs`, `--wav`, `--export` in `sid-standalone`            |
 
-## Reading a tune
+## Reading a tune or a bank
 
 `EditorParams::load_tune` takes the file's bytes and returns a `TuneJob`. `Ui::tick` calls
 `TuneJob::step` once per frame (the window adds a second slice, since its frames are 33 ms
@@ -45,17 +52,38 @@ native, at most 27 ms measured in wasm. A minute of tune is 100 slices. The firs
 the first subsong are read. A file over 1 MiB or without the `PSID` or `RSID` magic is
 refused with a footer message.
 
+A file that is not a tune is tried as a `.sidpatch` bank (`sid_params::tune::bank`): text
+with one `patch ...` line per instrument, the format of `sid-player`'s `patch.rs`. Its
+patches (at most 64) become patches here the same way, at once, with the file's name where
+the title would be. A bank's text rounds some values, so a patch from a bank can differ
+from the same patch read from the tune by one step in a program byte.
+
+A tune that calls its player several times a frame has programs that step that often.
+The rate comes with the patches (`tune::Instruments`): measured from a tune, read from the
+comment line of a bank. A program plays at that rate (`Program::speed`); the knobs step
+once a frame, so for them a patch is re-timed first (`tune::at_frame_rate`), whether the
+rate is a whole number of calls a frame or a timer's own. See "Tunes
+that call their player several times a frame" in
+[plan-song-export.md](plan-song-export.md).
+
 The result is a `Tune`: the title from the file header and one `PatchInfo` per instrument
-with `values` (from `to_knobs`) and `program` (40 bytes from `to_program`). The editor
+with `values` (from `to_knobs`) and `program` (304 bytes from `to_program`). The editor
 does not look into the bytes.
 
 ## What a program is
 
 `sid_instrument::Program` is fixed-size plain data: up to eight waveform steps (control
-bits and a tick count each), a pulse program (knob, fixed, one-way sweep, swing) and a
-pitch program (steady, arpeggio of up to eight notes, falling drum pitch, vibrato). It is
-a pure function of the modulation ticks since the note began, 50 a second, so it keeps no
-state and needs no allocation.
+bits and a tick count each), a pulse program (knob, fixed, one-way sweep, swing), a pitch
+program and a speed. The pitch program is steady, an arpeggio of up to eight notes, a
+falling drum pitch, a vibrato, or a table of up to 64 steps (an offset from the note or a
+fixed register value each) that then holds, loops or slides. It is a pure function of the
+ticks since the note began, so it keeps no state and needs no allocation.
+
+A tick is 1/50 s at speed 256 (`PROGRAM_SPEED_ONE`). A tune that called its player twice
+a frame gets 512, and while the patch has that program every tick of the instrument is
+that much shorter. The extractor writes every pitch movement as a table since 2026-12-14,
+so a tune patch's pitch program is steady or a table; the other kinds are still played
+and stored.
 
 With a program in the patch, every voice takes its waveform, its pulse width (unless the
 pulse program is `Knob`) and its pitch movement from the program. The waveform buttons,
@@ -78,8 +106,9 @@ Ui::select_patch or the PROGRAM switch
 ```
 
 - `program::Slot` is a sequence-counted set of atomics. Writers (the editor's drain and
-  `setState`, both off the audio thread) take a mutex. `process` reads without waiting; a
-  read that meets a write is retried on the next block.
+  `setState`, both off the audio thread) take a mutex. `process` compares one counter
+  (`Slot::written`) a block and reads the program only when it changed, without waiting;
+  a read that meets a write is retried on the next block.
 - The slot's address goes from processor to controller in the same host message as the
   monitor's (`link.rs`), and only within one process. A host that runs the two halves in
   separate processes plays tune patches as knobs.
@@ -89,25 +118,26 @@ Ui::select_patch or the PROGRAM switch
 
 ## What is kept and what is saved
 
-| Thing                                | Lives in                           | Survives                            |
-|--------------------------------------|------------------------------------|-------------------------------------|
-| Knob values                          | the parameters                     | the project                         |
-| The program in use                   | `Slot`, state section `PROG`       | the project                         |
-| A program switched off               | `Kept` (controller)                | closing the window, not a reload    |
-| The tune's patch list and title      | `Kept` (controller)                | closing the window, not a reload    |
+| Thing                                  | Lives in                             | Survives                              |
+|----------------------------------------|--------------------------------------|---------------------------------------|
+| Knob values                            | the parameters                       | the project                           |
+| The program in use                     | `Slot`, state section `PROG`         | the project                           |
+| A program switched off                 | `Kept` (controller)                  | closing the window, not a reload      |
+| The tune's patch list and title        | `Kept` (controller)                  | closing the window, not a reload      |
 
-The `PROG` section is a tag, a length and the 40 bytes of `sid_params::program` format 1,
-after the parameter entries. A state without the section has no program and clears the one
-in use. A section that is cut short, or of a format this build does not know, is taken as
-absent and the parameters still load. The byte layout is in the header of
-`crates/sid-params/src/program.rs`.
+The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 2,
+after the parameter entries. A section of 40 bytes in format 1, as builds before
+2026-12-14 wrote it, still loads: speed one, no table. A state without the section has no
+program and clears the one in use. A section that is cut short, or of a format this build
+does not know, is taken as absent and the parameters still load. The byte layout is in
+the header of `crates/sid-params/src/program.rs`.
 
 ## Rules
 
 - Never bundle or commit anything extracted from a tune: patch lists, program bytes,
   renders, projects that hold a `PROG` section from one. The two tunes in
   `undead-sid/docs/tunes` are original and are the ones to test with.
-- Never change the meaning of program format 1 once a build has been published. A new
+- Never change the meaning of a program format once a build has been published. A new
   layout takes a new format number.
 - Never call `Slot::set`, `Slot::get`, `Ui::tick`, `Ui::drop_files`, `Ui::drop_tune` or
   anything in `sid_params::tune` on an audio thread. `Slot::read` is the audio thread's.
@@ -127,6 +157,15 @@ absent and the parameters still load. The byte layout is in the header of
 - Notes of a patch whose attack is faster than its release speak about 30 ms late: the
   chip's envelope counter has to wrap, and the instrument does no hard restart.
 - No lights on the keys for which voice plays.
+- Notes a tune tied are legato only with the LEGATO switch on, which covers ties within
+  one instance only
+  ([plan-song-export.md](plan-song-export.md), "Tied notes").
+- As knobs, a pitch table that is neither an arpeggio nor a vibrato is a steady note;
+  `to_knobs` says so in its `lost` list.
+- A project loaded while the editor is open leaves the PROGRAM switch's remembered
+  position (`Ui::program_wanted`) as it was.
+- Loading a format 1 section is covered by a unit test, not yet by opening an older
+  project in a host.
 - Untested: Windows, macOS, a real drag onto the standalone window or the web page.
 
 ## Checking it
@@ -136,11 +175,15 @@ ways (the extractor's own synth as reference, the instrument with the program, t
 alone) and prints `specmetric`'s band distance of the last two from the first. Both go
 through the C64 output stage, each is taken from its own first sound, and the comparison
 stops where the reference has died away. `UNDEAD_SID_HOLD_FRAMES` sets the note length.
+The reference steps once a frame, so the comparison does not hold for a tune that calls
+its player more often; the tool prints a line when it meets one.
 
 Measured 2026-12-13 on the 18 instruments of the two original tunes, 6581: programs 1.7 to
 5.9 dB from the reference, where two exact renders are about 3 dB apart; knobs alone 1.8
 to 6.9 dB for notes of 8 frames and up to 26.5 dB for notes of 50. One instrument (three
-frames of noise) is too short for the measure.
+frames of noise) is too short for the measure. The figures are from before the extractor
+wrote pitch tables and have not been measured again.
 
-The unit tests cover the program bytes, the slot and the state section. The panel and the
+The unit tests cover the program bytes in both formats, the slot, the state section, the
+call rate and which knobs a table sets. The panel and the
 page's audio path were checked by driving `docs/undead_sid.wasm` under Deno.
