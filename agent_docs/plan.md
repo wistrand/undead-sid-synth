@@ -126,7 +126,7 @@ Use the UNDEAD SID concept as a single panel: 3:2 as first planned, 480x422 sinc
   - Host test 2026-12-12: REAPER 7.86 on Linux x64 (Manjaro) found the bundle in `~/.vst3/` after a rescan and played the tone from the virtual MIDI keyboard. The module was copied by hand, not installed from a downloaded archive, so it does not meet the pass criterion yet. `scripts/package-linux.sh` has since produced an archive whose module is byte-identical to the one tested.
   - The class IDs in `processor.rs` and `controller.rs` become permanent with the first published build.
 - [ ] Package it for each target below. Download each archive through a browser on a clean test system and verify that a DAW discovers it.
-  - Scripts: `scripts/package-linux.sh`, `package-macos.sh`, `package-windows.ps1`. Only the Linux bundling step has been run. The user guide shipped in each archive is `docs/INSTALL.md`.
+  - Scripts: `scripts/package-linux.sh`, `package-macos.sh`, `package-windows.ps1`. Only the Linux bundling step has been run. `.github/workflows/macos.yml` (2026-12-14) runs `package-macos.sh` on a GitHub macOS runner, started by hand, with `undead-sid` checked out beside this repository; it has not been run yet, and the macOS code has never been compiled. The user guide shipped in each archive is `docs/INSTALL.md`.
 - [ ] Test macOS approval before investing in the full instrument. Record the OS, host version, prompts and rescan steps.
 
 **Pass when** a tester can play the note from the downloaded bundle using documented steps without developer tools. Mark any target that fails as experimental.

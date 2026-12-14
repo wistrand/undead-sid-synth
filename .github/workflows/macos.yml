@@ -1,0 +1,51 @@
+# Builds the macOS archive on a GitHub runner, since it cannot be built on Linux.
+# Started by hand (Actions tab, "Run workflow"). The archive is an artifact of the run.
+# The result is untested until someone loads it in a host on a Mac.
+name: macOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      editor:
+        description: Build with the editor (off gives host-generic controls only)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: undead-sid-synth
+      # The chip is a path dependency on a sibling checkout (agent_docs/plan.md,
+      # "Depending on undead-sid"). Replace this step when it becomes a pinned revision.
+      - uses: actions/checkout@v4
+        with:
+          repository: wistrand/undead-sid
+          path: undead-sid
+      - name: Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Record the revisions
+        run: |
+          rustc --version
+          git -C undead-sid-synth rev-parse HEAD
+          git -C undead-sid rev-parse HEAD
+      - name: Package
+        working-directory: undead-sid-synth
+        run: |
+          if [ "${{ inputs.editor }}" = "true" ]; then
+            scripts/package-macos.sh
+          else
+            scripts/package-macos.sh --no-default-features
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UndeadSID-macOS-universal
+          path: |
+            undead-sid-synth/dist/UndeadSID-macOS-universal.zip
+            undead-sid-synth/dist/UndeadSID-macOS-universal.zip.sha256
+          if-no-files-found: error
