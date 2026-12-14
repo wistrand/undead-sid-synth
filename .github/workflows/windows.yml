@@ -1,6 +1,7 @@
 # Builds the Windows archive on a GitHub runner, since it cannot be built on Linux.
 # Started by hand (Actions tab, "Run workflow"). The archive is an artifact of the run.
-# The result is untested until someone loads it in a host on Windows.
+# It built on 2026-12-14. The result is untested until someone loads it in a host on
+# Windows.
 name: Windows build
 
 on:

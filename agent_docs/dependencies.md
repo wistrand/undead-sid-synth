@@ -57,7 +57,7 @@ Findings:
   `THIRD-PARTY-NOTICES.md` once linked: on Linux `calloop`, `dlib`, `drm*`, `quick-xml`,
   `slab`, `tracing*`, `wayland-*`, `x11-dl`, `xcursor`, `xkbcommon-dl`, `libloading`,
   `dpi`; on macOS `block2`, `objc2`, `objc2-encode`, `objc2-foundation`, `dpi`.
-  Not written yet: do it from the real `Cargo.lock` when the editor is wired in.
+  Written 2026-12-14 from the real tree, see "Notices for the editor" below.
 - `unicode-ident` (Unicode-3.0) is a proc-macro dependency, not linked.
 - The Linux tree is the expensive one. About half of it comes from `softbuffer`'s default
   features (`kms`, `wayland`, `wayland-dlopen`), which a plugin child window does not
@@ -86,9 +86,27 @@ Measured on Linux x64 (release, 2026-12-12): the module is 1.2 MB with the edito
 0.4 MB without. `ldd` shows libc, libm and libgcc_s only in both; X11, xcb and xkbcommon
 are loaded at run time.
 
+## Notices for the editor, 2026-12-14
+
+`THIRD-PARTY-NOTICES.md` now covers every external crate linked into `sid-vst3` with the editor. The list comes from `cargo tree -p sid-vst3 --target T -e normal --locked` for the four targets, without the proc-macro crates and what only they need (`windows-implement`, `windows-interface`, `syn`, `quote`, `proc-macro2`, `unicode-ident`), which run at build time and are not in the binary.
+
+| Target                   | External crates linked |
+|--------------------------|------------------------|
+| x86_64-unknown-linux-gnu | 35                     |
+| x86_64-pc-windows-msvc   | 21                     |
+| aarch64-apple-darwin     | 21                     |
+| x86_64-apple-darwin      | 21                     |
+
+- Crates that offer Apache-2.0 are used under it and listed by name and version, grouped by platform. None ships a `NOTICE` file.
+- The file was shortened the same day (user: too verbose). The MIT texts of all MIT-only crates and of the VST 3 SDK are word for word the same apart from line breaks and the copyright line (compared by script), so the text appears once with a table of copyright notices.
+- Crates without the Apache choice, taken from the crate archives: `calloop`, `dlib`, `slab`, `tracing`, `tracing-core`, `x11-dl`, `xcursor`, `xkbcommon-dl` (MIT), `libloading` (ISC) and the libm part of `dpi` (Apache-2.0 AND MIT).
+- `objc2`, `objc2-encode`, `objc2-foundation` and `block2` are MIT only and their crate archives hold no license file. The text is `LICENSE-MIT.txt` from the main branch of `madsmtm/objc2`, read 2026-12-14; the tag `objc2-0.6.5` has only a `LICENSE.md` that names the licenses. That file also says the crates are derived from Apple's SDKs; the notices repeat the statement.
+- Always redo the list when `Cargo.lock` changes: versions are written into the notices.
+- Not reviewed by a lawyer.
+
 ## Web build (`sid-web`), 2026-12-13
 
-No new crate. `sid-web` depends on `sid-params` and on `sid-editor` with `default-features = false`, which leaves out `baseview`, `softbuffer` and `raw-window-handle` and keeps `keyboard-types` and its `bitflags`. Confirmed with `cargo tree -p sid-web --target wasm32-unknown-unknown --offline`: `keyboard-types` 0.8.3 and `bitflags` 2.13.2 are the only external crates. The published `docs/undead_sid.wasm` therefore carries their code, and `THIRD-PARTY-NOTICES.md` lists both since 2026-12-13. The editor's other crates (`baseview`, `softbuffer` and their trees) are still missing there, which blocks distributing a plugin archive with the editor, not the page. The module imports nothing from the page.
+No new crate. `sid-web` depends on `sid-params` and on `sid-editor` with `default-features = false`, which leaves out `baseview`, `softbuffer` and `raw-window-handle` and keeps `keyboard-types` and its `bitflags`. Confirmed with `cargo tree -p sid-web --target wasm32-unknown-unknown --offline`: `keyboard-types` 0.8.3 and `bitflags` 2.13.2 are the only external crates. The published `docs/undead_sid.wasm` therefore carries their code, and `THIRD-PARTY-NOTICES.md` lists both since 2026-12-13. The editor's other crates (`baseview`, `softbuffer` and their trees) are listed there since 2026-12-14. The module imports nothing from the page.
 
 ## Tune loading (`sid-params` feature `tune`), 2026-12-13
 
