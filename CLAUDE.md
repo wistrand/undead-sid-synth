@@ -58,11 +58,12 @@ The packaging and listing scripts are user-run.
 cargo build --release -p sid-vst3                        # with the editor (feature gui, default)
 cargo build --release -p sid-vst3 --no-default-features  # host-generic controls only
 cargo run --release -p sid-standalone                    # the standalone player (Linux)
-cargo run --release -p sid-standalone -- --export OUT.zip --sid TUNE.sid   # a tune as MIDI plus instruments (--reaper adds a REAPER project, --ableton a Live set, --samples its sampled sound); never commit the result
+cargo run --release -p sid-standalone -- --export OUT.zip --sid TUNE.sid   # a tune as MIDI plus instruments (--reaper adds a REAPER project, --ableton a Live set, --samples its sampled sound, --reference the tune's own sound, --replay the notes as the plugin plays them); never commit the result
 scripts/package-linux.sh                                 # dist/UndeadSID-Linux-x64.tar.gz
 scripts/package-macos.sh                                 # on macOS, universal, ad-hoc signed
 scripts/package-windows.ps1                              # on Windows x64
 scripts/build-web.sh                                     # sid-web -> docs/undead_sid.wasm; rerun after any panel, parameter, patch or chip change
+scripts/build-demo.sh                                    # docs/demo/: clean_room.sid, its sound, the export's sound and the export; needs lame; rerun after an extractor, instrument or export change
 scripts/dep-review.sh [--editor]                         # crates and licenses per target
 ```
 
@@ -105,7 +106,9 @@ change to those contracts.
 - Never run a tune's code on the audio thread: it allocates. The editor renders PLAY's
   sound and the audio side only mixes it.
 - Never bundle tunes, recordings or tune-derived patches. Factory patches are written for
-  this project.
+  this project. The one exception is the page's demo, `docs/demo/`, made by
+  `scripts/build-demo.sh` from `clean_room.sid`, a tune written for `undead-sid` (user,
+  2026-12-14). Never add another tune to it without the user.
 - Never change the meaning of a saved program format (`sid_params::program`) once a build
   has been published.
 

@@ -140,7 +140,7 @@ impl sid_editor::ExportJob for Exporting {
 /// tune's samples, without the tune's own sound (the user has the tune).
 #[cfg(feature = "tune")]
 fn export_tune(bytes: &[u8], subsong: u32, seconds: f64) -> Result<Box<dyn sid_editor::ExportJob>, String> {
-    let extras = crate::export::Extras { reference: false, reaper: true, samples: true, ableton: true };
+    let extras = crate::export::Extras { reference: false, reaper: true, samples: true, ableton: true, replay: false };
     Ok(Box::new(Exporting(crate::export::Export::new(bytes, subsong, seconds, extras)?)))
 }
 

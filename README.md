@@ -56,6 +56,7 @@ to this repository.
 cargo build --release -p sid-vst3        # the plugin
 cargo run --release -p sid-standalone    # the standalone program (Linux)
 scripts/build-web.sh                     # the web page's wasm, into docs/
+scripts/build-demo.sh                    # the web page's demo, into docs/demo/ (needs lame)
 ```
 
 The web page is served from `docs/`. Its panel is the plugin's own, compiled to

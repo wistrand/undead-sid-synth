@@ -43,6 +43,23 @@ impl Player {
         }
     }
 
+    /// Sets every parameter from plain values, as a host's project does. No allocation.
+    pub fn set_plain(&mut self, plain: &[i32; params::COUNT]) {
+        for (index, value) in plain.iter().enumerate() {
+            self.settings.set_plain(index, *value);
+        }
+        self.dirty = true;
+    }
+
+    /// Starts or ends one note, as a host's note event does. No allocation.
+    pub fn note(&mut self, note: u8, on: bool) {
+        self.settle();
+        match on {
+            true => note_on(&mut self.chips, note, self.settings.legato),
+            false => self.chips.note_off(note),
+        }
+    }
+
     /// Sets or removes the register program every note plays. No allocation.
     pub fn set_program(&mut self, program: Option<sid_instrument::Program>) {
         if self.settings.patch.program != program {

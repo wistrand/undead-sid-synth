@@ -99,6 +99,8 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
 ///                    and a description as one archive, and stop. Never overwrites.
 ///   --seconds S      how much of the tune to export (60 if not given)
 ///   --reference      add the tune's own sound to the archive (reference.wav)
+///   --replay         add the notes as the plugin plays them, one instance per track,
+///                    mixed (replay.wav), to compare with the reference
 ///   --samples        add the tune's sampled sound alone (samples.wav), if it plays any
 ///                    through the volume register
 ///   --reaper         add a REAPER project to the archive (song.rpp): a track per
@@ -129,13 +131,14 @@ struct Options {
     export: Option<String>,
     seconds: f64,
     reference: bool,
+    replay: bool,
     reaper: bool,
     samples: bool,
     ableton: bool,
 }
 
 fn options() -> Options {
-    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, reaper: false, samples: false, ableton: false };
+    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, replay: false, reaper: false, samples: false, ableton: false };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -154,6 +157,7 @@ fn options() -> Options {
             // An unreadable number is refused by the export, not replaced by a default.
             "--seconds" => options.seconds = arguments.next().and_then(|n| n.parse().ok()).unwrap_or(f64::NAN),
             "--reference" => options.reference = true,
+            "--replay" => options.replay = true,
             "--reaper" => options.reaper = true,
             "--samples" => options.samples = true,
             "--ableton" => options.ableton = true,
@@ -260,7 +264,7 @@ fn export(options: &Options, out: &str) -> ! {
     };
     let Some(path) = &options.sid else { fail("--export needs --sid FILE".to_string()) };
     let bytes = std::fs::read(path).unwrap_or_else(|error| fail(format!("{path}: {error}")));
-    let package = sid_params::export::export(&bytes, options.subsong, options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples, ableton: options.ableton }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
+    let package = sid_params::export::export(&bytes, options.subsong, options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples, ableton: options.ableton, replay: options.replay }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
     let archive = package.zip().unwrap_or_else(|error| fail(format!("could not pack the files: {error:?}")));
     // create_new: an existing file is left as it is, whatever it is.
     let written = std::fs::OpenOptions::new().write(true).create_new(true).open(out).and_then(|mut file| file.write_all(&archive));

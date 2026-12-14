@@ -73,6 +73,46 @@ section p { margin-bottom: 12px; max-width: 70ch; }
 section ul { margin: 0 0 12px 20px; max-width: 70ch; }
 section li { margin-bottom: 6px; }
 .hint { font-size: 0.9rem; color: var(--muted); margin-top: 10px; }
+/* The demo: a tune in four forms as a chart. The tune and its sound on the first row, the
+   export and its sound on the last, arrows saying what leads from one to the other. */
+.flow {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 190px) minmax(0, 1fr);
+  grid-template-areas: "tune play itself" "export . ." "zip replay replayed";
+  gap: 8px 10px; align-items: center; max-width: 860px; margin: 18px 0 6px;
+}
+.flow .f-tune { grid-area: tune; } .flow .f-play { grid-area: play; } .flow .f-itself { grid-area: itself; }
+.flow .f-export { grid-area: export; }
+.flow .f-zip { grid-area: zip; } .flow .f-replay { grid-area: replay; } .flow .f-replayed { grid-area: replayed; }
+.flow .node { align-self: stretch; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.flow .node h3 { margin-bottom: 8px; }
+.flow .node p { margin-bottom: 6px; }
+.flow .node .holds { font-size: 0.85rem; color: var(--muted); margin-bottom: 0; }
+.flow audio { display: block; width: 100%; height: 36px; }
+.flow button {
+  padding: 2px 9px; font: inherit; font-size: 0.85rem; cursor: pointer;
+  color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 4px;
+}
+.flow button[hidden] { display: none; }
+.flow .arrow { display: flex; color: var(--accent-2); font-size: 0.8rem; line-height: 1.35; }
+.flow .arrow .what { color: var(--muted); }
+.flow .shaft { display: flex; align-items: center; }
+.flow .shaft i { flex: 1; background: currentColor; }
+.flow .shaft svg { flex: none; display: block; }
+.flow .across { flex-direction: column; gap: 6px; text-align: center; }
+.flow .across .shaft i { height: 2px; }
+.flow .down { flex-direction: row; align-items: center; gap: 10px; min-height: 64px; padding-left: 28px; }
+.flow .down .shaft { flex-direction: column; align-self: stretch; }
+.flow .down .shaft i { width: 2px; }
+/* Narrow: one column, top to bottom, every arrow pointing down. */
+@media (max-width: 640px) {
+  .flow { grid-template-columns: minmax(0, 1fr); grid-template-areas: "tune" "play" "itself" "zip" "replay" "replayed"; }
+  .flow .f-zip { margin-top: 14px; }
+  .flow .across { flex-direction: row; align-items: center; gap: 10px; min-height: 56px; padding-left: 28px; text-align: left; }
+  .flow .across .shaft { flex-direction: column; align-self: stretch; order: -1; }
+  .flow .across .shaft i { width: 2px; height: auto; }
+  .flow .across .shaft svg { transform: rotate(90deg); }
+  .flow .f-export { display: none; }
+}
 
 /* The screenshot is pixel art at twice its size and is shown smaller than that, so it is
    left to the browser's smooth scaling: hard-edged scaling by a fraction drops pixels. */

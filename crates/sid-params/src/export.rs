@@ -101,12 +101,16 @@ pub struct Extras {
     pub samples: bool,
     /// An Ableton Live set of the notes and instruments ([crate::ableton]): song.als.
     pub ableton: bool,
+    /// The notes as the plugin plays them, one instance per track as in the projects,
+    /// mixed, to compare with the reference: replay.wav.
+    pub replay: bool,
 }
 
 impl Extras {
-    /// From bits: 1 the reference, 2 the REAPER project, 4 the samples, 8 the Live set.
+    /// From bits: 1 the reference, 2 the REAPER project, 4 the samples, 8 the Live set,
+    /// 16 the replay.
     pub fn from_bits(bits: u32) -> Extras {
-        Extras { reference: bits & 1 != 0, reaper: bits & 2 != 0, samples: bits & 4 != 0, ableton: bits & 8 != 0 }
+        Extras { reference: bits & 1 != 0, reaper: bits & 2 != 0, samples: bits & 4 != 0, ableton: bits & 8 != 0, replay: bits & 16 != 0 }
     }
 }
 
@@ -287,7 +291,7 @@ impl Export {
             (true, None) => Some(samples(&self.tune, &self.source, song.duration_cycles)),
             (false, _) => None,
         };
-        Ok(package(&song, &self.source, reference, samples, self.extras.reaper, self.extras.ableton))
+        Ok(package(&song, &self.source, reference, samples, self.extras.reaper, self.extras.ableton, self.extras.replay))
     }
 }
 
@@ -451,23 +455,59 @@ fn legato_track(song: &Song, index: usize) -> bool {
 /// What a project holds for each track of the MIDI file: the track's name, the plugin's
 /// parameter values and its saved state. The plugin has the track's instrument, its
 /// program on, on the tune's chip.
+/// What the plugin of track `index` is set to: its knobs and its register program.
+fn track_sound(song: &Song, model: i32, index: usize) -> ([i32; params::COUNT], Option<sid_instrument::Program>) {
+    // Past the last patch: the notes with no instrument, on the default sound.
+    let (mut plain, program) = match song.patches.get(index) {
+        Some(patch) => (to_knobs(&at_frame_rate(patch, song.frame_cycles)).plain, Some(to_program(patch, song.frame_cycles).0)),
+        None => (params::default_plain(), None),
+    };
+    if let Some(at) = params::index_of(params::MODEL) {
+        plain[at] = model;
+    }
+    if let Some(at) = params::index_of(params::LEGATO) {
+        plain[at] = (index < song.patches.len() && legato_track(song, index)) as i32;
+    }
+    (plain, program)
+}
+
+/// The MIDI file as the plugin plays it: one instance per track, set as in the projects,
+/// each given its track's notes, all mixed as a DAW's master does. In one go: about as
+/// long as the tracks are many.
+fn replay(song: &Song, source: &Source, midi: &midi::MidiFile) -> Option<Vec<f32>> {
+    let found = reaper::notes(&midi.bytes)?;
+    let wanted = (song.duration_cycles * REFERENCE_RATE as u64 / song.clock_hz.max(1) as u64) as usize;
+    let per_tick = found.micros_per_quarter as f64 / found.ticks_per_quarter as f64 / 1e6 * REFERENCE_RATE as f64;
+    let model = (source.model == ChipModel::Mos8580) as i32;
+    let mut mix = vec![0.0f32; wanted];
+    let mut one = vec![0.0f32; wanted];
+    for (index, events) in found.tracks.iter().skip(1).enumerate() {
+        let (plain, program) = track_sound(song, model, index);
+        let mut player = crate::player::Player::new(REFERENCE_RATE);
+        player.set_plain(&plain);
+        player.set_program(program);
+        let mut at = 0usize;
+        for (tick, [status, key, velocity]) in events {
+            let to = ((*tick as f64 * per_tick) as usize).clamp(at, wanted);
+            player.render(&mut one[at..to]);
+            at = to;
+            player.note(*key, status & 0xF0 == 0x90 && *velocity > 0);
+        }
+        player.render(&mut one[at..]);
+        for (sum, sample) in mix.iter_mut().zip(&one) {
+            *sum += sample;
+        }
+    }
+    Some(mix)
+}
+
 fn project_tracks(song: &Song, source: &Source, midi: &midi::MidiFile) -> Vec<(String, [i32; params::COUNT], Vec<u8>)> {
     let model = (source.model == ChipModel::Mos8580) as i32;
     midi.tracks
         .iter()
         .enumerate()
         .map(|(index, name)| {
-            // Past the last patch: the notes with no instrument, on the default sound.
-            let (mut plain, program) = match song.patches.get(index) {
-                Some(patch) => (to_knobs(&at_frame_rate(patch, song.frame_cycles)).plain, Some(to_program(patch, song.frame_cycles).0)),
-                None => (params::default_plain(), None),
-            };
-            if let Some(at) = params::index_of(params::MODEL) {
-                plain[at] = model;
-            }
-            if let Some(at) = params::index_of(params::LEGATO) {
-                plain[at] = (index < song.patches.len() && legato_track(song, index)) as i32;
-            }
+            let (plain, program) = track_sound(song, model, index);
             (format!("{:02} {name}", index + 1), plain, reaper::plugin_state_labelled(&plain, program.as_ref(), &crate::program::label(name, &source.title)))
         })
         .collect()
@@ -489,7 +529,7 @@ fn reaper_project(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: 
     reaper::project(&midi.bytes, seconds, &tracks, if with_samples { &audio } else { &[] }, &[&title, NOTICE, "A reconstruction to edit, not the tune. See README.txt in the export."])
 }
 
-fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Option<String>)>, samples: Option<SampledSound>, reaper: bool, ableton: bool) -> Package {
+fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Option<String>)>, samples: Option<SampledSound>, reaper: bool, ableton: bool, with_replay: bool) -> Package {
     let midi = midi::to_midi(song, Layout::ByPatch);
     let seconds = song.duration_cycles as f64 / song.clock_hz.max(1) as f64;
     let unclassified = song.notes.iter().filter(|note| note.root.is_some() && note.patch.is_none_or(|index| index >= song.patches.len())).count();
@@ -594,7 +634,8 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     }
     json.push_str(&format!("  \"tracks\": [\n{}\n  ]\n}}\n", entries.join(",\n")));
 
-    let readme = readme(song, source, &tracks, midi.left_out, unclassified, seconds, reference.is_some(), project.is_some(), live_set.is_some(), sampled.as_ref().map(|(_, frames)| *frames));
+    let replayed = if with_replay { replay(song, source, &midi).map(|sound| wav(&sound)) } else { None };
+    let readme = readme(song, source, &tracks, midi.left_out, unclassified, seconds, reference.is_some(), replayed.is_some(), project.is_some(), live_set.is_some(), sampled.as_ref().map(|(_, frames)| *frames));
     let mut files: Vec<(&'static str, Vec<u8>)> = vec![("README.txt", readme.into_bytes()), ("song.mid", midi.bytes), ("song.sidpatch", bank(song, source).into_bytes()), ("mapping.json", json.into_bytes())];
     if let Some(project) = project {
         files.push(("song.rpp", project.into_bytes()));
@@ -608,11 +649,14 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     if let Some(((bytes, _), _)) = reference {
         files.push(("reference.wav", bytes));
     }
+    if let Some((bytes, _)) = replayed {
+        files.push(("replay.wav", bytes));
+    }
     Package { files, tracks, patches: song.patches.len(), notes: song.notes.len(), left_out: midi.left_out, unclassified, seconds, reference_gain, reference_stopped, sample_frames }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, unclassified: usize, seconds: f64, reference: bool, project: bool, live_set: bool, sample_frames: Option<usize>) -> String {
+fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, unclassified: usize, seconds: f64, reference: bool, replayed: bool, project: bool, live_set: bool, sample_frames: Option<usize>) -> String {
     let mut text = String::new();
     let mut say = |line: &str| {
         text.push_str(line);
@@ -645,6 +689,9 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
     }
     if reference {
         say("  reference.wav  the tune itself, to compare by ear");
+    }
+    if replayed {
+        say("  replay.wav     song.mid as UndeadSID plays it, one plugin per track, mixed");
     }
     say("");
     if project {
@@ -778,7 +825,7 @@ mod tests {
         }
         assert!(steps > 2, "{steps} steps");
         assert_eq!(sliced.sound, sampled_sound(ChipModel::Mos6581, &writes, cycles * 9));
-        assert_eq!((Extras::from_bits(5), Extras::from_bits(2).reaper), (Extras { reference: true, reaper: false, samples: true, ableton: false }, true));
+        assert_eq!((Extras::from_bits(5), Extras::from_bits(2).reaper), (Extras { reference: true, reaper: false, samples: true, ableton: false, replay: false }, true));
         assert!(Extras::from_bits(8).ableton && !Extras::from_bits(7).ableton);
     }
 

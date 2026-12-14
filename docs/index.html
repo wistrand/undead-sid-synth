@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261214zh">
+<link rel="stylesheet" href="style.css?v=20261214zk">
 </head>
 <body>
 
@@ -28,7 +28,8 @@
   <div class="container">
     <a class="brand" href="#top"><img src="logo.svg" alt="" width="24" height="24">UndeadSID</a>
     <div class="links">
-      <a href="#editor">Editor</a>
+      <a href="#editor">Try it</a>
+      <a href="#demo">Demo</a>
       <a href="#status">Status</a>
       <a href="#sound">Sound</a>
       <a href="#how">How it works</a>
@@ -56,7 +57,7 @@
 
 <section id="editor">
   <div class="container">
-    <h2>The editor</h2>
+    <h2>Try it</h2>
     <figure class="shot">
       <img src="screenshot.png" width="960" height="844" alt="The UndeadSID editor. A header with logo, oscilloscope, three envelope bars, chip selector and level knob. Three voice rows in orange, green and blue, each with waveform buttons, a filter switch and six knobs. A filter row, a modulation row, a piano keyboard with three keys lit, and a footer showing the patch Night Drive.">
       <button type="button" class="fullscreen live-only" aria-label="Fullscreen" title="Fullscreen. Or press F on the panel; Esc or F leaves it.">
@@ -64,6 +65,7 @@
       </button>
       <div class="panel-bar live-only">
         <button type="button" class="import" title="A .sid tune or a .sidpatch bank from your device. The same as dropping it on the panel.">Import SID</button>
+        <button type="button" class="demo-load" title="Puts Clean Room on the panel, a tune written for this project.">Import Clean Room</button>
         <input type="file" class="import-file sr-only" tabindex="-1" aria-hidden="true">
         <span class="export" hidden>
           <button type="button" title="The tune as a MIDI file plus its instruments, in one ZIP archive.">Export</button>
@@ -99,6 +101,49 @@
       The plugin draws this panel pixel by pixel, without a GPU or a UI toolkit. The page
       runs the same code, compiled to WebAssembly.
     </p>
+  </div>
+</section>
+
+<section id="demo">
+  <div class="container">
+    <h2>From a tune to a DAW project</h2>
+    <p>
+      Clean Room is a tune written for this project. Here is its first minute in four
+      forms. Play the two recordings after each other to hear what an export keeps and
+      what it loses.
+    </p>
+    <div class="flow">
+      <div class="node f-tune">
+        <h3>The tune</h3>
+        <p><a href="demo/clean_room.sid" download>clean_room.sid</a>, 3&nbsp;kB</p>
+        <button type="button" class="demo-load" hidden>Put it on the panel</button>
+      </div>
+      <div class="arrow across f-play">
+        <span class="what">The tune's own player code runs. The chip model sounds what it writes.</span>
+        <span class="shaft"><i></i><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 0L10 5L0 10z" fill="currentColor"/></svg></span>
+      </div>
+      <div class="node f-itself">
+        <h3>The tune audio</h3>
+        <audio controls preload="none" src="demo/clean_room-tune.mp3"></audio>
+      </div>
+      <div class="arrow down f-export">
+        <span class="shaft"><i></i><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 0L10 0L5 10z" fill="currentColor"/></svg></span>
+        <span class="what">Export finds the notes and the instruments.</span>
+      </div>
+      <div class="node f-zip">
+        <h3>The export</h3>
+        <p><a href="demo/clean_room-export.zip" download>clean_room-export.zip</a>, 202&nbsp;kB</p>
+        <p class="holds">The notes as a MIDI file, the instruments, a REAPER project and an Ableton Live set.</p>
+      </div>
+      <div class="arrow across f-replay">
+        <span class="what">Twelve tracks, each with its notes and one plugin, mixed as a DAW mixes them.</span>
+        <span class="shaft"><i></i><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 0L10 5L0 10z" fill="currentColor"/></svg></span>
+      </div>
+      <div class="node f-replayed">
+        <h3>The export, played by the plugin</h3>
+        <audio controls preload="none" src="demo/clean_room-undeadsid.mp3"></audio>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -281,6 +326,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261214zh" defer></script>
+<script src="player.js?v=20261214zk" defer></script>
 </body>
 </html>

@@ -4,9 +4,14 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261214zh';
+  const VERSION = '20261214zk';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
+  // The demo's recordings: starting one stops the other, so they are heard in turn.
+  const recordings = [...document.querySelectorAll('.flow audio')];
+  for (const one of recordings) {
+    one.addEventListener('play', () => recordings.forEach((other) => { if (other !== one) other.pause(); }));
+  }
   const figure = document.querySelector('figure.shot');
   if (!figure || !window.WebAssembly || !window.ResizeObserver) return;
 
@@ -181,6 +186,22 @@
       importInput.value = '';
       start();
       take(chosen);
+    });
+  }
+
+  // The demo's tune, put on the panel as if it had been dropped there.
+  for (const demoLoad of document.querySelectorAll('.demo-load')) {
+    demoLoad.hidden = false;
+    demoLoad.addEventListener('click', async () => {
+      start();
+      try {
+        const response = await fetch('demo/clean_room.sid');
+        if (!response.ok) return;
+        take(new File([await response.arrayBuffer()], 'clean_room.sid'));
+        if (!figure.contains(demoLoad)) figure.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (err) {
+        // Offline or blocked: the download link beside the button still works.
+      }
     });
   }
 

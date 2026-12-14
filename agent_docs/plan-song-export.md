@@ -118,6 +118,17 @@ The extractor writes every pitch movement as a table (`tab:`). `sid_instrument::
 got `PitchProgram::Table` (64 steps) and `speed` the same day, and this repository program
 format 2 to store them (`sid_params::program`, 304 bytes; format 1 still loads).
 
+The page got a demo that evening (user: the editor stays first on the page, no major text
+change, the four forms played on `clean_room.sid`): `docs/demo/` holds the tune, its first
+minute as the chip plays it, the same minute as the export's notes played by the plugin's
+instruments, and the export. `scripts/build-demo.sh` makes all four. The third is new
+code: `Extras::replay` (bit 16, `--replay`, `replay.wav`) plays every track of the MIDI
+file through a `Player` set as its track's plugin is in the projects and sums them, as a
+DAW's master would. It runs in `Export::finish` in one go and is slow, 20 s for the
+twelve tracks of that minute, so the panel and the page's export do not offer it. The
+two recordings are not level-matched: peak 1.00 and RMS 0.26 for the tune, 0.92 and 0.23
+for the replay. Nobody has listened to them yet.
+
 Later that evening the extractor in `undead-sid` began keeping the last step a short
 note's pitch falls to after its gate, where it is the instrument's own (reported on the
 snare of `clean_room.sid`). No interface changed; drum pitch tables are one step longer
