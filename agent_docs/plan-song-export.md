@@ -4,8 +4,7 @@ The plugin side of [undead-sid's song export plan](../../undead-sid/agent_docs/p
 a tune as an editable MIDI file plus its instruments, packaged so it can be opened in a DAW
 and played with UndeadSID. Status (2026-12-14): steps 1 to 4 built, the rest planned.
 
-Read against `undead-sid`'s working tree of 2026-12-14 (on top of `a673d86`, not committed
-there): its steps 1 and 2 are built, so nothing here waits on it any more.
+Read against `undead-sid` at `f565fc3` (committed and pushed 2026-12-14 12:33): its steps 1 and 2 are built, so nothing here waits on it any more.
 
 `undead-sid` owns the song representation, the note inference and the MIDI layout. This
 file owns what that plan assigns here: the package, the export action, loading a bank,
@@ -45,7 +44,7 @@ the MIDI layout or the `Song` fields here; link to them.
 | No file dialog exists, and none can be added without a dependency or platform code.                                        | inferred from the dependency record                        |
 | A dropped `.sidpatch` bank gives up to 64 patches, read with `sid_player::patch::Patch::parse_line` (step 1).              | `sid_params::tune::bank`                                   |
 
-## What `undead-sid` provides (read 2026-12-14, uncommitted there)
+## What `undead-sid` provides (read 2026-12-14, in its `f565fc3`)
 
 | Piece                                                                                                                                                                             | Where                                                   |
 |-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------|
@@ -61,7 +60,7 @@ the MIDI layout or the `Song` fields here; link to them.
 
 Measured here 2026-12-14 at 11:30 with `--export`, 60 s each: `kite_circuit.sid` gives 675
 notes and 51 instruments (52 from 12:10, after another change there), `clean_room.sid` 863 notes and 12. `undead-sid`'s extractor
-changed several times that day (uncommitted there), so the figures in the dated check
+changed several times that day (before its commit `f565fc3`), so the figures in the dated check
 notes below (601 notes, 35 instruments) are of the build of their moment; the
 byte-for-byte checks compared builds of the same moment.
 
@@ -209,8 +208,8 @@ plainly a copy of the tune's sound. Off unless asked for.
 
 ## Steps
 
-Steps 3 to 5 use `Song` and the MIDI writer of `undead-sid`, which exist in its working
-tree and are not committed there yet.
+Steps 3 to 5 use `Song` and the MIDI writer of `undead-sid`, which are in its commit
+`f565fc3` (2026-12-14).
 
 - [x] 1. Load a bank. A `.sidpatch` file dropped on the panel gives its patches to the
   selector, as a dropped tune does: knob values and a program each, the same switch, the
@@ -263,7 +262,8 @@ tree and are not committed there yet.
     notes and 51 instruments for `kite_circuit.sid`, 863 and 12 for `clean_room.sid`,
     60.0 s each; `mapping.json` parses and no track loses anything as a program. The
     byte comparison with `export_song` was not repeated.
-  - Not tried: importing `song.mid` in REAPER (the user's check, with step 5). Three
+  - Not tried: importing `song.mid` by hand in REAPER (the user's check, with step 5;
+    the REAPER project of step 4b, which names the same file, opens there). Three
     unit tests (JSON escaping, WAV scaling, refused input) pass with the workspace's
     (35 passed, 2026-12-14 11:33).
 - [x] 4. Export from the web page: a button that appears once a tune is dropped, wasm
@@ -319,10 +319,11 @@ tree and are not committed there yet.
     863 notes, every item 60.011 s, every bracket closed, each state 640 bytes with 40
     parameters, a format 2 program and chip 8580; a unit test reproduces the saved
     project's header line. `kite_circuit.sid`: 51 tracks, 143 kB archive.
-  - Not tried: opening it in REAPER (the user's check), Windows, macOS, another REAPER
-    version. The rest of the project file (a minimal set of lines, the `|` lines of the
-    project notes, the `E` lines of a MIDI source) is written from memory of the format,
-    not from a sample: inferred until it has been opened. Four unit tests here and one
+  - Opened in REAPER by the user (2026-12-14, Linux): "open fine". Which tunes, and
+    whether the tracks were also played and compared by ear, was not said.
+  - Not tried: Windows, macOS, another REAPER version. The rest of the project file (a
+    minimal set of lines, the `|` lines of the project notes, the `E` lines of a MIDI
+    source) is written from memory of the format, not from a sample. Four unit tests here and one
     in `state.rs` pass (workspace run of 2026-12-14, 40 passed).
 - [x] 4c. The tune's sampled sound as a file of its own, on request (handover from
   `undead-sid`, 2026-12-14): `samples.wav`, what the tune plays through the volume
@@ -345,10 +346,13 @@ tree and are not committed there yet.
     samples and get no file. One unit test (volume writes become sound where they were
     written), passed in the workspace run of 2026-12-14 12:24.
   - Inferred: the wave source lines of the REAPER project (`<SOURCE WAVE`, `FILE`), like
-    the MIDI item lines. Not opened in REAPER.
+    the MIDI item lines. Not known to have been opened in REAPER: the user's check of
+    2026-12-14 did not say whether a project with a sample track was among them.
 - [ ] 5. The DAW workflow, tested as a user would do it and written into `docs/INSTALL.md`
   or a page of its own: import, one instance per track, bank, patch, save, reopen. Record
   the host and version. This is the pass criterion for the remix goal.
+  - So far (2026-12-14): the REAPER project of step 4b opens in REAPER on Linux (user).
+    Not done: the by-hand route, save and reopen, the written steps, another host.
 - [ ] 6. Program change, so the host picks the patch per track and step 3 of the workflow
   stops being manual. See "Open questions": this is the hard one.
 - [ ] 7. Channel routing and multitimbral playback on one chip. Only after the user

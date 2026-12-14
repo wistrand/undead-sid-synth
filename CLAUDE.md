@@ -10,11 +10,11 @@ stay in `undead-sid` and are used as a pinned git dependency.
 
 Status: milestones 1 to 4 in progress, tested only in REAPER on Linux x64. `sid-vst3`
 plays the chip through `sid-instrument` with host parameters and saves its settings in the
-project. The editor has every control, a live monitor, a keyboard, factory patches and a
-resizable window. A dropped `.sid` file or `.sidpatch` bank gives its instruments as
+project. The editor has every control (a legato switch among them), a live monitor, a keyboard,
+factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` bank gives its instruments as
 patches, each with a register program that the project saves. The standalone and the web
 page export a tune as MIDI plus its instruments. It needs the sibling checkout at
-`../undead-sid` to build (temporary path dependency, see the plan).
+`../undead-sid` to build, at `f565fc3` or later (temporary path dependency, see the plan).
 
 ```
 DAW host -> sid-vst3 (events, automation, state) -> sid-instrument (notes to register writes)
@@ -62,7 +62,7 @@ scripts/dep-review.sh [--editor]                         # crates and licenses p
 
 - [agent_docs/plan.md](agent_docs/plan.md): architecture, editor design, the five milestones and their pass criteria. Read "Licensing" before adding any dependency and "Open questions" before starting a milestone.
 - [agent_docs/architecture-tune-patches.md](agent_docs/architecture-tune-patches.md): how a dropped tune or patch bank becomes patches, what a register program is and how it reaches the chip, what the project saves. Read before touching `sid_params::tune`, `sid_params::program`, the `PROG` state section or the PROGRAM switch.
-- [agent_docs/plan-song-export.md](agent_docs/plan-song-export.md): exporting a tune as MIDI plus its instruments, the plugin's part: bank loading, the package, the standalone's `--export`, the page's export button and the optional REAPER project are built; the DAW workflow and program change are not. The song and MIDI layout are owned by `undead-sid`'s plan of the same name.
+- [agent_docs/plan-song-export.md](agent_docs/plan-song-export.md): exporting a tune as MIDI plus its instruments, the plugin's part: bank loading, the package, the standalone's `--export`, the page's export button, the optional REAPER project and the optional samples file are built; the DAW workflow and program change are not. The song and MIDI layout are owned by `undead-sid`'s plan of the same name.
 - [agent_docs/dependencies.md](agent_docs/dependencies.md): every linked crate with version, license and cost. Update it with any `Cargo.toml` or `Cargo.lock` change.
 - [agent_docs/gotchas.md](agent_docs/gotchas.md): licensing, dependency and VST3 module traps. Skim before touching `Cargo.toml` or the entry points.
 

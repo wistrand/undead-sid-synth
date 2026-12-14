@@ -26,22 +26,22 @@ A window opened on a project whose program is playing starts with it on.
 
 ## Where the code is
 
-| Step                             | Code                                                                                       |
-|----------------------------------|--------------------------------------------------------------------------------------------|
-| Run the tune, find instruments   | `sid_player::extract::Extractor` (`undead-sid`), stepwise                                  |
-| Extraction for this project      | `sid_params::tune`: `Extraction`, `Instruments`, `title`, `NOT_IN_A_PATCH`                 |
-| A bank's patches                 | `sid_params::tune::bank`, `BankReading` in `editing.rs`                                    |
-| The tune's call rate             | `tune::program_speed` (programs), `tune::at_frame_rate` (knobs)                            |
-| Instrument to knob values        | `sid_params::tune::to_knobs`, which also lists what the knobs cannot say                   |
-| Instrument to program            | `sid_params::tune::to_program`                                                             |
-| Program type and playback        | `sid_instrument::Program` in `Patch::program` (`undead-sid`)                               |
-| Program bytes, the slot          | `sid_params::program`: `encode`, `decode`, `Slot`                                          |
-| Reading in slices                | `sid_editor::TuneJob`, `EditorParams::load_tune`, `Ui::tick`                               |
-| Drop, switch, dimming            | `sid_editor`: `Ui::drop_files`, `Ui::drop_tune`, `ProgramChoice`, `Kept`, `panel.rs`       |
-| Saved state                      | `crates/sid-vst3/src/state.rs`, section `PROG`                                             |
-| Plugin handoff                   | `link.rs`, `view.rs` (`Gesture::Program`), `processor.rs` (`Engine::program`)              |
-| Web page                         | `ui_file`, `ui_drop`, `ui_program`, `synth_program`, `program_message_length` in `sid-web` |
-| Standalone                       | `--drop FILE`, `--sid FILE`, `--knobs`, `--wav`, `--export` in `sid-standalone`            |
+| Step                           | Code                                                                                                    |
+|--------------------------------|---------------------------------------------------------------------------------------------------------|
+| Run the tune, find instruments | `sid_player::extract::Extractor` (`undead-sid`), stepwise                                               |
+| Extraction for this project    | `sid_params::tune`: `Extraction`, `Instruments`, `title`, `NOT_IN_A_PATCH`                              |
+| A bank's patches               | `sid_params::tune::bank`, `BankReading` in `editing.rs`                                                 |
+| The tune's call rate           | `tune::program_speed` (programs), `tune::at_frame_rate` (knobs)                                         |
+| Instrument to knob values      | `sid_params::tune::to_knobs`, which also lists what the knobs cannot say                                |
+| Instrument to program          | `sid_params::tune::to_program`                                                                          |
+| Program type and playback      | `sid_instrument::Program` in `Patch::program` (`undead-sid`)                                            |
+| Program bytes, the slot        | `sid_params::program`: `encode`, `decode`, `Slot`                                                       |
+| Reading in slices              | `sid_editor::TuneJob`, `EditorParams::load_tune`, `Ui::tick`                                            |
+| Drop, switch, dimming, removal | `sid_editor`: `Ui::drop_files`, `Ui::drop_tune`, `Ui::forget_tune`, `ProgramChoice`, `Kept`, `panel.rs` |
+| Saved state                    | `crates/sid-vst3/src/state.rs`, section `PROG`                                                          |
+| Plugin handoff                 | `link.rs`, `view.rs` (`Gesture::Program`), `processor.rs` (`Engine::program`)                           |
+| Web page                       | `ui_file`, `ui_drop`, `ui_forget`, `ui_program`, `synth_program`, `program_message_length` in `sid-web` |
+| Standalone                     | `--drop FILE`, `--sid FILE`, `--knobs`, `--wav`, `--export` in `sid-standalone`                         |
 
 ## Reading a tune or a bank
 
@@ -118,12 +118,13 @@ Ui::select_patch or the PROGRAM switch
 
 ## What is kept and what is saved
 
-| Thing                                  | Lives in                             | Survives                              |
-|----------------------------------------|--------------------------------------|---------------------------------------|
-| Knob values                            | the parameters                       | the project                           |
-| The program in use                     | `Slot`, state section `PROG`         | the project                           |
-| A program switched off                 | `Kept` (controller)                  | closing the window, not a reload      |
-| The tune's patch list and title        | `Kept` (controller)                  | closing the window, not a reload      |
+| Thing                                | Lives in                     | Survives                               |
+|--------------------------------------|------------------------------|----------------------------------------|
+| Knob values                          | the parameters               | the project                            |
+| The program in use                   | `Slot`, state section `PROG` | the project                            |
+| A program switched off               | `Kept` (controller)          | closing the window, not a reload       |
+| The tune's patch list and title      | `Kept` (controller)          | closing the window, not a reload       |
+| On the page: the dropped tune's file | the tab's session storage    | a reload of the tab, until Remove tune |
 
 The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 2,
 after the parameter entries. A section of 40 bytes in format 1, as builds before
@@ -139,7 +140,7 @@ the header of `crates/sid-params/src/program.rs`.
   `undead-sid/docs/tunes` are original and are the ones to test with.
 - Never change the meaning of a program format once a build has been published. A new
   layout takes a new format number.
-- Never call `Slot::set`, `Slot::get`, `Ui::tick`, `Ui::drop_files`, `Ui::drop_tune` or
+- Never call `Slot::set`, `Slot::get`, `Ui::tick`, `Ui::drop_files`, `Ui::drop_tune`, `Ui::forget_tune` or
   anything in `sid_params::tune` on an audio thread. `Slot::read` is the audio thread's.
 - Never treat `settings.patch.program` in the processor as the truth: `Engine::program` is.
 - Always tell the user that a saved project holds data derived from the tune they dropped,
@@ -154,6 +155,9 @@ the header of `crates/sid-params/src/program.rs`.
 - The host's undo of a patch change restores the parameters, not the program.
 - Only the first subsong is read, and there is no way to pick another.
 - The patch list is not saved: after a reload the sound is there, the list is not.
+- Only the page can take a tune's patches out again (Remove tune, `Ui::forget_tune`: back
+  to the factory list, the first factory patch if a tune patch was loaded, no program).
+  The plugin and the standalone have no control for it; another drop replaces the list.
 - Notes of a patch whose attack is faster than its release speak about 30 ms late: the
   chip's envelope counter has to wrap, and the instrument does no hard restart.
 - No lights on the keys for which voice plays.
