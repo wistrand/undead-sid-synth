@@ -153,7 +153,8 @@ another track.
   filter row. Checked by rendering the panel through the wasm, on and off.
 - Open: a tie across two tracks still gets a new attack; no rule inside one instance
   can cover it. A track with ties and chords gets no legato.
-- One unit test (`legato_ties_a_note_to_the_one_note_held`), not run. Not tried in a host.
+- One unit test (`legato_ties_a_note_to_the_one_note_held`), passed in the workspace run
+  of 2026-12-14 12:24 (43 passed). Not tried in a host.
 
 ## What the user does with an export
 
@@ -342,7 +343,7 @@ tree and are not committed there yet.
     220,831 samples that starts at the tune's start, the entry in `mapping.json`, the
     lines in `README.txt` and the track in `song.rpp`. The two original tunes play no
     samples and get no file. One unit test (volume writes become sound where they were
-    written), not run.
+    written), passed in the workspace run of 2026-12-14 12:24.
   - Inferred: the wave source lines of the REAPER project (`<SOURCE WAVE`, `FILE`), like
     the MIDI item lines. Not opened in REAPER.
 - [ ] 5. The DAW workflow, tested as a user would do it and written into `docs/INSTALL.md`

@@ -20,7 +20,7 @@ account, no sample packs, no internet connection.
 - Triangle, saw, pulse and noise per voice, with pulse width and ADSR
 - Low-pass, band-pass and high-pass filter with cutoff and resonance, per-voice routing
 - Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
-- Pitch bend
+- Pitch bend, and a legato switch that ties a note played over a held one
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
   can edit, or as the frame-by-frame register program the tune used
 - Export a tune as a MIDI file plus its instruments, from the web page or the standalone
