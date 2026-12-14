@@ -609,7 +609,11 @@ pub fn to_program(patch: &Patch, frame_cycles: u32) -> (Program, Vec<String>) {
             PitchProgram::Table { steps: all, len: len as u8, end }
         }
     };
-    (Program { wave, wave_len: steps.max(1) as u8, pulse, pitch, speed: program_speed(frame_cycles) }, lost)
+    // A program whose steps go on after the tune's gate clears the gate itself: the
+    // ticks its gated steps last. The first step's count includes the note-on's tick.
+    let gated: u32 = patch.wave.iter().take_while(|(control, _)| control & 1 == 1).map(|(_, frames)| (*frames).max(1) as u32).sum();
+    let gate_ticks = if gated > 0 && patch.wave.iter().any(|(control, _)| control & 1 == 0) { gated.min(255) as u8 } else { 0 };
+    (Program { wave, wave_len: steps.max(1) as u8, pulse, pitch, speed: program_speed(frame_cycles), gate_ticks, cut: patch.cut }, lost)
 }
 
 #[cfg(test)]

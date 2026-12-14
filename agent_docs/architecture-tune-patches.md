@@ -38,6 +38,7 @@ A window opened on a project whose program is playing starts with it on.
 | Program type and playback      | `sid_instrument::Program` in `Patch::program` (`undead-sid`)                                            |
 | Program bytes, the slot        | `sid_params::program`: `encode`, `decode`, `Slot`                                                       |
 | Reading in slices              | `sid_editor::TuneJob`, `EditorParams::load_tune`, `Ui::tick`                                            |
+| Export from the panel          | `sid_editor::ExportJob`, `TuneFile`, `EditorParams::export_tune`, `Ui::export_more`, `write_export`     |
 | Drop, switch, dimming, removal | `sid_editor`: `Ui::drop_files`, `Ui::drop_tune`, `Ui::forget_tune`, `ProgramChoice`, `Kept`, `panel.rs` |
 | Saved state                    | `crates/sid-vst3/src/state.rs`, section `PROG`                                                          |
 | Plugin handoff                 | `link.rs`, `view.rs` (`Gesture::Program`), `processor.rs` (`Engine::program`)                           |
@@ -128,9 +129,11 @@ Ui::select_patch or the PROGRAM switch
 | The dropped `.sid` file (path, bytes) | `Kept` (controller)          | closing the window, not a reload       |
 | On the page: the dropped tune's file  | the tab's session storage    | a reload of the tab, until Remove tune |
 
-The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 2,
-after the parameter entries. A section of 40 bytes in format 1, as builds before
-2026-12-14 wrote it, still loads: speed one, no table. A state without the section has no
+The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 3,
+after the parameter entries. Format 2 (the same 304 bytes without gate ticks and cut,
+written on 2026-12-14 until the evening) still loads: the gate follows the note and the
+patch's release runs. A section of 40 bytes in format 1, as builds before 2026-12-14 wrote
+it, still loads: speed one, no table. A state without the section has no
 program and clears the one in use. A section that is cut short, or of a format this build
 does not know, is taken as absent and the parameters still load. The byte layout is in
 the header of `crates/sid-params/src/program.rs`.
@@ -143,7 +146,7 @@ the header of `crates/sid-params/src/program.rs`.
 - Never change the meaning of a program format once a build has been published. A new
   layout takes a new format number.
 - Never call `Slot::set`, `Slot::get`, `Ui::tick`, `Ui::drop_files`, `Ui::drop_tune`, `Ui::forget_tune` or
-  anything in `sid_params::tune` on an audio thread. `Slot::read` is the audio thread's.
+  anything in `sid_params::tune` or `sid_params::export` on an audio thread. `Slot::read` is the audio thread's.
 - Never treat `settings.patch.program` in the processor as the truth: `Engine::program` is.
 - Always tell the user that a saved project holds data derived from the tune they dropped,
   in the place they meet it. It is said in three: on the panel under the tune's title
@@ -156,6 +159,15 @@ the header of `crates/sid-params/src/program.rs`.
 
 - The host's undo of a patch change restores the parameters, not the program.
 - Only the first subsong is read, and there is no way to pick another.
+- The panel's EXPORT button is there only for a `.sid` file dropped from a disk in this
+  session: the file is not saved, so a reloaded project has no button until the tune is
+  dropped again.
+- A program's first step lasts between one and two ticks, since the instrument's tick is
+  not restarted at the note-on (reported by the `undead-sid` session, 2026-12-14; a fix
+  belongs in `sid-instrument`).
+- With one instance per instrument nothing ends a note when the tune gave its voice to
+  another instrument, and ring modulation and sync have no partner voice. `Program::cut`
+  covers most note ends.
 - The patch list is not saved: after a reload the sound is there, the list is not.
 - Only the page can take a tune's patches out again (Remove tune, `Ui::forget_tune`: back
   to the factory list, the first factory patch if a tune patch was loaded, no program).
@@ -172,7 +184,9 @@ the header of `crates/sid-params/src/program.rs`.
   position (`Ui::program_wanted`) as it was.
 - Loading a format 1 section is covered by a unit test, not yet by opening an older
   project in a host.
-- Untested: Windows, macOS, a real drag onto the standalone window or the web page.
+- A real drag of a tune works in a host on Linux and on macOS and onto the web page (user,
+  2026-12-14). Untested: a drop in a host on Windows, and a real drag onto the standalone
+  window.
 
 ## Checking it
 

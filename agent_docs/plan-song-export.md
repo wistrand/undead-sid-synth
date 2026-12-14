@@ -4,7 +4,7 @@ The plugin side of [undead-sid's song export plan](../../undead-sid/agent_docs/p
 a tune as an editable MIDI file plus its instruments, packaged so it can be opened in a DAW
 and played with UndeadSID. Status (2026-12-14): steps 1 to 4 built, the rest planned.
 
-Read against `undead-sid` at `f565fc3` (committed and pushed 2026-12-14 12:33): its steps 1 and 2 are built, so nothing here waits on it any more.
+Read against `undead-sid` at `f565fc3` (committed and pushed 2026-12-14 12:33): its steps 1 and 2 are built, so nothing here waits on it any more. Since that evening the code needs its later work too (`Program::gate_ticks` and `cut`, in `62d3634`).
 
 `undead-sid` owns the song representation, the note inference and the MIDI layout. This
 file owns what that plan assigns here: the package, the export action, loading a bank,
@@ -28,7 +28,8 @@ the MIDI layout or the `Song` fields here; link to them.
 - Never write a file from the audio thread, and never from the plugin's processor at all.
 - Never change a parameter ID, the plugin ID or the meaning of state version 1 or of a
   program format for this. New saved data is a new tagged section (`state.rs`); a new
-  program layout is a new format number (format 2 since 2026-12-14, for pitch tables).
+  program layout is a new format number (format 2 since 2026-12-14, for pitch tables;
+  format 3 since that evening, for gate ticks and the cut).
 
 ## Where this repository stands (checked against the source, 2026-12-14)
 
@@ -116,6 +117,18 @@ a tune carries a comment line saying so (`tune::bank_rate_comment`, the same wor
 The extractor writes every pitch movement as a table (`tab:`). `sid_instrument::Program`
 got `PitchProgram::Table` (64 steps) and `speed` the same day, and this repository program
 format 2 to store them (`sid_params::program`, 304 bytes; format 1 still loads).
+
+That evening `Program` got `gate_ticks` (the program clears the gate itself after so many
+ticks, for a drum gated for one frame inside a longer note) and `cut` (the envelope
+registers written some ticks after the note-off, which ends a sound the tune ended). Asked
+for by the `undead-sid` session, which filled both in `tune::to_program`. Format 3 stores
+them in bytes of format 2 that were zero (19, 37, 46..48), so the length is unchanged and
+every holder of program bytes (state section, slot, page message, REAPER and Live exports)
+works as it is. A build that knows only format 2 plays a format 3 patch without its
+program, as the format rule says. A cut waits 254 ticks at most. Unit tests cover the
+round trip and that format 2 still reads. Exports made with it from the panel in REAPER
+play right (user, 2026-12-14: "works fine"). Archives exported earlier that day hold
+format 2 programs and sound as before: export again to get the gate and the cut.
 
 - Program mode plays tables in full. No instrument of the two original tunes loses
   anything in its program (`mapping.json`, `not_in_the_program` empty for all 51 and 12).
@@ -281,8 +294,9 @@ Steps 3 to 5 use `Song` and the MIDI writer of `undead-sid`, which are in its co
     are refused with a reason. In headless Chrome, with a synthetic drop and the
     download intercepted: the button appears, shows progress, is disabled meanwhile and
     hands over a 25,536-byte ZIP (5.3 MB with the sound).
-  - Not tried: a real drag and a real download in a browser, Firefox, Safari. The wasm
-    grew from 348 kB to 448 kB.
+  - A real drag onto the page and the export with its download work (user, 2026-12-14;
+    which browser was not said). Not tried: Firefox and Safari by name. The wasm grew from
+    348 kB to 448 kB.
   - Later still: the status has a line of its own in the bar (it was cut short beside
     three boxes), and a Remove tune button takes the tune off the panel (`Ui::forget_tune`,
     `ui_forget`) and out of the tab's storage. Checked in headless Chrome: after the
@@ -429,7 +443,7 @@ edits a note, and finds everything again after reopening the project.
 - Whether the bank drop of step 1 should also take the package itself (the ZIP), reading
   the bank out of it. Reading a stored ZIP made here is easy; reading any ZIP is not.
 
-## Ableton Live set (trial, 2026-12-14)
+## Ableton Live set (2026-12-14)
 
 Asked by the user: the export as a Live set, as it exists for REAPER. `sid_params::ableton` writes one from the same inputs as `reaper::project` (the export's MIDI bytes, the length, a name and a plugin state per track, plus the plain parameter values). Since the same day it is in the export: extras bit 8, `song.als` in the archive, `--ableton` on the standalone, a "Live set" checkbox on the page, and `"live_set"` in `mapping.json`.
 
@@ -440,7 +454,7 @@ Asked by the user: the export as a Live set, as it exists for REAPER. `sid_param
 - Notes go into one arrangement clip per track, grouped by key, times in beats. A tempo outside 20 to 999 is brought into that range and the beats rescaled, so times in seconds stay.
 - gzip with stored blocks, written in the module (`ableton::gzip`): no compressor, no new crate. Inferred that Live reads it: any inflate does.
 - Checked here: the trial set (`cargo run --release -p sid-params --example ableton_trial -- OUT.als`, two tracks of hand-made notes, different chip model and level) unpacks with Python's gzip, parses as XML, has 1042 numbers and none twice, and its parameter names, IDs and ranges equal the saved set's. Its five unit tests pass (workspace run of 2026-12-14 18:31, 54 passed).
-- Live 12.4.25b3 on macOS opens the trial set (user, 2026-12-14). Not yet reported: whether each track plays its notes with the settings given (chip model, level), and whether an older Live opens it.
+- Not known: whether a Live older than 12.4.25b3 opens it.
 - Open: the pieces are 100 kB of XML saved by Ableton's program from the user's own set, committed as source. The user decides whether that is acceptable in an Apache-2.0 repository. A set saved by a beta may not open in an older Live (`MinorVersion="12.0_12402"`).
 - Live 12.4.25b3 opened the trial set with the right notes, clip length and plugin settings (user, 2026-12-14), so Live takes the plugin's state from the stored bytes. A set from a real export (`kite_circuit.sid`, 52 tracks) parses and has no number twice; nobody has opened that one in Live. Sets exported from the panel in REAPER on Linux (several tunes, copied to the Mac) work in Live 12.4.25b3 (user, 2026-12-14: "works", no detail on which were opened). It is on the user's Mac as `~/Documents/undead-sid-export-test.als`.
 - Cost: 118 kB of XML per track, stored unpacked, so that export's `song.als` is 6.2 MB. A small deflate writer (fixed Huffman codes and back-references) would shrink it by an order of magnitude with no new crate: not built, the user decides. The page's wasm grew from 585 kB to 747 kB with the pieces and the panel's export.
@@ -455,4 +469,4 @@ Asked by the user: the export from the plugin too, as on the page. An EXPORT but
 - Fixed choices: first subsong, 60 s, with the REAPER project, the Live set and the samples, without the tune's own sound (`editing.rs`, `export_tune`).
 - The editor keeps the dropped file's path and bytes in `sid_editor::Kept` (`TuneFile`), so the button survives closing the window. It is not saved with the project: after a reload there is no button until the tune is dropped again. A patch bank or a tune given as bytes (the page) has no button; the page has its own.
 - It runs on the frame timer in slices like reading (`Ui::export_more`, `sid_editor::ExportJob`). The last slice (samples pass, packing, writing) is one call: 1.0 s for `kite_circuit.sid` here, during which a host's window does not respond on Windows and macOS, where the editor runs on the host's main thread. The footer says EXPORTING: WRITING before it starts.
-- Checked headless with `cargo run --release -p sid-params --features editor,tune --example panel_export -- TUNE.sid`: reads the tune, presses the button, and the archive with six files is in the folder; a second run writes `-export-2.zip`; with a `user-dirs.dirs` naming `Dokument` it goes there. Run with `HOME` set to a scratch folder. In REAPER on Linux the button exported a tune (user, 2026-12-14, the build that still wrote beside the tune).
+- Checked headless with `cargo run --release -p sid-params --features editor,tune --example panel_export -- TUNE.sid`: reads the tune, presses the button, and the archive with six files is in the folder; a second run writes `-export-2.zip`; with a `user-dirs.dirs` naming `Dokument` it goes there. Run with `HOME` set to a scratch folder. In REAPER on Linux the button exported several tunes into the folder (user, 2026-12-14). Two tunes came out twice with identical bytes; whether from two presses is not known.

@@ -5,8 +5,9 @@ runs as a VST3 plugin in a DAW, as a program of its own on Linux, and in a web b
 
 Try it without installing anything: <https://wistrand.github.io/undead-sid-synth/>
 
-Status: early development. The plugin has only been tested in REAPER on Linux, the Windows
-and macOS builds have never been built or run, and there is nothing to download yet.
+Status: early development. The plugin is tested in REAPER on Linux and in Ableton Live 12
+Beta on macOS. On macOS the editor was drawn at half size; a fix is made and not confirmed
+yet. The Windows build compiles and has never been run. There is nothing to download yet.
 
 The sound comes from [undead-sid](https://github.com/wistrand/undead-sid), a clean-room
 model of the SID chip written without reading or running any existing emulator. This

@@ -1,7 +1,7 @@
 # Builds the macOS archive on a GitHub runner, since it cannot be built on Linux.
 # Started by hand (Actions tab, "Run workflow"). The archive is an artifact of the run.
-# It built and signed on 2026-12-14. The result is untested until someone loads it in a
-# host on a Mac.
+# It built and signed on 2026-12-14. That build loads and plays in Ableton Live 12 Beta on
+# macOS 26 once its quarantine mark is removed.
 name: macOS build
 
 on:
