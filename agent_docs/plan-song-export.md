@@ -289,6 +289,12 @@ Steps 3 to 5 use `Song` and the MIDI writer of `undead-sid`, which are in its co
     reload. The status line is there from the start, so an export does not move the
     page; the bar shows only while a tune is held; Fullscreen is an icon in the block's
     top right corner (user asked for all three).
+  - Import SID (user, 2026-12-14: a phone cannot drag a file in): a button in the bar
+    opens the system's file chooser and hands the file over as a drop does. The bar is
+    therefore always there; export still appears only while a tune is held. The input
+    has no type filter (inferred: a filter greys out `.sid` where the system does not
+    know the extension). Checked in headless Chrome by setting the input's file: the
+    tune is read, export appears, the tune is stored. Not tried on a phone.
   - Later the same day: the export controls moved into a bar attached under the panel,
     in the panel's colors, with the notice in it; the page keeps a dropped tune in the
     tab's session storage and gives it to the panel again after a reload (a non-tune

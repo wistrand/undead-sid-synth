@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261214n';
+  const VERSION = '20261214v';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -154,9 +154,7 @@
   // ---- a dropped .sid file: its instruments join the patch selector. The file never
   // leaves the page; the wasm runs the tune's code to find them.
   canvas.addEventListener('dragover', (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
-  canvas.addEventListener('drop', async (e) => {
-    e.preventDefault();
-    const dropped = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  const take = async (dropped) => {
     if (!dropped) return;
     let data = new Uint8Array(0);
     // Larger than any tune: hand over nothing, and the panel says what it thinks of that.
@@ -164,7 +162,26 @@
       try { data = new Uint8Array(await dropped.arrayBuffer()); } catch (err) { /* unreadable: as above */ }
     }
     remember(give(dropped.name, data) ? { name: dropped.name, data } : null);
+  };
+  canvas.addEventListener('drop', (e) => {
+    e.preventDefault();
+    take(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
   });
+  // The same by a button, for a phone or a tablet, where nothing can be dragged in. The
+  // input takes any file: a type filter greys tunes out where the system does not know
+  // the extension, and the panel says what it thinks of a file that is no tune.
+  const importButton = figure.querySelector('.import');
+  const importInput = figure.querySelector('.import-file');
+  if (importButton && importInput) {
+    importButton.addEventListener('click', () => importInput.click());
+    importInput.addEventListener('change', () => {
+      const chosen = importInput.files && importInput.files[0];
+      // Emptied, so choosing the same file again is a change too.
+      importInput.value = '';
+      start();
+      take(chosen);
+    });
+  }
 
   // Hands a file to the panel as a drop. Returns whether it is a tune, which can be
   // exported and is worth remembering; a patch bank or anything else is neither.

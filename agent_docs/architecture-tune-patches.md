@@ -7,7 +7,8 @@ questions", "Tune-extracted patches".
 
 ## What the user gets
 
-Drop a `.sid` file on the panel. The footer counts the percent read, then the tune's
+Drop a `.sid` file on the panel (on the web page also: Import SID under it, for devices
+that cannot drag a file in). The footer counts the percent read, then the tune's
 instruments (at most nine, most used first) follow the factory patches in the selector and
 the first is loaded. The tune's title stays in the filter row. Each tune patch is two
 things at once:

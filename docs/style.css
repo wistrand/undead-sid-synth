@@ -62,7 +62,8 @@ nav .links a:hover { color: var(--text); }
 
 header.hero { padding: 24px 0 16px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-header.hero p { color: var(--muted); max-width: 62ch; margin-top: 14px; font-size: 1.05rem; }
+/* As wide as the editor block under it. */
+header.hero p { color: var(--muted); margin-top: 14px; font-size: 1.05rem; }
 
 section { padding: 36px 0; border-top: 1px solid var(--border); }
 section h2 { font-size: 1.25rem; margin-bottom: 14px; }
@@ -101,9 +102,8 @@ figure.shot:not(.live) .live-only { display: none; }
 figure.shot canvas:fullscreen { width: 100vw; height: 100vh; max-width: none; aspect-ratio: auto; border-radius: 0; background: #0e0d1a; }
 figure.shot canvas:-webkit-full-screen { width: 100vw; height: 100vh; max-width: none; aspect-ratio: auto; border-radius: 0; background: #0e0d1a; }
 /* The bar under the live panel: part of the instrument, in the panel's own colors
-   whatever the page's theme. Export appears in it (player.js) once a tune is dropped. */
-figure.shot.live.has-tune canvas { border-radius: 4px 4px 0 0; }
-figure.shot:not(.has-tune) .panel-bar { display: none; }
+   whatever the page's theme. Import is always there; export appears in it (player.js) once a tune is held. */
+figure.shot.live canvas { border-radius: 4px 4px 0 0; }
 figure.shot .panel-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
   max-width: 720px; margin: 0 auto; padding: 6px 10px 8px; border-radius: 0 0 4px 4px;
