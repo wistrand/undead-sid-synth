@@ -28,11 +28,13 @@ pub struct Frame {
     pub scope: [(i8, i8); SCOPE_COLUMNS],
     /// Envelope level per voice, 0..=255.
     pub envelopes: [u8; 3],
-    /// The note each voice holds, or [NO_NOTE].
-    pub notes: [u8; 3],
+    /// The note each voice holds, or [NO_NOTE]: chip by chip, three voices each.
+    pub notes: [u8; VOICES],
 }
 
 pub const NO_NOTE: u8 = 255;
+/// Voices that can hold a note: four chips of three.
+pub const VOICES: usize = 12;
 
 pub struct Monitor {
     ring: Box<[AtomicU32]>,
@@ -43,7 +45,7 @@ pub struct Monitor {
     /// Audio-thread state: input samples since the last one kept.
     phase: AtomicU32,
     envelopes: [AtomicU8; 3],
-    notes: [AtomicU8; 3],
+    notes: [AtomicU8; VOICES],
     /// The other direction: one bit per note held on the editor's keyboard. The audio
     /// thread reads it at the start of each block and plays the differences.
     keys: [AtomicU64; 2],
@@ -57,7 +59,7 @@ impl Monitor {
             stride: AtomicU32::new(1),
             phase: AtomicU32::new(0),
             envelopes: [AtomicU8::new(0), AtomicU8::new(0), AtomicU8::new(0)],
-            notes: [AtomicU8::new(NO_NOTE), AtomicU8::new(NO_NOTE), AtomicU8::new(NO_NOTE)],
+            notes: std::array::from_fn(|_| AtomicU8::new(NO_NOTE)),
             keys: [AtomicU64::new(0), AtomicU64::new(0)],
         })
     }
@@ -90,7 +92,7 @@ impl Monitor {
 
     /// Audio thread: stores the samples just rendered, and the envelope levels and held
     /// notes after them.
-    pub fn push(&self, samples: &[f32], envelopes: [u8; 3], notes: [u8; 3]) {
+    pub fn push(&self, samples: &[f32], envelopes: [u8; 3], notes: [u8; VOICES]) {
         let stride = self.stride.load(Ordering::Relaxed);
         let mut phase = self.phase.load(Ordering::Relaxed);
         let mut written = self.written.load(Ordering::Relaxed);

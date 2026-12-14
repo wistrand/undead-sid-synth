@@ -45,7 +45,12 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
       }
       // Samples go out as the chip produced them; the panel's LEVEL knob is the volume.
       const buf = new Float32Array(x.memory.buffer, x.synth_render(n), n);
-      for (let c = 0; c < out.length; c++) out[c].set(buf);
+      const right = new Float32Array(x.memory.buffer, x.synth_right(), n);
+      out[0].set(buf);
+      if (out.length > 1) out[1].set(right);
+      // One channel out, and for the monitor: the mean of the two.
+      for (let i = 0; i < n; i++) buf[i] = (buf[i] + right[i]) * 0.5;
+      if (out.length === 1) out[0].set(buf);
       if (this.fill + n > MONITOR_BLOCK) this.flush();
       if (n <= MONITOR_BLOCK) {
         this.block.set(buf, this.fill);
@@ -62,7 +67,7 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
   flush() {
     const samples = this.block.slice(0, this.fill);
     this.fill = 0;
-    this.port.postMessage({ type: 'monitor', samples, envelopes: this.x.synth_envelopes(), notes: this.x.synth_notes() }, [samples.buffer]);
+    this.port.postMessage({ type: 'monitor', samples, envelopes: this.x.synth_envelopes(), notes: [this.x.synth_notes(0), this.x.synth_notes(1), this.x.synth_notes(2)] }, [samples.buffer]);
   }
 }
 

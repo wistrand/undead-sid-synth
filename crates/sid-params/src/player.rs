@@ -1,34 +1,25 @@
 //! The instrument played from normalized parameter values and a set of held keys: the
 //! whole synth for a caller that has no host, such as the web page's audio thread.
 
-use sid_instrument::Instrument;
-
+use crate::chips::Chips;
 use crate::params::{self, Settings};
 
-/// "No note" in [Player::notes].
-pub const NO_NOTE: u8 = 255;
+pub use crate::chips::NO_NOTE;
 
-/// Starts a note. With `legato`, a note played while exactly one other note is held is
-/// tied to that note: the voice moves to the new pitch with no new attack, and the
-/// first note's note-off, when it comes, does nothing. With no note or with two held it
-/// is an ordinary note: an overlap alone cannot tell a line from a chord, so a chord
-/// has to be played with legato off. No allocation.
-pub fn note_on(instrument: &mut Instrument, note: u8, legato: bool) {
-    if legato {
-        let mut others = (0..sid_instrument::VOICES).filter_map(|voice| instrument.held_note(voice)).filter(|held| *held != note);
-        if let (Some(from), None) = (others.next(), others.next()) {
-            // Still an ordinary note if this one is already held.
-            instrument.note_on_tied(note, from);
-            return;
-        }
-    }
-    instrument.note_on(note);
+/// Starts a note on `chips` ([Chips::note_on] says which chip and voice take it, and what
+/// `legato` does). Every played note goes through here: the processor, the standalone
+/// and the page must agree on it. No allocation.
+pub fn note_on(chips: &mut Chips, note: u8, legato: bool) {
+    chips.note_on(note, legato);
 }
+
+/// Samples mixed to mono per round in [Player::render].
+const CHUNK: usize = 256;
 
 pub struct Player {
     settings: Settings,
     dirty: bool,
-    instrument: Instrument,
+    chips: Chips,
     /// The keys already played, one bit per note.
     keys_seen: [u64; 2],
 }
@@ -37,7 +28,7 @@ impl Player {
     /// Allocates and settles the chips. Never call it from a real-time callback.
     pub fn new(sample_rate: u32) -> Player {
         let settings = Settings::new();
-        Player { instrument: Instrument::new(settings.model, sample_rate), settings, dirty: true, keys_seen: [0; 2] }
+        Player { chips: Chips::new(settings.model, sample_rate), settings, dirty: true, keys_seen: [0; 2] }
     }
 
     /// Sets the parameter at `index` from a normalized value. No allocation.
@@ -62,6 +53,8 @@ impl Player {
 
     /// Plays what changed in the set of held keys, one bit per note. No allocation.
     pub fn set_keys(&mut self, keys: [u64; 2]) {
+        // The count decides where a note goes, so it is in force before the note.
+        self.chips.set_count(self.settings.chips);
         for (word, (now, seen)) in keys.iter().zip(self.keys_seen.iter_mut()).enumerate() {
             let mut changed = *now ^ *seen;
             while changed != 0 {
@@ -69,35 +62,55 @@ impl Player {
                 changed &= changed - 1;
                 let note = (word * 64 + bit as usize) as u8;
                 if *now >> bit & 1 == 1 {
-                    note_on(&mut self.instrument, note, self.settings.legato);
+                    note_on(&mut self.chips, note, self.settings.legato);
                 } else {
-                    self.instrument.note_off(note);
+                    self.chips.note_off(note);
                 }
             }
             *seen = *now;
         }
     }
 
-    /// Renders the next mono samples. No allocation.
-    pub fn render(&mut self, out: &mut [f32]) {
+    fn settle(&mut self) {
         if self.dirty {
-            self.instrument.set_model(self.settings.model);
-            self.instrument.set_level(self.settings.level);
-            self.instrument.set_patch(&self.settings.patch);
-            self.instrument.set_pitch_bend(self.settings.bend);
+            self.chips.set_count(self.settings.chips);
+            self.chips.set_spread(self.settings.spread);
+            self.chips.set_model(self.settings.model);
+            self.chips.set_level(self.settings.level);
+            self.chips.set_patch(&self.settings.patch);
+            self.chips.set_pitch_bend(self.settings.bend);
             self.dirty = false;
         }
-        self.instrument.render(out);
     }
 
-    /// Envelope level per voice, 0..=255.
+    /// Renders the next samples of both channels. No allocation.
+    pub fn render_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.settle();
+        self.chips.render(left, right);
+    }
+
+    /// Renders the next samples as one channel: the mean of left and right, which with
+    /// no spread is either of them. No allocation.
+    pub fn render(&mut self, out: &mut [f32]) {
+        self.settle();
+        let (mut left, mut right) = ([0.0f32; CHUNK], [0.0f32; CHUNK]);
+        for block in out.chunks_mut(CHUNK) {
+            let n = block.len();
+            self.chips.render(&mut left[..n], &mut right[..n]);
+            for (sample, (l, r)) in block.iter_mut().zip(left.iter().zip(&right)) {
+                *sample = (l + r) * 0.5;
+            }
+        }
+    }
+
+    /// Envelope level per voice row, 0..=255: the highest among the chips.
     pub fn envelopes(&self) -> [u8; 3] {
-        std::array::from_fn(|voice| self.instrument.envelope(voice))
+        self.chips.envelopes()
     }
 
-    /// The note each voice holds, or [NO_NOTE].
-    pub fn notes(&self) -> [u8; 3] {
-        std::array::from_fn(|voice| self.instrument.held_note(voice).unwrap_or(NO_NOTE))
+    /// The note each voice holds, or [NO_NOTE]: chip by chip, three each.
+    pub fn notes(&self) -> [u8; crate::chips::VOICES] {
+        self.chips.notes()
     }
 }
 

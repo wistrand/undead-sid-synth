@@ -11,7 +11,7 @@ standalone, the web page, the tune export and the packaging. The chip, the 6502 
 stay in `undead-sid` and are used as a pinned git dependency.
 
 Status: milestones 1 to 4 in progress, tested only in REAPER on Linux x64. `sid-vst3`
-plays the chip through `sid-instrument` with host parameters and saves its settings in the
+plays one to four chips through `sid-instrument` with host parameters and saves its settings in the
 project. The editor has every control (a legato switch among them), a live monitor, a keyboard,
 factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` bank gives its instruments as
 patches, each with a register program that the project saves. The standalone and the web
@@ -19,7 +19,8 @@ page export a tune as MIDI plus its instruments. It needs the sibling checkout a
 `../undead-sid` to build, at `f565fc3` or later (temporary path dependency, see the plan).
 
 ```
-DAW host -> sid-vst3 (events, automation, state) -> sid-instrument (notes to register writes)
+DAW host -> sid-vst3 (events, automation, state) -> sid_params::chips (which chip takes a note, stereo mix)
+         -> sid-instrument, one per chip (notes to register writes)
          -> sid-core (chip + C64 output path) -> audio buffer
 sid-editor (window, input) -> sid-draw (pixels)        # optional, feature `gui`
 sid-standalone: the same editor and instrument without a host, audio piped to a player
@@ -36,7 +37,7 @@ a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a re
 | `agent_docs/`                      | the plan, the dependency record and the gotchas (linked below)                                                                                                                                                                                                                                                                      |
 | `crates/sid-vst3/`                 | the plugin module: factory, processor, controller, parameters                                                                                                                                                                                                                                                                       |
 | `crates/sid-draw/`                 | software drawing into a caller-owned pixel buffer, bitmap font                                                                                                                                                                                                                                                                      |
-| `crates/sid-params/`               | parameter table, factory patches, `Player`, `tune` (a `.sid` file's or a `.sidpatch` bank's instruments as patches), `program` (program bytes and the slot to the audio thread), `zip` (an uncompressed archive writer), `export` (a tune as MIDI, bank and description in one archive), `reaper` (that export as a REAPER project) |
+| `crates/sid-params/`               | parameter table, factory patches, `chips` (up to four chips played as one instrument, in stereo), `Player`, `tune` (a `.sid` file's or a `.sidpatch` bank's instruments as patches), `program` (program bytes and the slot to the audio thread), `zip` (an uncompressed archive writer), `export` (a tune as MIDI, bank and description in one archive), `reaper` (that export as a REAPER project) |
 | `crates/sid-editor/`               | the panel, its input logic (`ui.rs`: drag, keys, file drop, program switch) and, behind feature `window`, its window                                                                                                                                                                                                                |
 | `crates/sid-web/`                  | the `ui_*`, `synth_*` and `export_*` wasm exports for the web page                                                                                                                                                                                                                                                                  |
 | `crates/sid-standalone/`           | `undead-sid`: the editor as its own program (Linux, piped audio), the tune-patch check tool and `--export`                                                                                                                                                                                                                          |

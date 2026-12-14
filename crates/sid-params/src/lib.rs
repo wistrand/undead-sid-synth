@@ -13,6 +13,7 @@ pub mod params;
 pub mod patches;
 pub mod player;
 pub mod program;
+pub mod chips;
 pub mod reaper;
 #[cfg(feature = "tune")]
 pub mod export;

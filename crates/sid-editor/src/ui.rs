@@ -40,9 +40,9 @@ const NOTE_KEYS: [(Code, u8); 34] = [
 /// The note Z plays at first: C3.
 const BASE_NOTE: u8 = 48;
 const HIGHEST_BASE: u8 = 96;
-/// Characters of a footer message that fit between the patch name and the clock label
-/// left of the legato switch.
-const MESSAGE_CHARS: usize = 31;
+/// Characters of a footer message that fit between the patch name and the controls at
+/// the footer's right end.
+const MESSAGE_CHARS: usize = 28;
 /// No tune file comes near this; a larger file is not read.
 pub const MAX_TUNE_BYTES: u64 = 1 << 20;
 /// The most computer keys held at once. More than any keyboard reports.
@@ -469,7 +469,9 @@ impl Ui {
                 mix((low as u8 as u64) << 8 | high as u8 as u64);
             }
             mix(u32::from_le_bytes([frame.envelopes[0], frame.envelopes[1], frame.envelopes[2], 0]) as u64);
-            mix(u32::from_le_bytes([frame.notes[0], frame.notes[1], frame.notes[2], 0]) as u64);
+            for note in frame.notes {
+                mix(note as u64);
+            }
         }
         digest
     }

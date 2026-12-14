@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::slice;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
-use sid_instrument::Instrument;
+use sid_params::chips::Chips;
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{uid, Class, ComPtr, ComRef};
@@ -28,7 +28,8 @@ struct Engine {
     dirty: bool,
     /// The `Processor::loads` count this engine has taken its settings from.
     loads_seen: u32,
-    instrument: Option<Box<Instrument>>,
+    /// The chips, up to four of them played as one instrument.
+    instrument: Option<Box<Chips>>,
     /// The register program in use, and the write of `Processor::program` it came with.
     program: Option<sid_instrument::Program>,
     program_seen: u32,
@@ -47,9 +48,12 @@ impl Engine {
     fn apply_keys(&mut self) {
         let keys = self.monitor.keys();
         let legato = self.settings.legato;
+        let chips = self.settings.chips;
         let Some(instrument) = self.instrument.as_deref_mut() else {
             return;
         };
+        // The count decides where a note goes, so it is in force before the note.
+        instrument.set_count(chips);
         for (word, (now, seen)) in keys.iter().zip(self.keys_seen.iter_mut()).enumerate() {
             let mut changed = *now ^ *seen;
             while changed != 0 {
@@ -66,38 +70,51 @@ impl Engine {
         }
     }
 
-    /// Renders `count` samples into every non-null channel, starting at `from`. Advances
+    /// Renders `count` samples into every non-null channel, starting at `from`: left into
+    /// the first, right into the second, and their mean into any further one or into a
+    /// single one. Advances
     /// the instrument even with no channels, so its state does not depend on which calls
     /// carried buffers.
     unsafe fn render(&mut self, channels: &[*mut Sample32], from: usize, count: usize) {
-        let mut scratch = [0.0f32; CHUNK];
+        let (mut left, mut right, mut mean) = ([0.0f32; CHUNK], [0.0f32; CHUNK], [0.0f32; CHUNK]);
         let mut done = 0;
         while done < count {
             let n = (count - done).min(CHUNK);
-            let block = &mut scratch[..n];
+            let (left, right, mean) = (&mut left[..n], &mut right[..n], &mut mean[..n]);
             match self.instrument.as_deref_mut() {
                 Some(instrument) => {
                     if self.dirty {
                         // Settings are rebuilt from the parameters, which know no program.
                         self.settings.patch.program = self.program;
+                        instrument.set_count(self.settings.chips);
+                        instrument.set_spread(self.settings.spread);
                         instrument.set_model(self.settings.model);
                         instrument.set_level(self.settings.level);
                         instrument.set_patch(&self.settings.patch);
                         instrument.set_pitch_bend(self.settings.bend);
                         self.dirty = false;
                     }
-                    instrument.render(block);
+                    instrument.render(left, right);
+                    for (sample, (l, r)) in mean.iter_mut().zip(left.iter().zip(right.iter())) {
+                        *sample = (l + r) * 0.5;
+                    }
                     #[cfg(feature = "gui")]
-                    self.monitor.push(
-                        block,
-                        std::array::from_fn(|voice| instrument.envelope(voice)),
-                        std::array::from_fn(|voice| instrument.held_note(voice).unwrap_or(sid_editor::monitor::NO_NOTE)),
-                    );
+                    self.monitor.push(mean, instrument.envelopes(), instrument.notes());
                 }
-                None => block.fill(0.0),
+                None => {
+                    left.fill(0.0);
+                    right.fill(0.0);
+                    mean.fill(0.0);
+                }
             }
-            for channel in channels {
+            for (index, channel) in channels.iter().enumerate() {
                 if !channel.is_null() {
+                    // A host that gives one channel gets both sides in it.
+                    let block: &[f32] = match index {
+                        0 if channels.len() > 1 => left,
+                        1 => right,
+                        _ => mean,
+                    };
                     slice::from_raw_parts_mut(channel.add(from + done), n).copy_from_slice(block);
                 }
             }
@@ -107,9 +124,11 @@ impl Engine {
 
     fn apply_event(&mut self, event: &Event) {
         let legato = self.settings.legato;
+        let chips = self.settings.chips;
         let Some(instrument) = self.instrument.as_deref_mut() else {
             return;
         };
+        instrument.set_count(chips);
         let kind = event.r#type as Event_::EventTypes;
         if kind == Event_::EventTypes_::kNoteOnEvent {
             // SAFETY: the type tag says which union member the host wrote.
@@ -399,7 +418,7 @@ impl IAudioProcessorTrait for Processor {
             return kResultFalse;
         };
         // Allocates and settles the chips: allowed here, never in process.
-        engine.instrument = Some(Box::new(Instrument::new(engine.settings.model, rate.round() as u32)));
+        engine.instrument = Some(Box::new(Chips::new(engine.settings.model, rate.round() as u32)));
         #[cfg(feature = "gui")]
         self.monitor.set_sample_rate(rate.round() as u32);
         engine.dirty = true;

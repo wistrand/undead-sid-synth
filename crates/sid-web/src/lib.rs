@@ -297,15 +297,16 @@ pub extern "C" fn ui_sample_capacity() -> u32 {
     MONITOR_CAPACITY as u32
 }
 
-/// Display data from the audio thread: `count` samples at [ui_samples], and the
-/// envelope level and held note of each voice after them, packed as [synth_envelopes]
-/// and [synth_notes] return them.
+/// Display data from the audio thread: `count` samples at [ui_samples], and after them
+/// the envelope level of each voice row, packed as [synth_envelopes] returns it, and the
+/// held notes, as the three words of [synth_notes].
 #[no_mangle]
-pub extern "C" fn ui_monitor(count: u32, envelopes: u32, notes: u32) {
+pub extern "C" fn ui_monitor(count: u32, envelopes: u32, notes0: u32, notes1: u32, notes2: u32) {
     if let Some(editor) = editor() {
         let count = (count as usize).min(MONITOR_CAPACITY);
-        let unpack = |word: u32| [word as u8, (word >> 8) as u8, (word >> 16) as u8];
-        editor.monitor.push(&editor.samples[..count], unpack(envelopes), unpack(notes));
+        let words = [notes0, notes1, notes2];
+        let notes = std::array::from_fn(|voice| (words[voice / 4] >> (8 * (voice % 4))) as u8);
+        editor.monitor.push(&editor.samples[..count], [envelopes as u8, (envelopes >> 8) as u8, (envelopes >> 16) as u8], notes);
     }
 }
 
@@ -459,7 +460,7 @@ pub extern "C" fn synth_init(rate: f64) {
         player: Player::new(rate.clamp(8000.0, 768_000.0).round() as u32),
         values: (0..params::COUNT).map(|index| params::def(index).map_or(0.0, |d| d.default_normalized())).collect(),
         program: [0; PROGRAM_MESSAGE],
-        out: vec![0.0; RENDER_CAPACITY],
+        out: vec![0.0; 2 * RENDER_CAPACITY],
     };
     // SAFETY: as in `editor`.
     unsafe { SYNTH = Some(synth) };
@@ -492,15 +493,23 @@ pub extern "C" fn synth_apply(keys0: u32, keys1: u32, keys2: u32, keys3: u32) {
     synth.player.set_keys([keys0 as u64 | (keys1 as u64) << 32, keys2 as u64 | (keys3 as u64) << 32]);
 }
 
-/// Renders the next `count` mono samples and returns where they are. No allocation.
+/// Renders the next `count` samples of both channels and returns where the left ones
+/// are; the right ones are at [synth_right]. No allocation.
 #[no_mangle]
 pub extern "C" fn synth_render(count: u32) -> *const f32 {
     let Some(synth) = synth() else {
         return std::ptr::null();
     };
     let count = (count as usize).min(RENDER_CAPACITY);
-    synth.player.render(&mut synth.out[..count]);
+    let (left, right) = synth.out.split_at_mut(RENDER_CAPACITY);
+    synth.player.render_stereo(&mut left[..count], &mut right[..count]);
     synth.out.as_ptr()
+}
+
+/// Where the right channel of the last [synth_render] is.
+#[no_mangle]
+pub extern "C" fn synth_right() -> *const f32 {
+    synth().map_or(std::ptr::null(), |synth| synth.out[RENDER_CAPACITY..].as_ptr())
 }
 
 fn pack(bytes: [u8; 3]) -> u32 {
@@ -513,8 +522,13 @@ pub extern "C" fn synth_envelopes() -> u32 {
     synth().map_or(0, |synth| pack(synth.player.envelopes()))
 }
 
-/// The note each voice holds, one byte each, 255 for none.
+/// The notes the voices hold, 255 for none: four voices to a word, lowest byte first,
+/// words 0 to 2 for the twelve voices of four chips.
 #[no_mangle]
-pub extern "C" fn synth_notes() -> u32 {
-    synth().map_or(0x00FF_FFFF, |synth| pack(synth.player.notes()))
+pub extern "C" fn synth_notes(word: u32) -> u32 {
+    let Some(synth) = synth() else {
+        return u32::MAX;
+    };
+    let notes = synth.player.notes();
+    (0..4).fold(0, |packed, byte| packed | (notes.get(word as usize * 4 + byte).copied().unwrap_or(255) as u32) << (8 * byte))
 }

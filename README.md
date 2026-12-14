@@ -18,7 +18,8 @@ No installer, no account, no sample packs, no internet connection.
 
 ## Features
 
-- One chip per instance: three voices and one shared filter
+- Three voices and one shared filter per chip, as in the machine, and up to four chips
+  per instance for 12 voices, spread over left and right if you like
 - Triangle, saw, pulse and noise per voice, with pulse width and ADSR
 - Low-pass, band-pass and high-pass filter with cutoff and resonance, per-voice routing
 - Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64

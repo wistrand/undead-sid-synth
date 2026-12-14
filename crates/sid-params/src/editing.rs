@@ -43,6 +43,8 @@ pub fn editor_params() -> EditorParams {
         arp_speed: index(params::ARP_SPEED),
         bend_range: index(params::BEND_RANGE),
         legato: index(params::LEGATO),
+        chips: index(params::CHIPS),
+        spread: index(params::SPREAD),
         voices: [voice(0), voice(1), voice(2)],
     };
     let patches = crate::patches::FACTORY

@@ -23,6 +23,11 @@ pub const PITCH_BEND: u32 = 21;
 /// with no new attack ([crate::player::note_on]). Off, every note starts anew. How notes
 /// are played, not part of a sound: a patch leaves it alone.
 pub const LEGATO: u32 = 22;
+/// How many chips play, 1 to 4: three voices and a filter each ([crate::chips]). How the
+/// instance is set up, not part of a sound: a patch leaves it alone.
+pub const CHIPS: u32 = 23;
+/// How far the chips are spread over left and right, in percent. With one chip, nothing.
+pub const SPREAD: u32 = 24;
 pub const VIBRATO_RATE: u32 = 30;
 pub const VIBRATO_DEPTH: u32 = 31;
 pub const VIBRATO_DELAY: u32 = 32;
@@ -118,7 +123,7 @@ macro_rules! voice {
     };
 }
 
-const GLOBAL_COUNT: usize = 17;
+const GLOBAL_COUNT: usize = 19;
 const VOICE_COUNT: usize = 8;
 
 const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
@@ -140,6 +145,8 @@ const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     ParamDef { id: ARP, title: "Arpeggio", short: "Arp", units: "", min: 0, max: 6, default: 0, kind: Kind::Choice(ARPS) },
     number(ARP_SPEED, "Arpeggio Speed", "Arp Speed", "ticks", 1, 16, 2),
     toggle(LEGATO, "Legato", "Legato"),
+    number(CHIPS, "Chips", "Chips", "", 1, 4, 1),
+    number(SPREAD, "Chip Spread", "Spread", "%", 0, 100, 0),
 ];
 const VOICE_1: [ParamDef; VOICE_COUNT] = voice!("1", 0);
 const VOICE_2: [ParamDef; VOICE_COUNT] = voice!("2", 1);
@@ -224,6 +231,10 @@ pub struct Settings {
     pub bend: i32,
     /// Whether a note played over one held note is tied to it.
     pub legato: bool,
+    /// Chips playing, 1..=4.
+    pub chips: usize,
+    /// Their spread over left and right, 0 to 1.
+    pub spread: f32,
 }
 
 impl Settings {
@@ -233,7 +244,7 @@ impl Settings {
     }
 
     pub fn from_plain(plain: &[i32; COUNT]) -> Settings {
-        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0, legato: false };
+        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0, legato: false, chips: 1, spread: 0.0 };
         for (index, value) in plain.iter().enumerate() {
             settings.set_plain(index, *value);
         }
@@ -270,6 +281,8 @@ impl Settings {
             HIGH_PASS => self.patch.high_pass = plain != 0,
             BEND_RANGE => self.patch.bend_range = plain as u8,
             LEGATO => self.legato = plain != 0,
+            CHIPS => self.chips = plain as usize,
+            SPREAD => self.spread = plain as f32 / 100.0,
             PITCH_BEND => self.bend = plain,
             VIBRATO_RATE => self.patch.modulation.vibrato_rate = plain as u8,
             VIBRATO_DEPTH => self.patch.modulation.vibrato_depth = plain as u8,

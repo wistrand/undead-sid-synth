@@ -148,7 +148,8 @@ another track.
 - On the panel it is the LEGATO switch at the right end of the footer, under the keys
   (user asked for it, 2026-12-14; the place was chosen here: it says how the keys are
   played, and the modulation row was full). The clock label moved left of it and a
-  footer message is cut at 31 characters instead of 34; a tune's title is in full in the
+  footer message is cut at 31 characters instead of 34 (28 since the WIDE bar joined it
+  that afternoon, when the clock label moved on to the header); a tune's title is in full in the
   filter row. Checked by rendering the panel through the wasm, on and off.
 - Open: a tie across two tracks still gets a new attack; no rule inside one instance
   can cover it. A track with ties and chords gets no legato.
@@ -374,7 +375,9 @@ edits a note, and finds everything again after reopening the project.
 
 ## Known limits, stated up front
 
-- One instance per track is not one chip (above).
+- One instance per track is not one chip (above). The exported projects leave every
+  instance at one chip: an instrument's track rarely holds more than three notes, and the
+  chip count (2026-12-14, [plan.md](plan.md), "More voices") is the user's to raise.
 - The plugin plays `Program`, not `PatchSynth`: at most eight waveform steps and 64 pitch
   steps, no test bit. The reconstruction check in
   `undead-sid` measures `PatchSynth`, so the plugin is further from the tune than that

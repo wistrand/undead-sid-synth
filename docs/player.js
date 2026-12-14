@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261214w';
+  const VERSION = '20261214x';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -111,7 +111,7 @@
       } else if (m.type === 'monitor') {
         const n = Math.min(m.samples.length, x.ui_sample_capacity());
         new Float32Array(x.memory.buffer, x.ui_samples(), n).set(m.samples.subarray(0, n));
-        x.ui_monitor(n, m.envelopes, m.notes);
+        x.ui_monitor(n, m.envelopes, m.notes[0], m.notes[1], m.notes[2]);
       } else if (m.type === 'stopped') {
         ready = false;
         say('The sound stopped: ' + m.text);

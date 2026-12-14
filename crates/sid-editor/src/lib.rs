@@ -234,6 +234,9 @@ pub struct ParamMap {
     pub bend_range: usize,
     /// Whether a note played over one held note is tied to it.
     pub legato: usize,
+    /// How many chips play, and how far they are spread over left and right.
+    pub chips: usize,
+    pub spread: usize,
     pub voices: [VoiceMap; 3],
 }
 

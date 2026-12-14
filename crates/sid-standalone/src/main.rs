@@ -3,7 +3,7 @@
 //!
 //! Audio leaves through a pipe to a player program the system already has (PipeWire's
 //! `pw-cat`, PulseAudio's `pacat` or ALSA's `aplay`), because this project links no audio
-//! library. That makes it Linux-only, mono, without MIDI input, and paced by this
+//! library. That makes it Linux-only, without MIDI input, and paced by this
 //! program's clock rather than the sound card's: after a long time the two drift and a
 //! click is possible. A proper backend is an open question in agent_docs/plan.md.
 //!
@@ -30,13 +30,14 @@ const BLOCK: usize = 128;
 /// this is the delay from key to sound.
 const LEAD: Duration = Duration::from_millis(10);
 
-/// Starts the first player program that exists, reading raw mono 32-bit float samples.
+/// Starts the first player program that exists, reading raw 32-bit float samples, left
+/// and right in turn.
 fn player() -> Option<Child> {
     let rate = RATE.to_string();
     let candidates: [(&str, Vec<&str>); 3] = [
-        ("pw-cat", vec!["--playback", "--raw", "--format", "f32", "--rate", &rate, "--channels", "1", "--latency", "20ms", "-"]),
-        ("pacat", vec!["--playback", "--raw", "--format=float32le", "--channels=1", "--latency-msec=20", "--rate", &rate]),
-        ("aplay", vec!["-q", "-t", "raw", "-f", "FLOAT_LE", "-c", "1", "-B", "20000", "-r", &rate, "-"]),
+        ("pw-cat", vec!["--playback", "--raw", "--format", "f32", "--rate", &rate, "--channels", "2", "--latency", "20ms", "-"]),
+        ("pacat", vec!["--playback", "--raw", "--format=float32le", "--channels=2", "--latency-msec=20", "--rate", &rate]),
+        ("aplay", vec!["-q", "-t", "raw", "-f", "FLOAT_LE", "-c", "2", "-B", "20000", "-r", &rate, "-"]),
     ];
     let started = candidates.into_iter().find_map(|(program, arguments)| {
         Command::new(program).args(arguments).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
@@ -47,8 +48,8 @@ fn player() -> Option<Child> {
 fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut sink: impl Write) {
     // The same player the web page uses.
     let mut player = Player::new(RATE);
-    let mut block = [0.0f32; BLOCK];
-    let mut bytes = [0u8; BLOCK * 4];
+    let (mut left, mut right, mut mean) = ([0.0f32; BLOCK], [0.0f32; BLOCK], [0.0f32; BLOCK]);
+    let mut bytes = [0u8; BLOCK * 8];
     let start = Instant::now();
     let mut written = 0u64;
 
@@ -62,10 +63,14 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
             player.set_program(choice.in_use().and_then(|bytes| sid_params::program::decode(&bytes)));
         }
         player.set_keys(monitor.keys());
-        player.render(&mut block);
-        monitor.push(&block, player.envelopes(), player.notes());
-        for (chunk, sample) in bytes.chunks_exact_mut(4).zip(block) {
-            chunk.copy_from_slice(&sample.to_le_bytes());
+        player.render_stereo(&mut left, &mut right);
+        for (sample, (l, r)) in mean.iter_mut().zip(left.iter().zip(&right)) {
+            *sample = (l + r) * 0.5;
+        }
+        monitor.push(&mean, player.envelopes(), player.notes());
+        for (chunk, (l, r)) in bytes.chunks_exact_mut(8).zip(left.iter().zip(&right)) {
+            chunk[..4].copy_from_slice(&l.to_le_bytes());
+            chunk[4..].copy_from_slice(&r.to_le_bytes());
         }
         if sink.write_all(&bytes).and_then(|()| sink.flush()).is_err() {
             // The player program went away.

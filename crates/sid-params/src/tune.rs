@@ -20,7 +20,7 @@ const EXTRACT_SECONDS: f64 = 60.0;
 const MAX_PATCHES: usize = 9;
 
 /// Parameters a patch from a tune leaves alone, as the factory patches do.
-pub const NOT_IN_A_PATCH: [u32; 5] = [params::MODEL, params::LEVEL, params::BEND_RANGE, params::PITCH_BEND, params::LEGATO];
+pub const NOT_IN_A_PATCH: [u32; 7] = [params::MODEL, params::LEVEL, params::BEND_RANGE, params::PITCH_BEND, params::LEGATO, params::CHIPS, params::SPREAD];
 
 /// Instruments as a tune had them, and how often the tune called its player: what one
 /// step of their programs lasts.

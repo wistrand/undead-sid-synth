@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UndeadSID: a SID chip VST3 instrument</title>
-<meta name="description" content="A free VST3 instrument that plays the Commodore 64 sound chips, MOS 6581 and 8580. Three voices, one filter, vibrato, pulse sweeps and arpeggios, a built-in pixel-art interface, and the instruments of any .sid tune you drop on it. Free and open source.">
+<title>UndeadSID: a SID chip synth for your DAW and browser</title>
+<meta name="description" content="A free synth that plays the Commodore 64 sound chips, MOS 6581 and 8580, as a VST3 plugin and in the browser. Up to four chips of three voices, vibrato, pulse sweeps and arpeggios, and the instruments of any .sid tune you drop on it. Free and open source.">
 <meta name="theme-color" content="#0e0d1a">
 <meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="dark light">
@@ -12,15 +12,15 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%23f0a04b'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%239a5a14' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="UndeadSID">
-<meta property="og:title" content="UndeadSID: a SID chip VST3 instrument">
-<meta property="og:description" content="A free VST3 instrument that plays the Commodore 64 sound chips, MOS 6581 and 8580. Three voices, one filter, vibrato, pulse sweeps and arpeggios, a built-in pixel-art interface, and the instruments of any .sid tune you drop on it. Free and open source.">
+<meta property="og:title" content="UndeadSID: a SID chip synth for your DAW and browser">
+<meta property="og:description" content="A free synth that plays the Commodore 64 sound chips, MOS 6581 and 8580, as a VST3 plugin and in the browser. Up to four chips of three voices, vibrato, pulse sweeps and arpeggios, and the instruments of any .sid tune you drop on it. Free and open source.">
 <meta property="og:url" content="https://wistrand.github.io/undead-sid-synth/">
 <meta property="og:image" content="https://wistrand.github.io/undead-sid-synth/screenshot.png">
 <meta property="og:image:width" content="960">
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261214w">
+<link rel="stylesheet" href="style.css?v=20261214x">
 </head>
 <body>
 
@@ -43,11 +43,11 @@
   <div class="container">
     <h1 class="sr-only">UndeadSID</h1>
     <p>
-      A free VST3 instrument that plays the sound chips of the Commodore&nbsp;64, the
-      MOS&nbsp;6581 and&nbsp;8580. Three voices, one filter, vibrato, pulse sweeps and arpeggios,
-      with every setting automatable from the&nbsp;DAW. Drop a <code>.sid</code> tune on it and
-      play that tune's <a href="#sound">instruments</a> yourself, or export the tune as MIDI
-      to rework in a&nbsp;DAW. Free and open&nbsp;source.
+      A free synth that plays the sound chips of the Commodore&nbsp;64, the MOS&nbsp;6581
+      and&nbsp;8580. It runs as a VST3 plugin in a DAW and here in the browser. Each chip has
+      three voices and one filter, and you can stack up to four. Drop a <code>.sid</code> tune
+      on it and play that tune's <a href="#sound">instruments</a> yourself, or export the tune
+      as MIDI to rework in a&nbsp;DAW. Free and open&nbsp;source.
     </p>
   </div>
 </header>
@@ -104,14 +104,15 @@
   <div class="container">
     <h2>What it plays</h2>
     <p>
-      One instance is one chip, with three voices and one filter. Each row of the editor is
-      one voice. Set all three alike to play chords. Set them differently and each new note
-      takes the next sound.
+      A SID chip has three voices and one filter, and each row of the editor is one voice.
+      Set all three alike to play chords. Set them differently and each new note takes the next
+      sound. For more than three notes at once, the X1 to X4 buttons add chips, up to four,
+      each with three voices and a filter of its own.
     </p>
     <div class="tablewrap">
       <table>
         <tr><th>Part</th><th>Controls</th></tr>
-        <tr><td>Chip</td><td>6581 or 8580, switchable while playing, and output level</td></tr>
+        <tr><td>Chip</td><td>6581 or 8580, switchable while playing, and output level. One to four chips for 3 to 12 voices, and WIDE to spread the chips over left and right</td></tr>
         <tr><td>Voice, three times</td><td>Triangle, saw, pulse or noise. Tuning in semitones, pulse width, attack, decay, sustain, release, and whether the voice goes through the filter</td></tr>
         <tr><td>Filter</td><td>Cutoff, resonance, and low-pass, band-pass and high-pass outputs that can be combined</td></tr>
         <tr><td>Modulation</td><td>Vibrato rate, depth and delay, pulse-width sweep rate and depth, and an arpeggio with six chord shapes. Stepped 50 times a second, as programs on the C64 did it</td></tr>
@@ -121,8 +122,8 @@
       </table>
     </div>
     <p>
-      All 41 settings are host parameters, so they can be automated and are saved with the
-      project. When a fourth note arrives, it takes the voice that has been held longest.
+      All 43 settings are host parameters, so they can be automated and are saved with the
+      project. When every voice is taken, a new note takes the one that has been held longest.
     </p>
     <h3>Instruments from a tune</h3>
     <p>
@@ -270,6 +271,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261214w" defer></script>
+<script src="player.js?v=20261214x" defer></script>
 </body>
 </html>

@@ -66,7 +66,11 @@ const LEGATO_X: i32 = W - 12 - LEGATO_W;
 const LEGATO_W: i32 = 46;
 /// Where the footer's readout starts, and where it has to end: left of the clock label.
 const READOUT_X: i32 = 200;
-const READOUT_END: i32 = LEGATO_X - 8 - 18 - 6;
+/// The spread of the chips over left and right, left of the legato switch: a bar that
+/// is dragged like a knob. x and width.
+const SPREAD_W: i32 = 40;
+const SPREAD_X: i32 = LEGATO_X - 6 - SPREAD_W;
+const READOUT_END: i32 = SPREAD_X - 6;
 /// Where the patch name starts, right of the two buttons.
 const PATCH_NAME_X: i32 = 12 + 2 * (PATCH_W + 2) + 6;
 
@@ -169,6 +173,10 @@ pub struct Control {
     dim_unless_pulse: Option<usize>,
     /// A register program decides this in place of the control: drawn dim while one plays.
     overridden: bool,
+    /// A knob drawn as a bar that fills with its value, its label inside.
+    bar: bool,
+    /// For the spread: the chip count parameter, which makes it idle at one chip.
+    dim_at_one_chip: Option<usize>,
     /// How far the grab area reaches beyond the rectangle: to each side, and below it
     /// over the label. Zero for buttons.
     pad_x: i32,
@@ -182,11 +190,11 @@ pub struct Panel {
 
 fn knob(param: usize, cx: i32, cy: i32, label: &'static str, color: Color) -> Control {
     let half = KNOB_RADIUS + 3;
-    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, dim_unless_pulse: None, overridden: false, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
+    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, dim_unless_pulse: None, overridden: false, bar: false, dim_at_one_chip: None, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
 }
 
 fn button(param: usize, kind: Kind, x: i32, y: i32, w: i32, face: Face, color: Color) -> Control {
-    Control { param, kind, x, y, w, h: 15, face, color, dim_unless_pulse: None, overridden: false, pad_x: 0, pad_bottom: 0 }
+    Control { param, kind, x, y, w, h: 15, face, color, dim_unless_pulse: None, overridden: false, bar: false, dim_at_one_chip: None, pad_x: 0, pad_bottom: 0 }
 }
 
 impl Panel {
@@ -197,6 +205,10 @@ impl Panel {
         // Header: chip model and master level.
         controls.push(button(map.model, Kind::Radio(0), 352, HEADER_Y + 6, 30, Face::Text("6581"), TEXT));
         controls.push(button(map.model, Kind::Radio(1), 384, HEADER_Y + 6, 30, Face::Text("8580"), TEXT));
+        // How many chips play, under the choice of chip: three voices more with each.
+        for (i, label) in ["X1", "X2", "X3", "X4"].into_iter().enumerate() {
+            controls.push(button(map.chips, Kind::Radio(i as u32), 352 + i as i32 * 16, HEADER_Y + 23, 14, Face::Text(label), TEXT));
+        }
         controls.push(knob(map.level, 444, HEADER_Y + 18, "LEVEL", TEXT));
 
         for (row, voice) in map.voices.iter().enumerate() {
@@ -240,6 +252,7 @@ impl Panel {
 
         // How the keys are played: beside them, not among the knobs of the sound.
         controls.push(button(map.legato, Kind::Toggle, LEGATO_X, FOOTER_Y + 4, LEGATO_W, Face::Text("LEGATO"), TEXT));
+        controls.push(Control { kind: Kind::Knob, bar: true, dim_at_one_chip: Some(map.chips), ..button(map.spread, Kind::Toggle, SPREAD_X, FOOTER_Y + 4, SPREAD_W, Face::Text("WIDE"), TEXT) });
 
         if !params.patches.is_empty() {
             for (i, step) in [-1, 1].into_iter().enumerate() {
@@ -331,7 +344,8 @@ impl Panel {
         // A key takes the color of the voice playing it; a pressed key no voice took yet
         // (or with no audio running) shows in the accent color.
         let color = |note: u8, idle: Color| match frame.and_then(|f| f.notes.iter().position(|n| *n == note)) {
-            Some(voice) => VOICE_COLORS[voice],
+            // Voice rows repeat chip by chip.
+            Some(voice) => VOICE_COLORS[voice % 3],
             None if pressed == Some(note) => ACCENT_2,
             None => idle,
         };
@@ -355,7 +369,7 @@ impl Panel {
         draw_logo(canvas, 12, HEADER_Y + 3);
         canvas.text_scaled(52, HEADER_Y + 6, "UNDEAD", TEXT, 2);
         canvas.text_scaled(52 + 7 * 12, HEADER_Y + 6, "SID", ACCENT_2, 2);
-        canvas.text(52, HEADER_Y + 26, "6581 / 8580", MUTED);
+        canvas.text(52, HEADER_Y + 26, "6581 / 8580  PAL", MUTED);
 
         let [mx, my, mw, mh] = MONITOR;
         canvas.fill_rect(mx, my, mw, mh, BG);
@@ -386,10 +400,9 @@ impl Panel {
         canvas.text(14, MOD_Y + 4, "MOD", TEXT);
         canvas.hline(8, KEYS_Y - 4, W - 16, BORDER);
         canvas.hline(8, FOOTER_Y - 1, W - 16, BORDER);
-        canvas.text(LEGATO_X - 8 - text_width("PAL"), FOOTER_Y + 8, "PAL", MUTED);
 
         for control in &self.controls {
-            if let (Kind::Knob, Face::Text(label)) = (control.kind, control.face) {
+            if let (Kind::Knob, false, Face::Text(label)) = (control.kind, control.bar, control.face) {
                 let cx = control.x + control.w / 2;
                 canvas.text(cx - text_width(label) / 2, control.y + control.h + 2, label, TEXT);
             }
@@ -475,6 +488,16 @@ impl Panel {
             // What a playing program decides is shown, but as not in charge.
             let overridden = program_on && control.overridden;
             match control.kind {
+                Kind::Knob if control.bar => {
+                    let idle = control.dim_at_one_chip.is_some_and(|chips| self.step_of(chips, value(chips)) == 0);
+                    let (edge, fill, ink) = if idle { (DISABLED, DISABLED, DISABLED_INK) } else { (control.color, ACCENT, control.color) };
+                    canvas.fill_rect(control.x, control.y, control.w, control.h, BG);
+                    canvas.fill_rect(control.x + 1, control.y + 1, ((control.w - 2) as f64 * v).round() as i32, control.h - 2, fill);
+                    canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { edge });
+                    if let Face::Text(label) = control.face {
+                        canvas.text(control.x + (control.w - text_width(label)) / 2 + 1, control.y + 4, label, ink);
+                    }
+                }
                 Kind::Knob => {
                     let dimmed = overridden || control.dim_unless_pulse.is_some_and(|wave| (value(wave) * 3.0).round() as u32 != 2);
                     let color = if dimmed { DISABLED_INK } else { control.color };
