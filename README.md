@@ -29,9 +29,9 @@ No installer, no account, no sample packs, no internet connection.
   a plugin build without it for hosts that show their own controls
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
   can edit, or as the frame-by-frame register program the tune used
-- Export a tune as a MIDI file plus its instruments, from the web page or the standalone
-  program, to open in a DAW with one UndeadSID per track. A REAPER project with every
-  track set up can be included
+- Export a tune as a MIDI file plus its instruments, from the plugin's panel, the web page
+  or the standalone program, to open in a DAW with one UndeadSID per track. A REAPER
+  project and an Ableton Live set with every track set up can be included
 
 ## Tunes and saved projects
 

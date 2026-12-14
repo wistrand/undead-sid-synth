@@ -17,6 +17,7 @@ use sid_player::midi::{self, Layout};
 use sid_player::song::Song;
 use sid_player::stream::TuneStream;
 
+use crate::ableton::{self, SetTrack};
 use crate::params;
 use crate::reaper::{self, AudioTrack, ProjectTrack};
 use crate::tune::{at_frame_rate, bank_rate_comment, calls_per_frame, to_knobs, to_program, MAX_BANK_PATCHES};
@@ -98,12 +99,14 @@ pub struct Extras {
     /// The digitized sound the tune plays through the volume register, alone, if it
     /// plays any: samples.wav. No note or instrument holds that sound.
     pub samples: bool,
+    /// An Ableton Live set of the notes and instruments ([crate::ableton]): song.als.
+    pub ableton: bool,
 }
 
 impl Extras {
-    /// From bits: 1 the reference, 2 the REAPER project, 4 the samples.
+    /// From bits: 1 the reference, 2 the REAPER project, 4 the samples, 8 the Live set.
     pub fn from_bits(bits: u32) -> Extras {
-        Extras { reference: bits & 1 != 0, reaper: bits & 2 != 0, samples: bits & 4 != 0 }
+        Extras { reference: bits & 1 != 0, reaper: bits & 2 != 0, samples: bits & 4 != 0, ableton: bits & 8 != 0 }
     }
 }
 
@@ -179,7 +182,7 @@ impl Export {
             true => Some(samples(&self.tune, &self.source, song.duration_cycles)),
             false => None,
         };
-        Ok(package(&song, &self.source, reference, samples, self.extras.reaper))
+        Ok(package(&song, &self.source, reference, samples, self.extras.reaper, self.extras.ableton))
     }
 }
 
@@ -340,12 +343,12 @@ fn legato_track(song: &Song, index: usize) -> bool {
     notes.iter().any(|note| note.tied) && notes.windows(2).all(|pair| pair[1].tied || pair[1].start_cycle >= pair[0].end_cycle)
 }
 
-/// The REAPER project of an export: every track of the MIDI file with its notes and a
-/// plugin that holds the track's instrument, its program on, on the tune's chip.
-fn reaper_project(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: f64, with_samples: bool) -> Option<String> {
+/// What a project holds for each track of the MIDI file: the track's name, the plugin's
+/// parameter values and its saved state. The plugin has the track's instrument, its
+/// program on, on the tune's chip.
+fn project_tracks(song: &Song, source: &Source, midi: &midi::MidiFile) -> Vec<(String, [i32; params::COUNT], Vec<u8>)> {
     let model = (source.model == ChipModel::Mos8580) as i32;
-    let tracks: Vec<ProjectTrack> = midi
-        .tracks
+    midi.tracks
         .iter()
         .enumerate()
         .map(|(index, name)| {
@@ -360,15 +363,28 @@ fn reaper_project(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: 
             if let Some(at) = params::index_of(params::LEGATO) {
                 plain[at] = (index < song.patches.len() && legato_track(song, index)) as i32;
             }
-            ProjectTrack { name: format!("{:02} {name}", index + 1), state: reaper::plugin_state(&plain, program.as_ref()) }
+            (format!("{:02} {name}", index + 1), plain, reaper::plugin_state(&plain, program.as_ref()))
         })
-        .collect();
+        .collect()
+}
+
+/// The Ableton Live set of an export: tracks as in the REAPER project, without the
+/// samples track.
+fn ableton_set(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: f64) -> Option<Vec<u8>> {
+    let tracks: Vec<SetTrack> = project_tracks(song, source, midi).into_iter().map(|(name, plain, state)| SetTrack { name, state, plain }).collect();
+    ableton::set(&midi.bytes, seconds, &tracks)
+}
+
+/// The REAPER project of an export: every track of the MIDI file with its notes and its
+/// plugin.
+fn reaper_project(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: f64, with_samples: bool) -> Option<String> {
+    let tracks: Vec<ProjectTrack> = project_tracks(song, source, midi).into_iter().map(|(name, _, state)| ProjectTrack { name, state }).collect();
     let title = format!("UndeadSID export of: {}", if source.title.is_empty() { "(no title in the file)" } else { source.title.as_str() });
     let audio = [AudioTrack { name: "samples", file: "samples.wav", seconds }];
     reaper::project(&midi.bytes, seconds, &tracks, if with_samples { &audio } else { &[] }, &[&title, NOTICE, "A reconstruction to edit, not the tune. See README.txt in the export."])
 }
 
-fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Option<String>)>, samples: Option<SampledSound>, reaper: bool) -> Package {
+fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Option<String>)>, samples: Option<SampledSound>, reaper: bool, ableton: bool) -> Package {
     let midi = midi::to_midi(song, Layout::ByPatch);
     let seconds = song.duration_cycles as f64 / song.clock_hz.max(1) as f64;
     let unclassified = song.notes.iter().filter(|note| note.root.is_some() && note.patch.is_none_or(|index| index >= song.patches.len())).count();
@@ -456,6 +472,10 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     if project.is_some() {
         line("project", "{\"file\": \"song.rpp\", \"host\": \"REAPER\", \"program\": \"on\"}".to_string());
     }
+    let live_set = if ableton { ableton_set(song, source, &midi, seconds) } else { None };
+    if live_set.is_some() {
+        line("live_set", "{\"file\": \"song.als\", \"host\": \"Ableton Live\", \"program\": \"on\", \"samples_track\": false}".to_string());
+    }
     line("notes", song.notes.len().to_string());
     line("notes_left_out", midi.left_out.to_string());
     line("notes_without_patch", unclassified.to_string());
@@ -469,10 +489,13 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     }
     json.push_str(&format!("  \"tracks\": [\n{}\n  ]\n}}\n", entries.join(",\n")));
 
-    let readme = readme(song, source, &tracks, midi.left_out, unclassified, seconds, reference.is_some(), project.is_some(), sampled.as_ref().map(|(_, frames)| *frames));
+    let readme = readme(song, source, &tracks, midi.left_out, unclassified, seconds, reference.is_some(), project.is_some(), live_set.is_some(), sampled.as_ref().map(|(_, frames)| *frames));
     let mut files: Vec<(&'static str, Vec<u8>)> = vec![("README.txt", readme.into_bytes()), ("song.mid", midi.bytes), ("song.sidpatch", bank(song, source).into_bytes()), ("mapping.json", json.into_bytes())];
     if let Some(project) = project {
         files.push(("song.rpp", project.into_bytes()));
+    }
+    if let Some(live_set) = live_set {
+        files.push(("song.als", live_set));
     }
     if let Some(((bytes, _), _)) = sampled {
         files.push(("samples.wav", bytes));
@@ -484,7 +507,7 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
 }
 
 #[allow(clippy::too_many_arguments)]
-fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, unclassified: usize, seconds: f64, reference: bool, project: bool, sample_frames: Option<usize>) -> String {
+fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, unclassified: usize, seconds: f64, reference: bool, project: bool, live_set: bool, sample_frames: Option<usize>) -> String {
     let mut text = String::new();
     let mut say = |line: &str| {
         text.push_str(line);
@@ -509,6 +532,9 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
     if project {
         say("  song.rpp       a REAPER project: every track with its notes and its instrument");
     }
+    if live_set {
+        say("  song.als       an Ableton Live set: every track with its notes and its instrument");
+    }
     if sample_frames.is_some() {
         say("  samples.wav    the tune's sampled sound alone, from the tune's start");
     }
@@ -530,7 +556,21 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
         }
         say("");
     }
-    say(if project { "IN ANOTHER DAW" } else { "HOW TO USE IT" });
+    if live_set {
+        say("IN ABLETON LIVE");
+        say("  Install UndeadSID, then open song.als. Each track has its notes in one");
+        say("  clip in the Arrangement and an UndeadSID that holds the track's instrument");
+        say("  with the PROGRAM switch on, on the chip the tune asks for, and with Legato");
+        say("  on where the track has tied notes and no chords. The set does not read");
+        say("  song.mid or song.sidpatch. It was made after a set saved by");
+        say("  Live 12.4 beta on macOS and may not open in an older Live.");
+        if sample_frames.is_some() {
+            say("  It has no track for samples.wav: drag that file to an audio track at the");
+            say("  start of the Arrangement.");
+        }
+        say("");
+    }
+    say(if project || live_set { "IN ANOTHER DAW" } else { "HOW TO USE IT" });
     say("  1. Import song.mid in your DAW. Each track is one instrument.");
     say("  2. Put one UndeadSID on each track.");
     say("  3. Drop song.sidpatch on the plugin's panel. Its instruments follow the");
@@ -625,7 +665,8 @@ mod tests {
         let loud = |part: &[f32]| part.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         let half = sound.len() / 2;
         assert!(loud(&sound[half + 200..]) > 10.0 * loud(&sound[half / 2..half - 200]).max(1e-4), "the samples are not where they were written");
-        assert_eq!((Extras::from_bits(5), Extras::from_bits(2).reaper), (Extras { reference: true, reaper: false, samples: true }, true));
+        assert_eq!((Extras::from_bits(5), Extras::from_bits(2).reaper), (Extras { reference: true, reaper: false, samples: true, ableton: false }, true));
+        assert!(Extras::from_bits(8).ableton && !Extras::from_bits(7).ableton);
     }
 
     #[test]

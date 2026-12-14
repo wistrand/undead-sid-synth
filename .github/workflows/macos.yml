@@ -43,10 +43,15 @@ jobs:
           else
             scripts/package-macos.sh --no-default-features
           fi
+      # Unwrapped, so the download is the archive itself and not a zip around it. Only
+      # one file can be uploaded that way, so the checksum is an artifact of its own.
       - uses: actions/upload-artifact@v7
         with:
-          name: UndeadSID-macOS-universal
-          path: |
-            undead-sid-synth/dist/UndeadSID-macOS-universal.zip
-            undead-sid-synth/dist/UndeadSID-macOS-universal.zip.sha256
+          path: undead-sid-synth/dist/UndeadSID-macOS-universal.zip
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: undead-sid-synth/dist/UndeadSID-macOS-universal.zip.sha256
+          archive: false
           if-no-files-found: error

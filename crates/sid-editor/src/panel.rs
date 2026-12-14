@@ -54,6 +54,8 @@ const TUNE_X: i32 = 272;
 const TUNE_NOTICE: [&str; 2] = ["HOLDS DATA DERIVED FROM A TUNE.", "IT IS SAVED WITH YOUR PROJECT."];
 /// The program switch, right of the TUNE label: x, y, width, height.
 const PROGRAM_SWITCH: [i32; 4] = [TUNE_X + 34, FILTER_Y + 3, 56, 15];
+/// The export button, right of the program switch: x, y, width, height.
+const EXPORT_BUTTON: [i32; 4] = [PROGRAM_SWITCH[0] + PROGRAM_SWITCH[2] + 6, PROGRAM_SWITCH[1], 46, PROGRAM_SWITCH[3]];
 /// Knob columns of the modulation row: the six above and two more to their left.
 const MOD_X: [i32; 8] = [72, 124, 176, 228, 280, 332, 384, 436];
 const FOOTER_Y: i32 = 396;
@@ -281,6 +283,22 @@ impl Panel {
     pub fn program_hit(&self, x: i32, y: i32) -> bool {
         let [sx, sy, sw, sh] = PROGRAM_SWITCH;
         x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    /// Whether the point is on the export button, which [Panel::draw_export] draws.
+    pub fn export_hit(&self, x: i32, y: i32) -> bool {
+        let [sx, sy, sw, sh] = EXPORT_BUTTON;
+        x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    /// The button that writes the tune as MIDI and instruments to the user's documents. Filled
+    /// while an export runs.
+    pub fn draw_export(&self, canvas: &mut Canvas, busy: bool, highlighted: bool) {
+        let [x, y, w, h] = EXPORT_BUTTON;
+        let (back, ink) = if busy { (ACCENT_2, BG) } else { (BG, ACCENT_2) };
+        canvas.fill_rect(x, y, w, h, back);
+        canvas.frame_rect(x, y, w, h, if highlighted { TEXT } else { ACCENT_2 });
+        canvas.text(x + (w - text_width("EXPORT")) / 2 + 1, y + 4, "EXPORT", ink);
     }
 
     /// What anyone who saves or shares the project must know, shown from the moment a

@@ -1,0 +1,1070 @@
+<MidiTrack Id="@TRACK@" SelectedToolPanel="7" SelectedTransformationName="" SelectedGeneratorName="">
+<LomId Value="0" />
+<LomIdView Value="0" />
+<IsContentSelectedInDocument Value="false" />
+<PreferredContentViewMode Value="0" />
+<TrackDelay>
+<Value Value="0" />
+<IsValueSampleBased Value="false" />
+</TrackDelay>
+<Name>
+<EffectiveName Value="@NAME@" />
+<UserName Value="@NAME@" />
+<Annotation Value="" />
+<MemorizedFirstClipName Value="" />
+</Name>
+<Color Value="26" />
+<AutomationEnvelopes>
+<Envelopes />
+</AutomationEnvelopes>
+<TrackGroupId Value="-1" />
+<TrackUnfolded Value="true" />
+<DevicesListWrapper LomId="0" />
+<ClipSlotsListWrapper LomId="0" />
+<ArrangementClipsListWrapper LomId="0" />
+<TakeLanesListWrapper LomId="0" />
+<ViewData Value='{"push-selected-note-mode": "play", "push-instrument-selected-notes": [36], "push-note-repeat-rate": 0.5, "push-note-repeat-enabled": false}' />
+<TakeLanes>
+<TakeLanes />
+<AreTakeLanesFolded Value="true" />
+</TakeLanes>
+<LinkedTrackGroupId Value="-1" />
+<SavedPlayingSlot Value="-1" />
+<SavedPlayingOffset Value="0" />
+<Freeze Value="false" />
+<PostProcessFreezeClips Value="0" />
+<DeviceChain>
+<AutomationLanes>
+<AutomationLanes>
+<AutomationLane Id="0">
+<SelectedDevice Value="1" />
+<SelectedEnvelope Value="15" />
+<IsContentSelectedInDocument Value="false" />
+<LaneHeight Value="68" />
+</AutomationLane>
+</AutomationLanes>
+<AreAdditionalAutomationLanesFolded Value="false" />
+</AutomationLanes>
+<ClipEnvelopeChooserViewState>
+<SelectedDevice Value="1" />
+<SelectedEnvelope Value="15" />
+<PreferModulationVisible Value="false" />
+</ClipEnvelopeChooserViewState>
+<AudioInputRouting>
+<Target Value="AudioIn/External/S0" />
+<UpperDisplayString Value="Ext. In" />
+<LowerDisplayString Value="1/2" />
+<MpeSettings>
+<ZoneType Value="0" />
+<FirstNoteChannel Value="1" />
+<LastNoteChannel Value="15" />
+</MpeSettings>
+<MpePitchBendUsesTuning Value="true" />
+</AudioInputRouting>
+<MidiInputRouting>
+<Target Value="MidiIn/External.All/-1" />
+<UpperDisplayString Value="Ext: All Ins" />
+<LowerDisplayString Value="" />
+<MpeSettings>
+<ZoneType Value="0" />
+<FirstNoteChannel Value="1" />
+<LastNoteChannel Value="15" />
+</MpeSettings>
+<MpePitchBendUsesTuning Value="true" />
+</MidiInputRouting>
+<AudioOutputRouting>
+<Target Value="AudioOut/Main" />
+<UpperDisplayString Value="Master" />
+<LowerDisplayString Value="" />
+<MpeSettings>
+<ZoneType Value="0" />
+<FirstNoteChannel Value="1" />
+<LastNoteChannel Value="15" />
+</MpeSettings>
+<MpePitchBendUsesTuning Value="true" />
+</AudioOutputRouting>
+<MidiOutputRouting>
+<Target Value="MidiOut/None" />
+<UpperDisplayString Value="None" />
+<LowerDisplayString Value="" />
+<MpeSettings>
+<ZoneType Value="0" />
+<FirstNoteChannel Value="1" />
+<LastNoteChannel Value="15" />
+</MpeSettings>
+<MpePitchBendUsesTuning Value="true" />
+</MidiOutputRouting>
+<Mixer>
+<LomId Value="0" />
+<LomIdView Value="0" />
+<IsExpanded Value="true" />
+<BreakoutIsExpanded Value="false" />
+<On>
+<LomId Value="0" />
+<Manual Value="true" />
+<AutomationTarget Id="@P0@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<MidiCCOnOffThresholds>
+<Min Value="64" />
+<Max Value="127" />
+</MidiCCOnOffThresholds>
+</On>
+<ModulationSourceCount Value="0" />
+<ParametersListWrapper LomId="0" />
+<Pointee Id="@P1@" />
+<LastSelectedTimeableIndex Value="0" />
+<LastSelectedClipEnvelopeIndex Value="0" />
+<LastPresetRef>
+<Value />
+</LastPresetRef>
+<LockedScripts />
+<IsFolded Value="false" />
+<ShouldShowPresetName Value="false" />
+<UserName Value="" />
+<Annotation Value="" />
+<SourceContext>
+<Value />
+</SourceContext>
+<MpePitchBendUsesTuning Value="true" />
+<ViewData Value="{}" />
+<Sends>
+<TrackSendHolder Id="0">
+<Send>
+<LomId Value="0" />
+<Manual Value="0.0003162277571" />
+<MidiControllerRange>
+<Min Value="0.0003162277571" />
+<Max Value="1" />
+</MidiControllerRange>
+<AutomationTarget Id="@P2@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P3@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</Send>
+<EnabledByUser Value="true" />
+</TrackSendHolder>
+<TrackSendHolder Id="1">
+<Send>
+<LomId Value="0" />
+<Manual Value="0.0003162277571" />
+<MidiControllerRange>
+<Min Value="0.0003162277571" />
+<Max Value="1" />
+</MidiControllerRange>
+<AutomationTarget Id="@P4@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P5@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</Send>
+<EnabledByUser Value="true" />
+</TrackSendHolder>
+</Sends>
+<Speaker>
+<LomId Value="0" />
+<Manual Value="true" />
+<AutomationTarget Id="@P6@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<MidiCCOnOffThresholds>
+<Min Value="64" />
+<Max Value="127" />
+</MidiCCOnOffThresholds>
+</Speaker>
+<SoloSink Value="false" />
+<PanMode Value="0" />
+<Pan>
+<LomId Value="0" />
+<Manual Value="0" />
+<MidiControllerRange>
+<Min Value="-1" />
+<Max Value="1" />
+</MidiControllerRange>
+<AutomationTarget Id="@P7@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P8@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</Pan>
+<SplitStereoPanL>
+<LomId Value="0" />
+<Manual Value="-1" />
+<MidiControllerRange>
+<Min Value="-1" />
+<Max Value="1" />
+</MidiControllerRange>
+<AutomationTarget Id="@P9@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P10@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</SplitStereoPanL>
+<SplitStereoPanR>
+<LomId Value="0" />
+<Manual Value="1" />
+<MidiControllerRange>
+<Min Value="-1" />
+<Max Value="1" />
+</MidiControllerRange>
+<AutomationTarget Id="@P11@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P12@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</SplitStereoPanR>
+<Volume>
+<LomId Value="0" />
+<Manual Value="1" />
+<MidiControllerRange>
+<Min Value="0.0003162277571" />
+<Max Value="1.99526238" />
+</MidiControllerRange>
+<AutomationTarget Id="@P13@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P14@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</Volume>
+<ViewStateSessionTrackWidth Value="93" />
+<CrossFadeState>
+<LomId Value="0" />
+<Manual Value="1" />
+<AutomationTarget Id="@P15@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<MidiControllerRange>
+<Min Value="0" />
+<Max Value="2" />
+</MidiControllerRange>
+</CrossFadeState>
+<SendsListWrapper LomId="0" />
+</Mixer>
+<MainSequencer>
+<LomId Value="0" />
+<LomIdView Value="0" />
+<IsExpanded Value="true" />
+<BreakoutIsExpanded Value="false" />
+<On>
+<LomId Value="0" />
+<Manual Value="true" />
+<AutomationTarget Id="@P16@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<MidiCCOnOffThresholds>
+<Min Value="64" />
+<Max Value="127" />
+</MidiCCOnOffThresholds>
+</On>
+<ModulationSourceCount Value="0" />
+<ParametersListWrapper LomId="0" />
+<Pointee Id="@P17@" />
+<LastSelectedTimeableIndex Value="0" />
+<LastSelectedClipEnvelopeIndex Value="0" />
+<LastPresetRef>
+<Value />
+</LastPresetRef>
+<LockedScripts />
+<IsFolded Value="false" />
+<ShouldShowPresetName Value="false" />
+<UserName Value="" />
+<Annotation Value="" />
+<SourceContext>
+<Value />
+</SourceContext>
+<MpePitchBendUsesTuning Value="true" />
+<ViewData Value="{}" />
+<ClipSlotList>
+<ClipSlot Id="0">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="1">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="2">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="3">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="4">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="5">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="6">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="7">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+</ClipSlotList>
+<MonitoringEnum Value="1" />
+<KeepRecordMonitoringLatency Value="true" />
+<ClipTimeable>
+<ArrangerAutomation>
+<Events>
+@CLIP@
+</Events>
+<AutomationTransformViewState>
+<IsTransformPending Value="false" />
+<TimeAndValueTransforms />
+</AutomationTransformViewState>
+</ArrangerAutomation>
+</ClipTimeable>
+<Recorder>
+<IsArmed Value="false" />
+<TakeCounter Value="2" />
+</Recorder>
+<MidiControllers>
+<ControllerTargets.0 Id="@P18@">
+<LockEnvelope Value="0" />
+</ControllerTargets.0>
+<ControllerTargets.1 Id="@P19@">
+<LockEnvelope Value="1" />
+</ControllerTargets.1>
+<ControllerTargets.2 Id="@P20@">
+<LockEnvelope Value="0" />
+</ControllerTargets.2>
+<ControllerTargets.3 Id="@P21@">
+<LockEnvelope Value="0" />
+</ControllerTargets.3>
+<ControllerTargets.4 Id="@P22@">
+<LockEnvelope Value="0" />
+</ControllerTargets.4>
+<ControllerTargets.5 Id="@P23@">
+<LockEnvelope Value="0" />
+</ControllerTargets.5>
+<ControllerTargets.6 Id="@P24@">
+<LockEnvelope Value="0" />
+</ControllerTargets.6>
+<ControllerTargets.7 Id="@P25@">
+<LockEnvelope Value="0" />
+</ControllerTargets.7>
+<ControllerTargets.8 Id="@P26@">
+<LockEnvelope Value="0" />
+</ControllerTargets.8>
+<ControllerTargets.9 Id="@P27@">
+<LockEnvelope Value="0" />
+</ControllerTargets.9>
+<ControllerTargets.10 Id="@P28@">
+<LockEnvelope Value="0" />
+</ControllerTargets.10>
+<ControllerTargets.11 Id="@P29@">
+<LockEnvelope Value="1" />
+</ControllerTargets.11>
+<ControllerTargets.12 Id="@P30@">
+<LockEnvelope Value="0" />
+</ControllerTargets.12>
+<ControllerTargets.13 Id="@P31@">
+<LockEnvelope Value="0" />
+</ControllerTargets.13>
+<ControllerTargets.14 Id="@P32@">
+<LockEnvelope Value="0" />
+</ControllerTargets.14>
+<ControllerTargets.15 Id="@P33@">
+<LockEnvelope Value="0" />
+</ControllerTargets.15>
+<ControllerTargets.16 Id="@P34@">
+<LockEnvelope Value="0" />
+</ControllerTargets.16>
+<ControllerTargets.17 Id="@P35@">
+<LockEnvelope Value="0" />
+</ControllerTargets.17>
+<ControllerTargets.18 Id="@P36@">
+<LockEnvelope Value="0" />
+</ControllerTargets.18>
+<ControllerTargets.19 Id="@P37@">
+<LockEnvelope Value="0" />
+</ControllerTargets.19>
+<ControllerTargets.20 Id="@P38@">
+<LockEnvelope Value="0" />
+</ControllerTargets.20>
+<ControllerTargets.21 Id="@P39@">
+<LockEnvelope Value="0" />
+</ControllerTargets.21>
+<ControllerTargets.22 Id="@P40@">
+<LockEnvelope Value="0" />
+</ControllerTargets.22>
+<ControllerTargets.23 Id="@P41@">
+<LockEnvelope Value="0" />
+</ControllerTargets.23>
+<ControllerTargets.24 Id="@P42@">
+<LockEnvelope Value="0" />
+</ControllerTargets.24>
+<ControllerTargets.25 Id="@P43@">
+<LockEnvelope Value="0" />
+</ControllerTargets.25>
+<ControllerTargets.26 Id="@P44@">
+<LockEnvelope Value="0" />
+</ControllerTargets.26>
+<ControllerTargets.27 Id="@P45@">
+<LockEnvelope Value="0" />
+</ControllerTargets.27>
+<ControllerTargets.28 Id="@P46@">
+<LockEnvelope Value="0" />
+</ControllerTargets.28>
+<ControllerTargets.29 Id="@P47@">
+<LockEnvelope Value="0" />
+</ControllerTargets.29>
+<ControllerTargets.30 Id="@P48@">
+<LockEnvelope Value="0" />
+</ControllerTargets.30>
+<ControllerTargets.31 Id="@P49@">
+<LockEnvelope Value="0" />
+</ControllerTargets.31>
+<ControllerTargets.32 Id="@P50@">
+<LockEnvelope Value="0" />
+</ControllerTargets.32>
+<ControllerTargets.33 Id="@P51@">
+<LockEnvelope Value="0" />
+</ControllerTargets.33>
+<ControllerTargets.34 Id="@P52@">
+<LockEnvelope Value="0" />
+</ControllerTargets.34>
+<ControllerTargets.35 Id="@P53@">
+<LockEnvelope Value="0" />
+</ControllerTargets.35>
+<ControllerTargets.36 Id="@P54@">
+<LockEnvelope Value="0" />
+</ControllerTargets.36>
+<ControllerTargets.37 Id="@P55@">
+<LockEnvelope Value="0" />
+</ControllerTargets.37>
+<ControllerTargets.38 Id="@P56@">
+<LockEnvelope Value="0" />
+</ControllerTargets.38>
+<ControllerTargets.39 Id="@P57@">
+<LockEnvelope Value="0" />
+</ControllerTargets.39>
+<ControllerTargets.40 Id="@P58@">
+<LockEnvelope Value="0" />
+</ControllerTargets.40>
+<ControllerTargets.41 Id="@P59@">
+<LockEnvelope Value="0" />
+</ControllerTargets.41>
+<ControllerTargets.42 Id="@P60@">
+<LockEnvelope Value="0" />
+</ControllerTargets.42>
+<ControllerTargets.43 Id="@P61@">
+<LockEnvelope Value="0" />
+</ControllerTargets.43>
+<ControllerTargets.44 Id="@P62@">
+<LockEnvelope Value="0" />
+</ControllerTargets.44>
+<ControllerTargets.45 Id="@P63@">
+<LockEnvelope Value="0" />
+</ControllerTargets.45>
+<ControllerTargets.46 Id="@P64@">
+<LockEnvelope Value="0" />
+</ControllerTargets.46>
+<ControllerTargets.47 Id="@P65@">
+<LockEnvelope Value="0" />
+</ControllerTargets.47>
+<ControllerTargets.48 Id="@P66@">
+<LockEnvelope Value="0" />
+</ControllerTargets.48>
+<ControllerTargets.49 Id="@P67@">
+<LockEnvelope Value="0" />
+</ControllerTargets.49>
+<ControllerTargets.50 Id="@P68@">
+<LockEnvelope Value="0" />
+</ControllerTargets.50>
+<ControllerTargets.51 Id="@P69@">
+<LockEnvelope Value="0" />
+</ControllerTargets.51>
+<ControllerTargets.52 Id="@P70@">
+<LockEnvelope Value="0" />
+</ControllerTargets.52>
+<ControllerTargets.53 Id="@P71@">
+<LockEnvelope Value="0" />
+</ControllerTargets.53>
+<ControllerTargets.54 Id="@P72@">
+<LockEnvelope Value="0" />
+</ControllerTargets.54>
+<ControllerTargets.55 Id="@P73@">
+<LockEnvelope Value="0" />
+</ControllerTargets.55>
+<ControllerTargets.56 Id="@P74@">
+<LockEnvelope Value="0" />
+</ControllerTargets.56>
+<ControllerTargets.57 Id="@P75@">
+<LockEnvelope Value="0" />
+</ControllerTargets.57>
+<ControllerTargets.58 Id="@P76@">
+<LockEnvelope Value="0" />
+</ControllerTargets.58>
+<ControllerTargets.59 Id="@P77@">
+<LockEnvelope Value="0" />
+</ControllerTargets.59>
+<ControllerTargets.60 Id="@P78@">
+<LockEnvelope Value="0" />
+</ControllerTargets.60>
+<ControllerTargets.61 Id="@P79@">
+<LockEnvelope Value="0" />
+</ControllerTargets.61>
+<ControllerTargets.62 Id="@P80@">
+<LockEnvelope Value="0" />
+</ControllerTargets.62>
+<ControllerTargets.63 Id="@P81@">
+<LockEnvelope Value="0" />
+</ControllerTargets.63>
+<ControllerTargets.64 Id="@P82@">
+<LockEnvelope Value="0" />
+</ControllerTargets.64>
+<ControllerTargets.65 Id="@P83@">
+<LockEnvelope Value="0" />
+</ControllerTargets.65>
+<ControllerTargets.66 Id="@P84@">
+<LockEnvelope Value="1" />
+</ControllerTargets.66>
+<ControllerTargets.67 Id="@P85@">
+<LockEnvelope Value="0" />
+</ControllerTargets.67>
+<ControllerTargets.68 Id="@P86@">
+<LockEnvelope Value="0" />
+</ControllerTargets.68>
+<ControllerTargets.69 Id="@P87@">
+<LockEnvelope Value="0" />
+</ControllerTargets.69>
+<ControllerTargets.70 Id="@P88@">
+<LockEnvelope Value="0" />
+</ControllerTargets.70>
+<ControllerTargets.71 Id="@P89@">
+<LockEnvelope Value="0" />
+</ControllerTargets.71>
+<ControllerTargets.72 Id="@P90@">
+<LockEnvelope Value="0" />
+</ControllerTargets.72>
+<ControllerTargets.73 Id="@P91@">
+<LockEnvelope Value="0" />
+</ControllerTargets.73>
+<ControllerTargets.74 Id="@P92@">
+<LockEnvelope Value="0" />
+</ControllerTargets.74>
+<ControllerTargets.75 Id="@P93@">
+<LockEnvelope Value="0" />
+</ControllerTargets.75>
+<ControllerTargets.76 Id="@P94@">
+<LockEnvelope Value="0" />
+</ControllerTargets.76>
+<ControllerTargets.77 Id="@P95@">
+<LockEnvelope Value="0" />
+</ControllerTargets.77>
+<ControllerTargets.78 Id="@P96@">
+<LockEnvelope Value="0" />
+</ControllerTargets.78>
+<ControllerTargets.79 Id="@P97@">
+<LockEnvelope Value="0" />
+</ControllerTargets.79>
+<ControllerTargets.80 Id="@P98@">
+<LockEnvelope Value="0" />
+</ControllerTargets.80>
+<ControllerTargets.81 Id="@P99@">
+<LockEnvelope Value="0" />
+</ControllerTargets.81>
+<ControllerTargets.82 Id="@P100@">
+<LockEnvelope Value="0" />
+</ControllerTargets.82>
+<ControllerTargets.83 Id="@P101@">
+<LockEnvelope Value="0" />
+</ControllerTargets.83>
+<ControllerTargets.84 Id="@P102@">
+<LockEnvelope Value="0" />
+</ControllerTargets.84>
+<ControllerTargets.85 Id="@P103@">
+<LockEnvelope Value="0" />
+</ControllerTargets.85>
+<ControllerTargets.86 Id="@P104@">
+<LockEnvelope Value="0" />
+</ControllerTargets.86>
+<ControllerTargets.87 Id="@P105@">
+<LockEnvelope Value="0" />
+</ControllerTargets.87>
+<ControllerTargets.88 Id="@P106@">
+<LockEnvelope Value="0" />
+</ControllerTargets.88>
+<ControllerTargets.89 Id="@P107@">
+<LockEnvelope Value="0" />
+</ControllerTargets.89>
+<ControllerTargets.90 Id="@P108@">
+<LockEnvelope Value="0" />
+</ControllerTargets.90>
+<ControllerTargets.91 Id="@P109@">
+<LockEnvelope Value="0" />
+</ControllerTargets.91>
+<ControllerTargets.92 Id="@P110@">
+<LockEnvelope Value="0" />
+</ControllerTargets.92>
+<ControllerTargets.93 Id="@P111@">
+<LockEnvelope Value="0" />
+</ControllerTargets.93>
+<ControllerTargets.94 Id="@P112@">
+<LockEnvelope Value="0" />
+</ControllerTargets.94>
+<ControllerTargets.95 Id="@P113@">
+<LockEnvelope Value="0" />
+</ControllerTargets.95>
+<ControllerTargets.96 Id="@P114@">
+<LockEnvelope Value="0" />
+</ControllerTargets.96>
+<ControllerTargets.97 Id="@P115@">
+<LockEnvelope Value="0" />
+</ControllerTargets.97>
+<ControllerTargets.98 Id="@P116@">
+<LockEnvelope Value="0" />
+</ControllerTargets.98>
+<ControllerTargets.99 Id="@P117@">
+<LockEnvelope Value="0" />
+</ControllerTargets.99>
+<ControllerTargets.100 Id="@P118@">
+<LockEnvelope Value="0" />
+</ControllerTargets.100>
+<ControllerTargets.101 Id="@P119@">
+<LockEnvelope Value="0" />
+</ControllerTargets.101>
+<ControllerTargets.102 Id="@P120@">
+<LockEnvelope Value="0" />
+</ControllerTargets.102>
+<ControllerTargets.103 Id="@P121@">
+<LockEnvelope Value="0" />
+</ControllerTargets.103>
+<ControllerTargets.104 Id="@P122@">
+<LockEnvelope Value="0" />
+</ControllerTargets.104>
+<ControllerTargets.105 Id="@P123@">
+<LockEnvelope Value="0" />
+</ControllerTargets.105>
+<ControllerTargets.106 Id="@P124@">
+<LockEnvelope Value="0" />
+</ControllerTargets.106>
+<ControllerTargets.107 Id="@P125@">
+<LockEnvelope Value="0" />
+</ControllerTargets.107>
+<ControllerTargets.108 Id="@P126@">
+<LockEnvelope Value="0" />
+</ControllerTargets.108>
+<ControllerTargets.109 Id="@P127@">
+<LockEnvelope Value="0" />
+</ControllerTargets.109>
+<ControllerTargets.110 Id="@P128@">
+<LockEnvelope Value="0" />
+</ControllerTargets.110>
+<ControllerTargets.111 Id="@P129@">
+<LockEnvelope Value="0" />
+</ControllerTargets.111>
+<ControllerTargets.112 Id="@P130@">
+<LockEnvelope Value="0" />
+</ControllerTargets.112>
+<ControllerTargets.113 Id="@P131@">
+<LockEnvelope Value="0" />
+</ControllerTargets.113>
+<ControllerTargets.114 Id="@P132@">
+<LockEnvelope Value="0" />
+</ControllerTargets.114>
+<ControllerTargets.115 Id="@P133@">
+<LockEnvelope Value="0" />
+</ControllerTargets.115>
+<ControllerTargets.116 Id="@P134@">
+<LockEnvelope Value="0" />
+</ControllerTargets.116>
+<ControllerTargets.117 Id="@P135@">
+<LockEnvelope Value="0" />
+</ControllerTargets.117>
+<ControllerTargets.118 Id="@P136@">
+<LockEnvelope Value="0" />
+</ControllerTargets.118>
+<ControllerTargets.119 Id="@P137@">
+<LockEnvelope Value="0" />
+</ControllerTargets.119>
+<ControllerTargets.120 Id="@P138@">
+<LockEnvelope Value="0" />
+</ControllerTargets.120>
+<ControllerTargets.121 Id="@P139@">
+<LockEnvelope Value="0" />
+</ControllerTargets.121>
+<ControllerTargets.122 Id="@P140@">
+<LockEnvelope Value="0" />
+</ControllerTargets.122>
+<ControllerTargets.123 Id="@P141@">
+<LockEnvelope Value="0" />
+</ControllerTargets.123>
+<ControllerTargets.124 Id="@P142@">
+<LockEnvelope Value="0" />
+</ControllerTargets.124>
+<ControllerTargets.125 Id="@P143@">
+<LockEnvelope Value="0" />
+</ControllerTargets.125>
+<ControllerTargets.126 Id="@P144@">
+<LockEnvelope Value="0" />
+</ControllerTargets.126>
+<ControllerTargets.127 Id="@P145@">
+<LockEnvelope Value="0" />
+</ControllerTargets.127>
+<ControllerTargets.128 Id="@P146@">
+<LockEnvelope Value="0" />
+</ControllerTargets.128>
+<ControllerTargets.129 Id="@P147@">
+<LockEnvelope Value="0" />
+</ControllerTargets.129>
+<ControllerTargets.130 Id="@P148@">
+<LockEnvelope Value="0" />
+</ControllerTargets.130>
+</MidiControllers>
+</MainSequencer>
+<FreezeSequencer>
+<LomId Value="0" />
+<LomIdView Value="0" />
+<IsExpanded Value="true" />
+<BreakoutIsExpanded Value="false" />
+<On>
+<LomId Value="0" />
+<Manual Value="true" />
+<AutomationTarget Id="@P149@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<MidiCCOnOffThresholds>
+<Min Value="64" />
+<Max Value="127" />
+</MidiCCOnOffThresholds>
+</On>
+<ModulationSourceCount Value="0" />
+<ParametersListWrapper LomId="0" />
+<Pointee Id="@P150@" />
+<LastSelectedTimeableIndex Value="0" />
+<LastSelectedClipEnvelopeIndex Value="0" />
+<LastPresetRef>
+<Value />
+</LastPresetRef>
+<LockedScripts />
+<IsFolded Value="false" />
+<ShouldShowPresetName Value="false" />
+<UserName Value="" />
+<Annotation Value="" />
+<SourceContext>
+<Value />
+</SourceContext>
+<MpePitchBendUsesTuning Value="true" />
+<ViewData Value="{}" />
+<ClipSlotList>
+<ClipSlot Id="0">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="1">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="2">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="3">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="4">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="5">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="6">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+<ClipSlot Id="7">
+<LomId Value="0" />
+<ClipSlot>
+<Value />
+</ClipSlot>
+<HasStop Value="true" />
+</ClipSlot>
+</ClipSlotList>
+<MonitoringEnum Value="1" />
+<KeepRecordMonitoringLatency Value="true" />
+<Sample>
+<ArrangerAutomation>
+<Events />
+<AutomationTransformViewState>
+<IsTransformPending Value="false" />
+<TimeAndValueTransforms />
+</AutomationTransformViewState>
+</ArrangerAutomation>
+</Sample>
+<VolumeModulationTarget Id="@P151@">
+<LockEnvelope Value="0" />
+</VolumeModulationTarget>
+<TranspositionModulationTarget Id="@P152@">
+<LockEnvelope Value="0" />
+</TranspositionModulationTarget>
+<TransientEnvelopeModulationTarget Id="@P153@">
+<LockEnvelope Value="0" />
+</TransientEnvelopeModulationTarget>
+<GrainSizeModulationTarget Id="@P154@">
+<LockEnvelope Value="0" />
+</GrainSizeModulationTarget>
+<FluxModulationTarget Id="@P155@">
+<LockEnvelope Value="0" />
+</FluxModulationTarget>
+<SampleOffsetModulationTarget Id="@P156@">
+<LockEnvelope Value="0" />
+</SampleOffsetModulationTarget>
+<ComplexProFormantsModulationTarget Id="@P157@">
+<LockEnvelope Value="0" />
+</ComplexProFormantsModulationTarget>
+<ComplexProEnvelopeModulationTarget Id="@P158@">
+<LockEnvelope Value="0" />
+</ComplexProEnvelopeModulationTarget>
+<PitchViewScrollPosition Value="-1073741824" />
+<SampleOffsetModulationScrollPosition Value="-1073741824" />
+<Recorder>
+<IsArmed Value="false" />
+<TakeCounter Value="1" />
+</Recorder>
+</FreezeSequencer>
+<DeviceChain>
+<Devices>
+<PluginDevice Id="0">
+<LomId Value="0" />
+<LomIdView Value="0" />
+<IsExpanded Value="false" />
+<BreakoutIsExpanded Value="false" />
+<On>
+<LomId Value="0" />
+<Manual Value="true" />
+<AutomationTarget Id="@P159@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<MidiCCOnOffThresholds>
+<Min Value="64" />
+<Max Value="127" />
+</MidiCCOnOffThresholds>
+</On>
+<ModulationSourceCount Value="0" />
+<ParametersListWrapper LomId="0" />
+<Pointee Id="@P160@" />
+<LastSelectedTimeableIndex Value="15" />
+<LastSelectedClipEnvelopeIndex Value="15" />
+<LastPresetRef>
+<Value />
+</LastPresetRef>
+<LockedScripts />
+<IsFolded Value="false" />
+<ShouldShowPresetName Value="true" />
+<UserName Value="" />
+<Annotation Value="" />
+<SourceContext>
+<Value>
+<BranchSourceContext Id="0">
+<OriginalFileRef />
+<BrowserContentPath Value="query:Everything#UndeadSID" />
+<LocalFiltersJson Value="" />
+<PresetRef />
+<BranchDeviceId Value="device:vst3:instr:00d94f8b-429f-1643-ad13-a2833c0dbee0" />
+</BranchSourceContext>
+</Value>
+</SourceContext>
+<MpePitchBendUsesTuning Value="true" />
+<ViewData Value="{}" />
+<PluginDesc>
+<Vst3PluginInfo Id="0">
+<WinPosX Value="52" />
+<WinPosY Value="130" />
+<NumAudioInputs Value="0" />
+<NumAudioOutputs Value="1" />
+<IsPlaceholderDevice Value="false" />
+<Preset>
+<Vst3Preset Id="0">
+<OverwriteProtectionNumber Value="3076" />
+<MpeEnabled Value="0" />
+<MpeSettings>
+<ZoneType Value="0" />
+<FirstNoteChannel Value="1" />
+<LastNoteChannel Value="15" />
+</MpeSettings>
+<ParameterSettings />
+<IsOn Value="true" />
+<PowerMacroControlIndex Value="-1" />
+<PowerMacroMappingRange>
+<Min Value="64" />
+<Max Value="127" />
+</PowerMacroMappingRange>
+<IsFolded Value="false" />
+<StoredAllParameters Value="true" />
+<DeviceLomId Value="0" />
+<DeviceViewLomId Value="0" />
+<IsOnLomId Value="0" />
+<ParametersListWrapperLomId Value="0" />
+<Uid>
+<Fields.0 Value="14241675" />
+<Fields.1 Value="1117722179" />
+<Fields.2 Value="-1391222141" />
+<Fields.3 Value="1007533792" />
+</Uid>
+<DeviceType Value="1" />
+<ProcessorState>
+@STATE@
+</ProcessorState>
+<ControllerState />
+<Name Value="" />
+<PresetRef />
+</Vst3Preset>
+</Preset>
+<Name Value="UndeadSID" />
+<Uid>
+<Fields.0 Value="14241675" />
+<Fields.1 Value="1117722179" />
+<Fields.2 Value="-1391222141" />
+<Fields.3 Value="1007533792" />
+</Uid>
+<DeviceType Value="1" />
+</Vst3PluginInfo>
+</PluginDesc>
+<MpeEnabled Value="false" />
+<MpeSettings>
+<ZoneType Value="0" />
+<FirstNoteChannel Value="1" />
+<LastNoteChannel Value="15" />
+</MpeSettings>
+<ParameterList>
+@PARAMS@
+</ParameterList>
+<AxisX Value="0" />
+<AxisY Value="0" />
+<SideChain>
+<OnOff>
+<LomId Value="0" />
+<Manual Value="true" />
+<AutomationTarget Id="@P161@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<MidiCCOnOffThresholds>
+<Min Value="64" />
+<Max Value="127" />
+</MidiCCOnOffThresholds>
+</OnOff>
+<RoutedInput>
+<Routable>
+<Target Value="AudioIn/None" />
+<UpperDisplayString Value="No Output" />
+<LowerDisplayString Value="" />
+<MpeSettings>
+<ZoneType Value="0" />
+<FirstNoteChannel Value="1" />
+<LastNoteChannel Value="15" />
+</MpeSettings>
+<MpePitchBendUsesTuning Value="true" />
+</Routable>
+<Volume>
+<LomId Value="0" />
+<Manual Value="1" />
+<MidiControllerRange>
+<Min Value="0.0003162277571" />
+<Max Value="15.8489332" />
+</MidiControllerRange>
+<AutomationTarget Id="@P162@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P163@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</Volume>
+</RoutedInput>
+<DryWet>
+<LomId Value="0" />
+<Manual Value="1" />
+<MidiControllerRange>
+<Min Value="0" />
+<Max Value="1" />
+</MidiControllerRange>
+<AutomationTarget Id="@P164@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@P165@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</DryWet>
+</SideChain>
+</PluginDevice>
+</Devices>
+<SignalModulations />
+</DeviceChain>
+</DeviceChain>
+<ReWireDeviceMidiTargetId Value="0" />
+<PitchbendRange Value="96" />
+<IsTuned Value="true" />
+<ControllerLayoutRemoteable Value="0" />
+<ControllerLayoutCustomization>
+<PitchClassSource Value="0" />
+<OctaveSource Value="2" />
+<KeyNoteTarget Value="60" />
+<StepSize Value="1" />
+<OctaveEvery Value="12" />
+<AllowedKeys Value="0" />
+<FillerKeysMapTo Value="0" />
+</ControllerLayoutCustomization>
+</MidiTrack>

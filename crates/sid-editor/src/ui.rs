@@ -88,8 +88,14 @@ pub struct Ui {
     message: Option<String>,
     /// The pointer is on the program switch.
     over_program: bool,
-    /// A dropped tune being read, with the file's name.
-    job: Option<(String, Box<dyn crate::TuneJob>)>,
+    /// A dropped tune being read, with the file's name, and the file itself if it is a
+    /// `.sid` file from a disk: what the export button then exports.
+    job: Option<(String, Box<dyn crate::TuneJob>, Option<crate::TuneFile>)>,
+    /// An export in progress, the tune's file it is named after, and whether its last
+    /// step is due.
+    export: Option<(Box<dyn crate::ExportJob>, std::path::PathBuf, bool)>,
+    /// The pointer is on the export button.
+    over_export: bool,
     /// The title of the tune whose instruments are in the patch list. Stays on the panel.
     tune: Option<String>,
     /// Counts changes the values do not show: a new patch list, a new message.
@@ -98,6 +104,57 @@ pub struct Ui {
     /// this is set, so a tune's instruments arrive as knobs, which every control works
     /// on, and stepping through them keeps the user's choice.
     program_wanted: bool,
+}
+
+/// The user's documents folder: where the system says it is on Linux
+/// (`XDG_DOCUMENTS_DIR` in `user-dirs.dirs`, which a translated desktop sets), else
+/// `Documents` in the home folder. None without a home folder.
+fn documents() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|home| !home.is_empty())?);
+    if cfg!(target_os = "linux") {
+        let config = std::env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty()).map_or_else(|| home.join(".config"), std::path::PathBuf::from);
+        let listed = std::fs::read_to_string(config.join("user-dirs.dirs")).ok().and_then(|text| {
+            let line = text.lines().find_map(|line| line.trim().strip_prefix("XDG_DOCUMENTS_DIR="))?;
+            let path = line.trim().trim_matches('"');
+            match path.strip_prefix("$HOME/") {
+                Some(rest) if !rest.is_empty() => Some(home.join(rest)),
+                _ if path.starts_with('/') => Some(std::path::PathBuf::from(path)),
+                // `$HOME` alone means the user has no documents folder.
+                _ => None,
+            }
+        });
+        if let Some(listed) = listed {
+            return Some(listed);
+        }
+    }
+    Some(home.join("Documents"))
+}
+
+/// Writes an export to the folder `UndeadSID` in the user's documents, made if it is not
+/// there, as `NAME-export.zip` after the tune's file, or with a number after it if that
+/// file exists: never over a file. One known place, since a tune can lie deep in a
+/// collection (user, 2026-12-14). Beside the tune only if there is no home folder.
+/// Returns the file's name.
+fn write_export(tune: &std::path::Path, bytes: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let folder = match documents() {
+        Some(documents) => {
+            let folder = documents.join("UndeadSID");
+            std::fs::create_dir_all(&folder).map_err(|error| format!("NOT SAVED: {error}"))?;
+            folder
+        }
+        None => tune.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+    };
+    let stem = tune.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "tune".to_string());
+    for number in 1..100 {
+        let name = if number == 1 { format!("{stem}-export.zip") } else { format!("{stem}-export-{number}.zip") };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
+            Ok(mut file) => return file.write_all(bytes).map(|()| name).map_err(|error| format!("NOT SAVED: {error}")),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("NOT SAVED: {error}")),
+        }
+    }
+    Err("NOT SAVED: TOO MANY EXPORTS".to_string())
 }
 
 /// The one scale both painting and hit testing use: the largest at which the panel fits.
@@ -155,6 +212,8 @@ impl Ui {
             typed: Vec::with_capacity(MAX_TYPED),
             base: BASE_NOTE,
             drawn: None,
+            export: None,
+            over_export: false,
         }
     }
 
@@ -169,22 +228,78 @@ impl Ui {
     pub fn tick(&mut self) {
         self.frame = self.monitor.as_ref().map(|monitor| monitor.frame(SCOPE_HALF));
         self.read_tune();
+        self.export_more();
     }
 
     /// Whether a dropped tune is being read: [Ui::tick] may then queue gestures.
     pub fn reading(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.export.is_some()
     }
 
     /// One more slice of reading a dropped tune, for a caller whose ticks are far apart.
     pub fn read_more(&mut self) {
         self.read_tune();
+        self.export_more();
+    }
+
+    /// A slice of an export, if one runs. The footer says how far it has come and, at the
+    /// end, the archive's name: it is in `UndeadSID` in the user's documents ([write_export]).
+    fn export_more(&mut self) {
+        let Some((job, _, last)) = self.export.as_mut() else {
+            return;
+        };
+        if !*last {
+            let progress = job.step();
+            if progress < 1.0 {
+                self.say(format!("{}% EXPORTING", (progress.max(0.0) * 100.0) as u32));
+            } else {
+                // The last step can take a second or two: say so before it starts.
+                *last = true;
+                self.say("EXPORTING: WRITING".to_string());
+            }
+            return;
+        }
+        let Some((job, tune, _)) = self.export.take() else {
+            return;
+        };
+        let written = job.finish().and_then(|bytes| write_export(&tune, &bytes));
+        match written {
+            Ok(name) => self.say(format!("SAVED {name}")),
+            Err(error) => self.say(error),
+        }
+    }
+
+    /// Starts exporting the tune in the patch list, if its file is known and no export
+    /// runs already.
+    fn start_export(&mut self) {
+        if self.export.is_some() {
+            return;
+        }
+        let (Some(source), Some(export)) = (self.shared.source(), self.panel.params.export_tune) else {
+            return;
+        };
+        match export(&source.bytes) {
+            Ok(job) => {
+                self.export = Some((job, source.path.clone(), false));
+                self.say("0% EXPORTING".to_string());
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    /// Whether the export button is on the panel: a tune from a file is in the patch list.
+    fn can_export(&self) -> bool {
+        self.panel.params.export_tune.is_some() && self.shared.source().is_some()
+    }
+
+    fn on_export_button(&self) -> bool {
+        self.can_export() && self.logical().is_some_and(|(x, y)| self.panel.export_hit(x, y))
     }
 
     /// A slice of reading a dropped tune, if one is being read. The footer says how far
     /// it has come; at the end the tune's instruments are in the patch list.
     fn read_tune(&mut self) {
-        let Some((name, job)) = self.job.as_mut() else {
+        let Some((name, job, _)) = self.job.as_mut() else {
             return;
         };
         let progress = job.step();
@@ -193,7 +308,7 @@ impl Ui {
             self.say(text);
             return;
         }
-        let Some((name, job)) = self.job.take() else {
+        let Some((name, job, source)) = self.job.take() else {
             return;
         };
         match job.finish() {
@@ -206,6 +321,9 @@ impl Ui {
                 self.select_patch(self.factory);
                 self.say(format!("{count} FROM {title}"));
                 self.shared.set_tune(crate::Tune { title: title.clone(), patches: tune.patches });
+                // The export is of the tune now in the list, or of none.
+                self.shared.set_source(source.map(Arc::new));
+                self.export = None;
                 self.tune = Some(title);
             }
             Err(error) => self.say(error),
@@ -249,6 +367,9 @@ impl Ui {
         if program.held.is_some() {
             self.panel.draw_program(&mut canvas, program.on, self.over_program);
         }
+        if self.panel.params.export_tune.is_some() && shared.source().is_some() {
+            self.panel.draw_export(&mut canvas, self.export.is_some(), self.over_export);
+        }
         if self.tune.is_some() || program.held.is_some() {
             self.panel.draw_tune_notice(&mut canvas);
         }
@@ -269,6 +390,7 @@ impl Ui {
         let previous = self.pointer;
         self.pointer = (x, y);
         self.over_program = self.on_program_switch();
+        self.over_export = self.on_export_button();
         match self.drag.as_ref().map(|drag| (drag.control, drag.value)) {
             Some((control, from)) => {
                 let moved = (previous.1 - y) / factor(self.width, self.height) / self.drag_range(control);
@@ -305,7 +427,7 @@ impl Ui {
                 .map_err(|error| error.to_string())
                 .and_then(|file| if file.len() > MAX_TUNE_BYTES { Err("FILE TOO LARGE".to_string()) } else { Ok(()) })
                 .and_then(|()| std::fs::read(path).map_err(|error| error.to_string()));
-            match bytes.and_then(|bytes| self.take_tune(&name, &bytes)) {
+            match bytes.and_then(|bytes| self.take_tune(&name, &bytes, Some(path))) {
                 Ok(()) => return true,
                 Err(error) => failure = error,
             }
@@ -323,7 +445,7 @@ impl Ui {
         if self.panel.params.load_tune.is_none() {
             return false;
         }
-        if let Err(error) = self.take_tune(name, bytes) {
+        if let Err(error) = self.take_tune(name, bytes, None) {
             self.say(error);
         }
         true
@@ -344,6 +466,7 @@ impl Ui {
         let loaded = self.shared.patch() >= self.factory;
         self.panel.params.patches.truncate(self.factory);
         self.tune = None;
+        self.export = None;
         self.shared.clear_tune();
         if loaded && self.factory > 0 {
             // A factory patch has no program, so this ends the program too.
@@ -358,13 +481,16 @@ impl Ui {
 
     /// Starts reading a tune; [Ui::tick] carries on with it. A tune still being read is
     /// dropped for the new one.
-    fn take_tune(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+    fn take_tune(&mut self, name: &str, bytes: &[u8], path: Option<&std::path::Path>) -> Result<(), String> {
         let load = self.panel.params.load_tune.ok_or("CANNOT LOAD TUNES")?;
         if bytes.len() as u64 > MAX_TUNE_BYTES {
             return Err("FILE TOO LARGE".to_string());
         }
         let name: String = name.chars().take(MESSAGE_CHARS).collect();
-        self.job = Some((name.clone(), load(bytes)?));
+        // Only a tune can be exported, not a patch bank.
+        let is_tune = bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID");
+        let source = path.filter(|_| is_tune).map(|path| crate::TuneFile { path: path.to_path_buf(), bytes: bytes.to_vec() });
+        self.job = Some((name.clone(), load(bytes)?, source));
         self.say(format!("0% READING {name}"));
         Ok(())
     }
@@ -377,6 +503,7 @@ impl Ui {
 
     pub fn pointer_left(&mut self) {
         self.over_program = false;
+        self.over_export = false;
         self.hover = None;
     }
 
@@ -463,7 +590,7 @@ impl Ui {
         mix(self.revision);
         let program = self.shared.program();
         mix(program.held.map_or(0, |bytes| bytes.iter().fold(1u64, |sum, byte| sum.wrapping_mul(31).wrapping_add(*byte as u64))));
-        mix(program.on as u64 | (self.over_program as u64) << 1);
+        mix(program.on as u64 | (self.over_program as u64) << 1 | (self.over_export as u64) << 2 | (self.can_export() as u64) << 3 | (self.export.is_some() as u64) << 4);
         if let Some(frame) = &self.frame {
             for (low, high) in frame.scope {
                 mix((low as u8 as u64) << 8 | high as u8 as u64);
@@ -617,6 +744,11 @@ impl Ui {
             self.program_wanted = choice.on;
             self.shared.set_program(choice);
             self.shared.push(Gesture::Program(choice.in_use()));
+            self.last_press = None;
+            return;
+        }
+        if self.on_export_button() {
+            self.start_export();
             self.last_press = None;
             return;
         }

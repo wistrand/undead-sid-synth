@@ -1,0 +1,28 @@
+<PluginFloatParameter Id="@I@">
+<ParameterName Value="@PNAME@" />
+<ParameterId Value="@PID@" />
+<ParameterIdFlankBool Value="false" />
+<VisualIndex Value="@I@" />
+<ParameterValue>
+<LomId Value="0" />
+<Manual Value="@MANUAL@" />
+<MidiControllerRange>
+<Min Value="@MIN@" />
+<Max Value="@MAX@" />
+</MidiControllerRange>
+<AutomationTarget Id="@AT@">
+<LockEnvelope Value="0" />
+</AutomationTarget>
+<ModulationTarget Id="@MT@">
+<LockEnvelope Value="0" />
+</ModulationTarget>
+</ParameterValue>
+<LastUserRange>
+<First Value="@MIN@" />
+<Last Value="@MAX@" />
+</LastUserRange>
+<LastInternalRange>
+<First Value="0" />
+<Last Value="1" />
+</LastInternalRange>
+</PluginFloatParameter>

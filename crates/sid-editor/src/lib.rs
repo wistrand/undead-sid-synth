@@ -86,11 +86,13 @@ impl ProgramChoice {
 pub struct Kept {
     program: Mutex<ProgramChoice>,
     tune: Mutex<Option<Tune>>,
+    /// The file the tune was read from, for the panel's export. Not saved with a project.
+    source: Mutex<Option<Arc<TuneFile>>>,
 }
 
 impl Kept {
     pub fn new(program: ProgramChoice) -> Kept {
-        Kept { program: Mutex::new(program), tune: Mutex::new(None) }
+        Kept { program: Mutex::new(program), tune: Mutex::new(None), source: Mutex::new(None) }
     }
 
     /// For the plugin, when a project loads.
@@ -136,6 +138,19 @@ impl Shared {
     fn clear_tune(&self) {
         if let Ok(mut kept) = self.kept.tune.lock() {
             *kept = None;
+        }
+        self.set_source(None);
+    }
+
+    /// The file the tune in the patch list was read from, if it was a `.sid` file dropped
+    /// from a disk.
+    fn source(&self) -> Option<Arc<TuneFile>> {
+        self.kept.source.lock().ok().and_then(|source| source.clone())
+    }
+
+    fn set_source(&self, source: Option<Arc<TuneFile>>) {
+        if let Ok(mut kept) = self.kept.source.lock() {
+            *kept = source;
         }
     }
 
@@ -260,6 +275,9 @@ pub struct EditorParams {
     /// the selector then lists after the factory patches. None where there is nothing to
     /// read them with.
     pub load_tune: Option<fn(&[u8]) -> Result<Box<dyn TuneJob>, String>>,
+    /// Starts exporting a `.sid` file's bytes as the archive the web page's export makes.
+    /// None where there is nothing to make it with.
+    pub export_tune: Option<fn(&[u8]) -> Result<Box<dyn ExportJob>, String>>,
     /// The text for a parameter index and normalized value.
     pub display: fn(usize, f64) -> String,
 }
@@ -269,6 +287,21 @@ pub struct EditorParams {
 pub struct Tune {
     pub title: String,
     pub patches: Vec<PatchInfo>,
+}
+
+/// A `.sid` file as it was dropped: where it lies and what it holds.
+pub struct TuneFile {
+    pub path: std::path::PathBuf,
+    pub bytes: Vec<u8>,
+}
+
+/// Exporting a tune takes some seconds, so it is done a slice at a time as reading is.
+pub trait ExportJob: Send {
+    /// Does a slice of the work. Returns how far it has come, 0 to 1; at 1
+    /// [ExportJob::finish] is due.
+    fn step(&mut self) -> f32;
+    /// The archive's bytes. May take a second or two.
+    fn finish(self: Box<Self>) -> Result<Vec<u8>, String>;
 }
 
 /// Reading a tune takes a second or two, so it is done a slice at a time between

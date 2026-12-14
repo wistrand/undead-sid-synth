@@ -79,11 +79,11 @@ fn state_lines(state: &[u8]) -> Vec<String> {
 }
 
 /// The note events of a MIDI file's tracks, with what times them.
-struct Notes {
-    ticks_per_quarter: u16,
-    micros_per_quarter: u32,
+pub(crate) struct Notes {
+    pub(crate) ticks_per_quarter: u16,
+    pub(crate) micros_per_quarter: u32,
     /// Per track: tick, then status, key and velocity.
-    tracks: Vec<Vec<(u64, [u8; 3])>>,
+    pub(crate) tracks: Vec<Vec<(u64, [u8; 3])>>,
 }
 
 fn quantity(bytes: &[u8], at: &mut usize) -> Option<u64> {
@@ -101,7 +101,7 @@ fn quantity(bytes: &[u8], at: &mut usize) -> Option<u64> {
 
 /// Reads a standard MIDI file as far as a project needs it: note-ons and note-offs per
 /// track and the first tempo. None if the bytes are not one, or are timed in frames.
-fn notes(midi: &[u8]) -> Option<Notes> {
+pub(crate) fn notes(midi: &[u8]) -> Option<Notes> {
     if midi.get(..4)? != b"MThd" {
         return None;
     }

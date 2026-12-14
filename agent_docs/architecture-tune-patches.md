@@ -119,13 +119,14 @@ Ui::select_patch or the PROGRAM switch
 
 ## What is kept and what is saved
 
-| Thing                                | Lives in                     | Survives                               |
-|--------------------------------------|------------------------------|----------------------------------------|
-| Knob values                          | the parameters               | the project                            |
-| The program in use                   | `Slot`, state section `PROG` | the project                            |
-| A program switched off               | `Kept` (controller)          | closing the window, not a reload       |
-| The tune's patch list and title      | `Kept` (controller)          | closing the window, not a reload       |
-| On the page: the dropped tune's file | the tab's session storage    | a reload of the tab, until Remove tune |
+| Thing                                 | Lives in                     | Survives                               |
+|---------------------------------------|------------------------------|----------------------------------------|
+| Knob values                           | the parameters               | the project                            |
+| The program in use                    | `Slot`, state section `PROG` | the project                            |
+| A program switched off                | `Kept` (controller)          | closing the window, not a reload       |
+| The tune's patch list and title       | `Kept` (controller)          | closing the window, not a reload       |
+| The dropped `.sid` file (path, bytes) | `Kept` (controller)          | closing the window, not a reload       |
+| On the page: the dropped tune's file  | the tab's session storage    | a reload of the tab, until Remove tune |
 
 The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 2,
 after the parameter entries. A section of 40 bytes in format 1, as builds before

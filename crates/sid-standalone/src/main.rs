@@ -102,6 +102,7 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
 ///                    through the volume register
 ///   --reaper         add a REAPER project to the archive (song.rpp): a track per
 ///                    instrument with its notes and the plugin holding the instrument
+///   --ableton        add an Ableton Live set to the archive (song.als): the same
 /// Spike, see tune.rs:
 ///   --sid FILE       list this tune's instruments in the patch selector, each played by
 ///                    its register program on top of its knob values; --patch N picks one
@@ -129,10 +130,11 @@ struct Options {
     reference: bool,
     reaper: bool,
     samples: bool,
+    ableton: bool,
 }
 
 fn options() -> Options {
-    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, reaper: false, samples: false };
+    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, reaper: false, samples: false, ableton: false };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -153,8 +155,9 @@ fn options() -> Options {
             "--reference" => options.reference = true,
             "--reaper" => options.reaper = true,
             "--samples" => options.samples = true,
+            "--ableton" => options.ableton = true,
             other => {
-                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT, --drop FILE, --sid FILE, --subsong N, --model 8580, --list, --knobs, --wav FILE, --export OUT.zip, --seconds S, --reference, --reaper, --samples");
+                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT, --drop FILE, --sid FILE, --subsong N, --model 8580, --list, --knobs, --wav FILE, --export OUT.zip, --seconds S, --reference, --reaper, --samples, --ableton");
                 std::process::exit(2);
             }
         }
@@ -256,7 +259,7 @@ fn export(options: &Options, out: &str) -> ! {
     };
     let Some(path) = &options.sid else { fail("--export needs --sid FILE".to_string()) };
     let bytes = std::fs::read(path).unwrap_or_else(|error| fail(format!("{path}: {error}")));
-    let package = sid_params::export::export(&bytes, options.subsong, options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
+    let package = sid_params::export::export(&bytes, options.subsong, options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples, ableton: options.ableton }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
     let archive = package.zip().unwrap_or_else(|error| fail(format!("could not pack the files: {error:?}")));
     // create_new: an existing file is left as it is, whatever it is.
     let written = std::fs::OpenOptions::new().write(true).create_new(true).open(out).and_then(|mut file| file.write_all(&archive));

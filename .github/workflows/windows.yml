@@ -44,10 +44,15 @@ jobs:
           } else {
             scripts/package-windows.ps1 --no-default-features
           }
+      # Unwrapped, so the download is the archive itself and not a zip around it. Only
+      # one file can be uploaded that way, so the checksum is an artifact of its own.
       - uses: actions/upload-artifact@v7
         with:
-          name: UndeadSID-Windows-x64
-          path: |
-            undead-sid-synth/dist/UndeadSID-Windows-x64.zip
-            undead-sid-synth/dist/UndeadSID-Windows-x64.zip.sha256
+          path: undead-sid-synth/dist/UndeadSID-Windows-x64.zip
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: undead-sid-synth/dist/UndeadSID-Windows-x64.zip.sha256
+          archive: false
           if-no-files-found: error

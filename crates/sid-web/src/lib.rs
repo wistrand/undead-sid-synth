@@ -352,7 +352,7 @@ pub extern "C" fn export_file(length: u32) -> *mut u8 {
 /// Starts exporting the first `seconds` of the tune at [export_file], subsong 0 being the
 /// first. Bit 0 of `extras` adds the tune's own sound, bit 1 a REAPER project, bit 2 the
 /// tune's sampled sound alone if it plays any (which makes [export_finish] take a
-/// second or two). Returns 1, or 0 with the reason at [export_message].
+/// second or two), bit 3 an Ableton Live set. Returns 1, or 0 with the reason at [export_message].
 #[no_mangle]
 pub extern "C" fn export_begin(subsong: u32, seconds: f64, extras: u32) -> i32 {
     let state = exporting();

@@ -52,6 +52,11 @@ the panel, the patches it adds are derived from that tune: knob settings fitted 
 instruments, and a short register program that plays each one as the tune did. The same
 goes for a `.sidpatch` patch bank made from a tune, which the panel also takes.
 
+While a dropped tune is on the panel, an EXPORT button is next to the PROGRAM switch. It
+writes `NAME-export.zip` to the folder `UndeadSID` in your Documents: the first minute's
+notes as a MIDI file, the instruments, a REAPER project and an Ableton Live set. That
+archive is derived from the tune too.
+
 That data is saved with your DAW project. The knob settings are saved like any others. The
 register program is saved while the PROGRAM switch is on; a dropped tune's patches start
 with it off, playing as knob settings. The panel says so while such a patch is loaded.

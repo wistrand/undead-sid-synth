@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261214x">
+<link rel="stylesheet" href="style.css?v=20261214z">
 </head>
 <body>
 
@@ -69,6 +69,7 @@
           <button type="button" title="The tune as a MIDI file plus its instruments, in one ZIP archive.">Export</button>
           <label><input type="checkbox" class="with-sound"> with sound</label>
           <label><input type="checkbox" class="with-reaper"> REAPER project</label>
+          <label><input type="checkbox" class="with-ableton"> Live set</label>
           <label><input type="checkbox" class="with-samples"> samples</label>
           <button type="button" class="forget" title="Takes the tune off the panel and out of this tab's storage.">Remove tune</button>
           <span class="export-status" aria-live="polite"></span>
@@ -149,13 +150,16 @@
     </p>
     <h3>A tune as MIDI and instruments</h3>
     <p>
-      When a tune is on the panel above, an Export button appears under it. It makes a ZIP
+      When a tune is on the panel above, an Export button appears under it. The plugin has
+      the same on its panel and writes the ZIP to the folder UndeadSID in your Documents. It makes a ZIP
       with the first minute's notes as a MIDI file, one track per instrument. The ZIP also
       holds the instruments as a patch bank, and a text file that says which track plays which
       instrument and what was lost on the way. In a DAW, import the MIDI file, put one UndeadSID
       on each track, drop the bank on it and choose the track's instrument. Tick REAPER project
       and the ZIP also has a project with all of that already done. It was made to match a
-      project saved by REAPER 7.86 on Linux and has not been tried anywhere else.
+      project saved by REAPER 7.86 on Linux and has not been tried anywhere else. Tick Live set
+      for the same as an Ableton Live set. That one was made to match a set saved by Live 12.4
+      beta on macOS, and it has no track for the samples file.
     </p>
     <p>
       The export is something to work from, and it will not sound exactly like the tune. Each
@@ -271,6 +275,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261214x" defer></script>
+<script src="player.js?v=20261214z" defer></script>
 </body>
 </html>

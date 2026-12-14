@@ -22,3 +22,7 @@ sid-instrument = { path = "../../../undead-sid/crates/sid-instrument" }
 sid-editor = { path = "../sid-editor", default-features = false, optional = true }
 sid-player = { path = "../../../undead-sid/crates/sid-player", optional = true }
 sid-core = { path = "../../../undead-sid/crates/sid-core", optional = true }
+
+[[example]]
+name = "panel_export"
+required-features = ["editor", "tune"]

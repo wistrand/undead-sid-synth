@@ -63,6 +63,10 @@ pub fn editor_params() -> EditorParams {
         load_tune: Some(load_tune),
         #[cfg(not(feature = "tune"))]
         load_tune: None,
+        #[cfg(feature = "tune")]
+        export_tune: Some(export_tune),
+        #[cfg(not(feature = "tune"))]
+        export_tune: None,
         display: |index, value| match params::def(index) {
             Some(def) if def.units.is_empty() => def.display(value),
             Some(def) => format!("{} {}", def.display(value), def.units),
@@ -83,6 +87,32 @@ fn load_tune(bytes: &[u8]) -> Result<Box<dyn sid_editor::TuneJob>, String> {
         Some(found) => Ok(Box::new(BankReading { found })),
         None => Err("NOT A TUNE OR A PATCH BANK".to_string()),
     }
+}
+
+/// How much of a tune the panel's export takes, as the web page's does.
+#[cfg(feature = "tune")]
+const EXPORT_SECONDS: f64 = 60.0;
+
+#[cfg(feature = "tune")]
+struct Exporting(crate::export::Export);
+
+#[cfg(feature = "tune")]
+impl sid_editor::ExportJob for Exporting {
+    fn step(&mut self) -> f32 {
+        self.0.step()
+    }
+
+    fn finish(self: Box<Self>) -> Result<Vec<u8>, String> {
+        self.0.finish()?.zip().map_err(|error| format!("{error:?}"))
+    }
+}
+
+/// The panel's export: the first subsong's first minute with both projects and the
+/// tune's samples, without the tune's own sound (the user has the tune).
+#[cfg(feature = "tune")]
+fn export_tune(bytes: &[u8]) -> Result<Box<dyn sid_editor::ExportJob>, String> {
+    let extras = crate::export::Extras { reference: false, reaper: true, samples: true, ableton: true };
+    Ok(Box::new(Exporting(crate::export::Export::new(bytes, 0, EXPORT_SECONDS, extras)?)))
 }
 
 /// A tune's or a bank's instruments as the editor's patches.

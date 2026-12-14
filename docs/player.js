@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261214x';
+  const VERSION = '20261214z';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   const figure = document.querySelector('figure.shot');
@@ -226,6 +226,7 @@
   const exportReference = exportBox && (exportBox.querySelector('input.with-sound') || exportBox.querySelector('input:not([class])'));
   const exportReaper = exportBox && exportBox.querySelector('input.with-reaper');
   const exportSamples = exportBox && exportBox.querySelector('input.with-samples');
+  const exportAbleton = exportBox && exportBox.querySelector('input.with-ableton');
   const exportStatus = exportBox && exportBox.querySelector('.export-status');
   const exportNote = figure.querySelector('.export-note');
   let tune = null, exporting = false;
@@ -248,7 +249,8 @@
       if (!at) { exportSay('The file is too large.'); return; }
       new Uint8Array(x.memory.buffer, at, source.data.length).set(source.data);
       // Bit 0: the tune's own sound. Bit 1: a REAPER project. Bit 2: its samples alone.
-      const extras = (exportReference && exportReference.checked ? 1 : 0) | (exportReaper && exportReaper.checked ? 2 : 0) | (exportSamples && exportSamples.checked ? 4 : 0);
+      // Bit 3: an Ableton Live set.
+      const extras = (exportReference && exportReference.checked ? 1 : 0) | (exportReaper && exportReaper.checked ? 2 : 0) | (exportSamples && exportSamples.checked ? 4 : 0) | (exportAbleton && exportAbleton.checked ? 8 : 0);
       if (!x.export_begin(0, EXPORT_SECONDS, extras)) {
         exportSay('Not exported: ' + message());
         return;
