@@ -75,7 +75,8 @@ pub struct EditorView {
     monitor: Option<Arc<Monitor>>,
     /// The processor's program slot, if it runs in this process.
     program: Option<Arc<Slot>>,
-    /// The window size in device pixels, as last agreed with the host.
+    /// The window size as last agreed with the host, in its units: points on macOS,
+    /// device pixels elsewhere.
     size: Cell<(u32, u32)>,
     attached: RefCell<Attached>,
 }

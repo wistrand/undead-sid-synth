@@ -24,6 +24,16 @@ The build is not notarized by Apple. If macOS blocks it, open System Settings > 
 Security, find the message about UndeadSID and choose "Open Anyway" (or "Allow Anyway"),
 then rescan in the DAW.
 
+That button did nothing in the one test so far (Ableton Live 12 on macOS 26). If it does
+not work for you, open Terminal and remove the download mark from the plugin, then rescan:
+
+```
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/UndeadSID.vst3
+```
+
+This tells macOS to skip its check for this one plugin. Only do it for a copy you
+downloaded from this project's page and whose checksum you compared (see below).
+
 ## Linux x64
 
 1. Unpack `UndeadSID-Linux-x64.tar.gz`.

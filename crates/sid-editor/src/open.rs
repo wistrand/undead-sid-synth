@@ -53,6 +53,18 @@ pub fn run_standalone(
     window.run_until_closed().map_err(|e| e.to_string())
 }
 
+/// A size as a host gives it. On macOS a host counts in points, which the window turns
+/// into device pixels with the display's scale; elsewhere it counts in device pixels.
+/// Read as pixels on macOS, a size came out at half on a Retina display: the panel sat
+/// in the lower left quarter of the host's window (Ableton Live 12, 2026-12-14).
+fn host_size(width: u32, height: u32) -> baseview::dpi::Size {
+    if cfg!(target_os = "macos") {
+        baseview::dpi::LogicalSize::new(width as f64, height as f64).into()
+    } else {
+        baseview::dpi::PhysicalSize::new(width, height).into()
+    }
+}
+
 /// An open editor window. Dropping it closes the window.
 pub struct Editor {
     window: baseview::Window,
@@ -72,7 +84,7 @@ impl Editor {
     ) -> Result<Editor, String> {
         let settings = baseview::WindowSettings::new()
             .with_title("UndeadSID")
-            .with_size(baseview::dpi::PhysicalSize::new(size.0, size.1))
+            .with_size(host_size(size.0, size.1))
             .with_resizable(true)
             .with_parent(&parent);
         let window = baseview::Window::create(settings, move |context| window::Handler::new(context, shared, params, monitor, wake, &[]))
@@ -81,8 +93,9 @@ impl Editor {
         Ok(Editor { window })
     }
 
-    /// Resizes the window to a size in device pixels; the panel rescales to fit it.
+    /// Resizes the window to a size in the host's units (see [host_size]); the panel
+    /// rescales to fit it.
     pub fn resize(&self, width: u32, height: u32) {
-        let _ = self.window.resize(baseview::dpi::PhysicalSize::new(width, height));
+        let _ = self.window.resize(host_size(width, height));
     }
 }
