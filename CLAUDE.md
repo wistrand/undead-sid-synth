@@ -48,7 +48,7 @@ a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a re
 | `crates/sid-standalone/` | `undead-sid`: the editor as its own program (Linux, piped audio), the tune-patch check tool and `--export`                                                                                                                                                                                                                                                                                                                                                                                        |
 | `scripts/`               | user-run packaging per platform and the dependency listing; `.github/workflows/` runs the macOS and Windows ones on GitHub runners, started by hand, and `release.yml` builds all three into a draft release when a version tag is pushed                                                                                                                                                                                                                                                         |
 | `docs/INSTALL.md`        | the user install guide shipped in every archive                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `docs/` (the rest)       | the project web page with the live panel; `undead_sid.wasm` is a committed build product                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `docs/` (the rest)       | the project web page with the live panel; `undead_sid.wasm` and `demo/` are committed build products                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ## Commands
 
@@ -114,7 +114,7 @@ change to those contracts.
 
 ## Conventions
 
-- Rust only, except the web page's glue (`docs/player.js`, `docs/player-worklet.js`). No build step beyond Cargo, the packaging scripts and `scripts/build-web.sh`.
+- Rust only, except the web page's glue (`docs/player.js`, `docs/player-worklet.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh` and `scripts/build-demo.sh`.
 - Never run tests, formatters or installers unless the user asks. Scripts that download or
   need platform tools are user-run.
 - Verify headless where possible: render through the instrument and assert on samples.

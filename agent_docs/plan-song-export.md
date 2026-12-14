@@ -129,6 +129,17 @@ twelve tracks of that minute, so the panel and the page's export do not offer it
 two recordings are not level-matched: peak 1.00 and RMS 0.26 for the tune, 0.92 and 0.23
 for the replay. Nobody has listened to them yet.
 
+On the page the four are a chart, not a list (user, the same evening): a box each for the
+tune, the tune audio, the export and the export played by the plugin, and three arrows
+that say what leads from one to the next (`.flow` in `docs/style.css`; one column on a
+narrow screen). The user's wording rules for it: never "UndeadSID plays it", which could
+mean the chip model or the plugin; never "a Commodore 64 plays it" or "a DAW plays it",
+since neither recording comes from one. The section follows the editor, whose heading is
+now "Try it". The bar under the panel has an "Import Clean Room" button beside Import SID,
+and the chart's tune box a "Put it on the panel" button; both fetch `demo/clean_room.sid`
+and hand it to the panel as a drop. Checked as a headless Chrome picture at 1100 and 500
+pixels wide; no button or player has been pressed in a browser.
+
 Later that evening the extractor in `undead-sid` began keeping the last step a short
 note's pitch falls to after its gate, where it is the instrument's own (reported on the
 snare of `clean_room.sid`). No interface changed; drum pitch tables are one step longer
@@ -273,7 +284,7 @@ Steps 3 to 5 use `Song` and the MIDI writer of `undead-sid`, which are in its co
   - Four unit tests (checksum, round trip through a reader, empty archive, refused
     names) pass with the workspace's (2026-12-14).
 - [x] 3. Export from the standalone: `undead-sid --export OUT.zip --sid FILE [--subsong N]
-  [--seconds S] [--reference]`. Headless, so it is the form tests and the user's scripts
+  [--seconds S] [--reference] [--replay]`. Headless, so it is the form tests and the user's scripts
   use.
   - Built 2026-12-14: `sid_params::export` (`Export::{new, step, finish}`, `export`,
     `Package`) makes the files and the archive as bytes, in slices, so step 4 calls the

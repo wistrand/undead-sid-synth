@@ -59,7 +59,8 @@ scripts/build-web.sh                     # the web page's wasm, into docs/
 scripts/build-demo.sh                    # the web page's demo, into docs/demo/ (needs lame)
 ```
 
-The web page is served from `docs/`. Its panel is the plugin's own, compiled to
+The web page is served from `docs/`. Its demo plays Clean Room, a tune written for the
+project, beside its export played by the plugin. Its panel is the plugin's own, compiled to
 WebAssembly.
 
 ## Plan
