@@ -1,6 +1,7 @@
 # Builds the macOS archive on a GitHub runner, since it cannot be built on Linux.
 # Started by hand (Actions tab, "Run workflow"). The archive is an artifact of the run.
-# The result is untested until someone loads it in a host on a Mac.
+# It built and signed on 2026-12-14. The result is untested until someone loads it in a
+# host on a Mac.
 name: macOS build
 
 on:
@@ -18,12 +19,12 @@ jobs:
   package:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: undead-sid-synth
       # The chip is a path dependency on a sibling checkout (agent_docs/plan.md,
       # "Depending on undead-sid"). Replace this step when it becomes a pinned revision.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: wistrand/undead-sid
           path: undead-sid
@@ -42,7 +43,7 @@ jobs:
           else
             scripts/package-macos.sh --no-default-features
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: UndeadSID-macOS-universal
           path: |
