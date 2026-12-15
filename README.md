@@ -3,9 +3,9 @@
 A free synthesizer that plays the MOS 6581 and 8580 sound chips of the Commodore 64. It
 runs as a VST3 plugin in a DAW, as a program of its own on Linux, and in a web browser.
 
-Try it without installing anything: <https://wistrand.github.io/undead-sid-synth/>
+Try it without installing anything: <https://undead-sid.org/>
 
-Every control explained: <https://wistrand.github.io/undead-sid-synth/reference.html>
+Every control explained: <https://undead-sid.org/reference.html>
 
 Status: early development. The plugin is tested in REAPER on Linux and in Ableton Live 12
 Beta on macOS. The Windows build compiles and has never been run.

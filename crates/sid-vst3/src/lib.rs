@@ -34,7 +34,7 @@ use util::copy_cstring;
 /// Shown in the host's plugin list. Never contains "VST" (trademark, see agent_docs/gotchas.md).
 const PLUGIN_NAME: &str = "UndeadSID";
 const VENDOR: &str = "UndeadSID";
-const URL: &str = "https://github.com/wistrand/undead-sid";
+const URL: &str = "https://undead-sid.org";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Class categories from the SDK headers (kVstAudioEffectClass, kVstComponentControllerClass).

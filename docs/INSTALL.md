@@ -49,7 +49,7 @@ Ableton Live, hold Option while you click Rescan in Settings > Plug-Ins, and che
 Add UndeadSID to an instrument track and play a note. You should hear a pulse-wave tone at
 the pitch you play, with up to three notes at once.
 
-Every control is explained at https://wistrand.github.io/undead-sid-synth/reference.html
+Every control is explained at https://undead-sid.org/reference.html
 
 ## Tunes you drop on the panel
 
