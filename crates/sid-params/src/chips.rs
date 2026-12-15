@@ -183,6 +183,15 @@ impl Chips {
         std::array::from_fn(|voice| self.active().iter().map(|chip| chip.envelope(voice)).max().unwrap_or(0))
     }
 
+    /// Each chip's registers as last written ([Instrument::registers]) and its envelope
+    /// levels; zeros for a chip that does not play. For display. No allocation.
+    pub fn registers(&self) -> [([u8; 25], [u8; 3]); MAX_CHIPS] {
+        std::array::from_fn(|index| match self.active().get(index) {
+            Some(chip) => (chip.registers(), std::array::from_fn(|voice| chip.envelope(voice))),
+            None => ([0; 25], [0; 3]),
+        })
+    }
+
     /// The note each voice holds, or [NO_NOTE]: chip by chip, three voices each.
     pub fn notes(&self) -> [u8; VOICES] {
         std::array::from_fn(|index| {

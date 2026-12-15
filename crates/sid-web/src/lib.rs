@@ -12,15 +12,15 @@
 //! Pages cannot set up), so everything between them is copied by the page's JavaScript.
 //! Each instance is single-threaded, which is what makes the `static mut` state sound.
 //!
-//! Nothing here is used by the plugin. Never let this ABI drift from docs/editor.js and
-//! docs/editor-worklet.js: they are its only callers.
+//! Nothing here is used by the plugin. Never let this ABI drift from docs/player.js and
+//! docs/player-worklet.js: they are its only callers.
 #![allow(static_mut_refs)]
 
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::Arc;
 
-use sid_editor::monitor::Monitor;
+use sid_editor::monitor::{Chip, Monitor, CHIPS, REGISTERS};
 use sid_editor::ui::{Code, Ui};
 use sid_editor::Shared;
 use sid_params::params;
@@ -46,6 +46,8 @@ struct Editor {
     values: Vec<f64>,
     keys: [u32; 4],
     samples: Vec<f32>,
+    /// What [ui_chips] takes: see [CHIP_MESSAGE].
+    chips: [u8; CHIP_MESSAGE],
     /// What [ui_preview] took of a playing tune, for the page to send to the audio thread.
     preview: Vec<f32>,
     text: [u8; TEXT_CAPACITY],
@@ -58,6 +60,10 @@ struct Editor {
 /// A register program between the two threads: a byte that says whether there is one,
 /// then its bytes (`sid_params::program`).
 const PROGRAM_MESSAGE: usize = 1 + sid_params::program::BYTES;
+
+/// Four chips between the two threads: each its registers, then its envelope levels.
+const CHIP_BYTES: usize = REGISTERS + 3;
+const CHIP_MESSAGE: usize = CHIPS * CHIP_BYTES;
 
 /// How many bytes [ui_program] returns and [synth_program] takes. The same in both
 /// instances; the page asks instead of knowing.
@@ -92,6 +98,7 @@ pub extern "C" fn ui_init(width: u32, height: u32) {
         values: vec![0.0; params::COUNT],
         keys: [0; 4],
         samples: vec![0.0; MONITOR_CAPACITY],
+        chips: [0; CHIP_MESSAGE],
         preview: Vec::new(),
         text: [0; TEXT_CAPACITY],
         file: Vec::new(),
@@ -121,13 +128,13 @@ pub extern "C" fn ui_resize(width: u32, height: u32) {
 }
 
 /// Takes the newest monitor picture and redraws if anything changed, or if `force` is
-/// not 0. Returns 1 when [ui_pixels] holds a new picture.
+/// not 0. `now_ms` is the clock of [ui_button]. Returns 1 when [ui_pixels] holds a new picture.
 #[no_mangle]
-pub extern "C" fn ui_draw(force: i32) -> i32 {
+pub extern "C" fn ui_draw(force: i32, now_ms: f64) -> i32 {
     let Some(editor) = editor() else {
         return 0;
     };
-    editor.ui.tick();
+    editor.ui.tick_at(now_ms.max(0.0) as u64);
     // There is no host here, so nobody wants the gestures: the page reads the values.
     editor.shared.drain_gestures(|_| {});
     if force == 0 && !editor.ui.stale() {
@@ -320,6 +327,29 @@ pub extern "C" fn ui_monitor(count: u32, envelopes: u32, notes0: u32, notes1: u3
     }
 }
 
+/// How many bytes [synth_chips] gives and [ui_chips] takes.
+#[no_mangle]
+pub extern "C" fn chip_message_length() -> u32 {
+    CHIP_MESSAGE as u32
+}
+
+/// Where the page writes what [synth_chips] gave, before it calls [ui_chips_written].
+#[no_mangle]
+pub extern "C" fn ui_chips() -> *mut u8 {
+    editor().map_or(std::ptr::null_mut(), |editor| editor.chips.as_mut_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn ui_chips_written() {
+    if let Some(editor) = editor() {
+        let bytes = &editor.chips;
+        editor.monitor.push_chips(&std::array::from_fn(|chip| {
+            let at = |offset: usize| bytes[chip * CHIP_BYTES + offset];
+            Chip { registers: std::array::from_fn(at), envelopes: std::array::from_fn(|voice| at(REGISTERS + voice)) }
+        }));
+    }
+}
+
 /// A tune the panel's PLAY button plays is rendered here, on the main thread, and the
 /// page carries it to the audio thread: takes up to `max` of its samples that are due and
 /// returns how many, which are then at [ui_preview_data]. The page asks for as many as
@@ -332,6 +362,15 @@ pub extern "C" fn ui_preview(max: u32) -> u32 {
     editor.preview.resize((max as usize).min(sid_editor::monitor::PREVIEW_RING), 0.0);
     let count = editor.monitor.preview_take(&mut editor.preview);
     count as u32
+}
+
+/// How many of the samples [ui_preview] gave are not played yet: the back of the panel
+/// shows the tune's chip as it is heard.
+#[no_mangle]
+pub extern "C" fn ui_preview_held(samples: u32) {
+    if let Some(editor) = editor() {
+        editor.ui.set_preview_held(samples as usize);
+    }
 }
 
 #[no_mangle]
@@ -479,6 +518,7 @@ struct Synth {
     values: Vec<f64>,
     program: [u8; PROGRAM_MESSAGE],
     out: Vec<f32>,
+    chips: [u8; CHIP_MESSAGE],
 }
 
 static mut SYNTH: Option<Synth> = None;
@@ -497,6 +537,7 @@ pub extern "C" fn synth_init(rate: f64) {
         values: (0..params::COUNT).map(|index| params::def(index).map_or(0.0, |d| d.default_normalized())).collect(),
         program: [0; PROGRAM_MESSAGE],
         out: vec![0.0; 2 * RENDER_CAPACITY],
+        chips: [0; CHIP_MESSAGE],
     };
     // SAFETY: as in `editor`.
     unsafe { SYNTH = Some(synth) };
@@ -550,6 +591,20 @@ pub extern "C" fn synth_right() -> *const f32 {
 
 fn pack(bytes: [u8; 3]) -> u32 {
     bytes[0] as u32 | (bytes[1] as u32) << 8 | (bytes[2] as u32) << 16
+}
+
+/// Each chip's registers and envelope levels now, [chip_message_length] bytes. No
+/// allocation.
+#[no_mangle]
+pub extern "C" fn synth_chips() -> *const u8 {
+    let Some(synth) = synth() else {
+        return std::ptr::null();
+    };
+    for (slots, (registers, envelopes)) in synth.chips.chunks_exact_mut(CHIP_BYTES).zip(synth.player.registers()) {
+        slots[..REGISTERS].copy_from_slice(&registers);
+        slots[REGISTERS..].copy_from_slice(&envelopes);
+    }
+    synth.chips.as_ptr()
 }
 
 /// The envelope level of each voice, one byte each, lowest byte voice 1.

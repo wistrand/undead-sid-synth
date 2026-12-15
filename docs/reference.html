@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261215c">
+<link rel="stylesheet" href="style.css?v=20261215i">
 </head>
 <body>
 
@@ -65,7 +65,8 @@
       Drag a knob up or down to change it, with <kbd>Shift</kbd> held for finer steps.
       Double-click resets it to the default, and the current value is shown at the bottom of the
       panel. Controls that have no effect with the current settings are dimmed. Area 8 stays empty
-      until you load a tune.
+      until you load a tune. Clicking the logo turns the panel over and shows the
+      <a href="#inside">inside of the chip</a>.
     </p>
   </div>
 </section>
@@ -385,6 +386,44 @@
       the instruments and are exported as a separate audio file, which the Live set does not
       include. As with the instruments, the exported files are derived from the tune.
     </p>
+  </div>
+</section>
+
+<section id="inside">
+  <div class="container">
+    <h2>Inside the chip</h2>
+    <p>
+      Click the logo to turn the panel over, and click it again to get back to the controls. The
+      other side shows the chip while it plays, and you can keep playing with it open. This works
+      in the browser now. In the plugin it comes with the release after v2026.12.1.
+    </p>
+    <div class="marked">
+      <img src="panel-back.png" width="960" height="844" alt="The other side of the panel while it plays Clean Room: the waveform, pitch, envelope and registers of three voices, a line from voice 1 to the filter, lines from voices 2 and 3 to the output, and the output's waveform.">
+    </div>
+    <p>
+      The picture was taken while PLAY played Clean Room, the demo tune.
+    </p>
+    <p>
+      The SID is controlled by writing numbers to its registers. The two-digit numbers are what
+      the synth last wrote to each of them, in hexadecimal, and a number lights up for a moment
+      when it changes. The address below each group is that of its first register, as you would
+      find it in a C64 program. With PROGRAM on, this is where you can follow the steps of a tune's
+      instrument. While PLAY plays a whole tune, you see the chip that plays the tune, and the
+      synth's own chip is back when you stop it.
+    </p>
+    <div class="tablewrap">
+      <table>
+        <tr><th>Part</th><th>What it shows</th></tr>
+        <tr><td>V1, V2, V3</td><td>The waveform as the registers set it, as tall as the envelope is at the moment, with the pitch, pulse width and switches. It is a drawing and not a recording, so waveforms combined on one voice look simpler than they sound.</td></tr>
+        <tr><td>FL FH, PL PH</td><td>Pitch and pulse width, low and high byte.</td></tr>
+        <tr><td>CT, AD, SR</td><td>Waveform and switches, attack and decay, sustain and release.</td></tr>
+        <tr><td>Lines at the left</td><td>Light up between two voices when one changes the other with RING or SYNC, with an arrow at the voice that is changed. RING changes only the triangle wave.</td></tr>
+        <tr><td>Lines at the right</td><td>Where the sound of each voice goes: to the filter or directly to the output.</td></tr>
+        <tr><td>CL CH, RF, MV</td><td>Cutoff, low and high byte; resonance and which voices are filtered; filter type and volume.</td></tr>
+        <tr><td>OUT</td><td>The sound that leaves the synth, from all chips together. While a tune plays it says OUT + KEYS, since the notes you play on top are in it too.</td></tr>
+        <tr><td>CHIP 1 to 4</td><td>Selects which chip to look at when more than one plays. The number of chips stays as it is. Dimmed while PLAY plays a tune, which has one chip of its own.</td></tr>
+      </table>
+    </div>
   </div>
 </section>
 

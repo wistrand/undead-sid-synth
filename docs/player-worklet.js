@@ -90,7 +90,8 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
   flush() {
     const samples = this.block.slice(0, this.fill);
     this.fill = 0;
-    this.port.postMessage({ type: 'monitor', samples, envelopes: this.x.synth_envelopes(), notes: [this.x.synth_notes(0), this.x.synth_notes(1), this.x.synth_notes(2)] }, [samples.buffer]);
+    const chips = new Uint8Array(this.x.memory.buffer, this.x.synth_chips(), this.x.chip_message_length()).slice();
+    this.port.postMessage({ type: 'monitor', samples, chips, envelopes: this.x.synth_envelopes(), notes: [this.x.synth_notes(0), this.x.synth_notes(1), this.x.synth_notes(2)] }, [samples.buffer]);
   }
 }
 

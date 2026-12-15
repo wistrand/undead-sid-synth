@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261215c">
+<link rel="stylesheet" href="style.css?v=20261215i">
 </head>
 <body>
 
@@ -100,6 +100,23 @@
       The plugin draws this panel pixel by pixel, without a GPU or a UI toolkit. The page
       runs the same code, compiled to WebAssembly.
     </p>
+  </div>
+</section>
+
+<section id="inside">
+  <div class="container">
+    <h2>Inside the chip</h2>
+    <p>
+      Click the logo on the panel and it turns over to show the chip at work: what each voice
+      plays, which registers are being written, and how the sound goes through the filter to the
+      output. To see it play a whole tune, use Import Clean Room above, press PLAY on the panel
+      and then click the logo. This works in the browser now and comes to the plugin with the
+      release after v2026.12.1.
+    </p>
+    <div class="marked">
+      <img src="panel-back.png" width="960" height="844" loading="lazy" alt="The other side of the panel while it plays Clean Room: the waveform, pitch, envelope and registers of three voices, a line from voice 1 to the filter, lines from voices 2 and 3 to the output, and the output's waveform.">
+    </div>
+    <p>The <a href="reference.html#inside">reference</a> explains what the parts show.</p>
   </div>
 </section>
 
@@ -289,6 +306,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261215c" defer></script>
+<script src="player.js?v=20261215i" defer></script>
 </body>
 </html>

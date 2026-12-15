@@ -14,6 +14,8 @@ use sid_draw::{text_width, Bitmap, Canvas, Color};
 use crate::monitor::{Frame, SCOPE_COLUMNS};
 use crate::{EditorParams, HEIGHT, WIDTH};
 
+pub mod back;
+
 // The dark color scale of the undead-sid pages (docs/style.css in the undead-sid
 // repository), one color per voice.
 pub const BG: Color = 0x000E_0D1A;
@@ -596,6 +598,38 @@ impl Panel {
         canvas.text(READOUT_X, FOOTER_Y + 8, &fits, ACCENT_2);
     }
 
+    /// What both sides have at the foot: the keys, the octaves the computer keys cover,
+    /// and the patch with its arrows.
+    pub fn draw_foot(&self, canvas: &mut Canvas, value: &dyn Fn(usize) -> f64, active: Option<usize>, frame: Option<&Frame>, pressed: Option<u8>, patch: usize, typing_base: Option<u8>) {
+        if let Some(info) = self.params.patches.get(patch) {
+            let end = canvas.text(PATCH_NAME_X, FOOTER_Y + 8, &info.name, TEXT);
+            // The edited mark: the values are no longer the patch's own.
+            if !self.matches(patch, value) {
+                canvas.fill_rect(end + 3, FOOTER_Y + 9, 4, 4, ACCENT_2);
+            }
+        }
+        self.draw_keys(canvas, frame, pressed);
+        // A bar under the octaves the computer keys cover (Z to P: two octaves and a third).
+        if let Some(base) = typing_base {
+            let white = (base as i32 - LOWEST_NOTE) / 12 * 7;
+            let from = white.clamp(0, WHITE_KEYS);
+            let to = (white + 17).clamp(0, WHITE_KEYS);
+            canvas.fill_rect(KEYS_X + from * WHITE_W, KEYS_Y + WHITE_H + 1, (to - from) * WHITE_W - 1, 2, ACCENT);
+        }
+        for (index, control) in self.controls.iter().enumerate() {
+            if let Kind::Patch(step) = control.kind {
+                let highlighted = active == Some(index);
+                canvas.fill_rect(control.x, control.y, control.w, control.h, BG);
+                canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { MUTED });
+                // An arrowhead, drawn column by column from its tip.
+                let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
+                for i in 0..6 {
+                    canvas.fill_rect(cx + step * (3 - i), cy - i, 1, 2 * i + 1, TEXT);
+                }
+            }
+        }
+    }
+
     /// Everything that follows the values: knobs, buttons and the footer readout.
     /// `active` is the control under the pointer or being dragged. Without a `frame` the
     /// monitor stays empty.
@@ -613,21 +647,7 @@ impl Panel {
         typing_base: Option<u8>,
         program_on: bool,
     ) {
-        if let Some(info) = self.params.patches.get(patch) {
-            let end = canvas.text(PATCH_NAME_X, FOOTER_Y + 8, &info.name, TEXT);
-            // The edited mark: the values are no longer the patch's own.
-            if !self.matches(patch, value) {
-                canvas.fill_rect(end + 3, FOOTER_Y + 9, 4, 4, ACCENT_2);
-            }
-        }
-        self.draw_keys(canvas, frame, pressed);
-        // A bar under the octaves the computer keys cover (Z to P: two octaves and a third).
-        if let Some(base) = typing_base {
-            let white = (base as i32 - LOWEST_NOTE) / 12 * 7;
-            let from = white.clamp(0, WHITE_KEYS);
-            let to = (white + 17).clamp(0, WHITE_KEYS);
-            canvas.fill_rect(KEYS_X + from * WHITE_W, KEYS_Y + WHITE_H + 1, (to - from) * WHITE_W - 1, 2, ACCENT);
-        }
+        self.draw_foot(canvas, value, active, frame, pressed, patch, typing_base);
         if let Some(frame) = frame {
             let [mx, my, _, mh] = MONITOR;
             let center = my + mh / 2;
@@ -642,15 +662,7 @@ impl Panel {
         }
 
         for (index, control) in self.controls.iter().enumerate() {
-            if let Kind::Patch(step) = control.kind {
-                let highlighted = active == Some(index);
-                canvas.fill_rect(control.x, control.y, control.w, control.h, BG);
-                canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { MUTED });
-                // An arrowhead, drawn column by column from its tip.
-                let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
-                for i in 0..6 {
-                    canvas.fill_rect(cx + step * (3 - i), cy - i, 1, 2 * i + 1, TEXT);
-                }
+            if let Kind::Patch(_) = control.kind {
                 continue;
             }
             let v = value(control.param);

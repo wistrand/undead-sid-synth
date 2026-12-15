@@ -1,7 +1,8 @@
 //! The baseview window: hands its events to the [Ui] and presents the picture.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::num::NonZeroU32;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,8 @@ pub struct Handler {
     _timer: TimerHandle,
     /// The clock presses are timed against.
     opened: Instant,
+    /// A call into the editor panicked: it is not called again.
+    broken: Cell<bool>,
 }
 
 impl Handler {
@@ -47,7 +50,24 @@ impl Handler {
             ui.drop_files(dropped);
             wake();
         }
-        Ok(Handler { context, ui: RefCell::new(ui), surface: RefCell::new(surface), wake, _timer: timer, opened: Instant::now() })
+        Ok(Handler { context, ui: RefCell::new(ui), surface: RefCell::new(surface), wake, _timer: timer, opened: Instant::now(), broken: Cell::new(false) })
+    }
+
+    /// Calls into the editor. The system calls this window, and on macOS and Windows the
+    /// host's own thread does: a panic that got out of here would end the host. It ends
+    /// the editor instead, with what it held let go; the sound goes on. None then, and for
+    /// an event that arrives while the editor is at work on another.
+    fn guarded<T>(&self, work: impl FnOnce(&mut Ui) -> T) -> Option<T> {
+        if self.broken.get() {
+            return None;
+        }
+        let mut ui = self.ui.try_borrow_mut().ok()?;
+        let done = catch_unwind(AssertUnwindSafe(|| work(&mut ui))).ok();
+        if done.is_none() {
+            self.broken.set(true);
+            let _ = catch_unwind(AssertUnwindSafe(|| ui.closing()));
+        }
+        done
     }
 }
 
@@ -55,7 +75,7 @@ impl WindowHandler for Handler {
     fn draw(&self) -> Result<(), HandlerError> {
         let mut surface = self.surface.borrow_mut();
         let mut buffer = surface.buffer_mut()?;
-        if !self.ui.borrow_mut().draw(&mut buffer) {
+        if self.guarded(|ui| ui.draw(&mut buffer)) != Some(true) {
             return Ok(());
         }
         // A window of its own can get a 32-bit visual on X11, where the top byte is alpha
@@ -71,21 +91,22 @@ impl WindowHandler for Handler {
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
         if let (Some(width), Some(height)) = (NonZeroU32::new(new_size.physical.width), NonZeroU32::new(new_size.physical.height)) {
             self.surface.borrow_mut().resize(width, height)?;
-            self.ui.borrow_mut().resize(width.get(), height.get());
+            self.guarded(|ui| ui.resize(width.get(), height.get()));
         }
         Ok(())
     }
 
     fn on_timer(&self, _timer: &TimerHandle) {
-        let (reading, stale) = {
-            let mut ui = self.ui.borrow_mut();
+        let Some((reading, stale)) = self.guarded(|ui| {
             let reading = ui.reading();
-            ui.tick();
+            ui.tick_at(self.opened.elapsed().as_millis() as u64);
             if reading {
                 // Frames here are twice as far apart as a slice needs.
                 ui.read_more();
             }
             (reading, ui.stale())
+        }) else {
+            return;
         };
         // A tune read to its end loads a patch: gestures to deliver, as after an event,
         // and with the editor released for the same reason.
@@ -110,15 +131,15 @@ impl WindowHandler for Handler {
                 return if matches!(data, DropData::Files(_)) { EventStatus::AcceptDrop(DropEffect::Copy) } else { EventStatus::Ignored };
             }
             Event::Mouse(MouseEvent::DragDropped { data: DropData::Files(paths), .. }) => {
-                let taken = self.ui.borrow_mut().drop_files(paths);
+                let taken = self.guarded(|ui| ui.drop_files(paths)).unwrap_or(false);
                 (self.wake)();
                 self.context.request_redraw();
                 return if taken { EventStatus::AcceptDrop(DropEffect::Copy) } else { EventStatus::Ignored };
             }
             _ => {}
         }
-        let stale = {
-            let mut ui = self.ui.borrow_mut();
+        // None for an event that goes back to the host.
+        let handled = self.guarded(|ui| {
             match event {
                 Event::Mouse(MouseEvent::CursorMoved { position, modifiers }) => ui.pointer_moved(position.x, position.y, modifiers.shift()),
                 Event::Mouse(MouseEvent::ButtonPressed { button: MouseButton::Left, .. }) => ui.button(true, self.opened.elapsed().as_millis() as u64),
@@ -128,16 +149,19 @@ impl WindowHandler for Handler {
                     let modifiers = key.modifiers;
                     let plain = !(modifiers.ctrl() || modifiers.alt() || modifiers.meta());
                     if !ui.key(key.code, key.state == KeyState::Down, key.repeat, plain) {
-                        return EventStatus::Ignored;
+                        return None;
                     }
                 }
                 Event::Window(WindowEvent::WillClose) => ui.closing(),
                 Event::Window(WindowEvent::Unfocused) => ui.focus_lost(),
                 Event::Mouse(_) => {}
                 // Other events go back to the host.
-                _ => return EventStatus::Ignored,
+                _ => return None,
             }
-            ui.stale()
+            Some(ui.stale())
+        });
+        let Some(Some(stale)) = handled else {
+            return EventStatus::Ignored;
         };
         // Gestures may have been queued; the plugin decides when to deliver them. Called
         // with the editor released: on Windows and macOS this calls the host, which may

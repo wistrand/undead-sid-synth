@@ -11,7 +11,10 @@ use sid_editor::monitor::Monitor;
 use sid_editor::ui::Ui;
 use sid_editor::{Kept, ProgramChoice, Shared, HEIGHT, WIDTH};
 
-fn shot(out: &std::path::Path, patch: &str, notes: &[u8], tune: Option<&std::path::Path>) {
+/// Blocks of 256 samples into the tune the picture of the back is taken.
+const PLAYING_BLOCKS: u64 = 1180;
+
+fn shot(out: &std::path::Path, patch: &str, notes: &[u8], tune: Option<&std::path::Path>, back: bool) {
     let params = sid_params::editing::editor_params();
     let chosen = params.patches.iter().find(|one| one.name == patch).expect("a factory patch").clone();
     let values: Vec<f64> = params.infos.iter().enumerate().map(|(index, info)| chosen.values.iter().find(|(at, _)| *at == index).map_or(info.default, |(_, value)| *value)).collect();
@@ -32,14 +35,30 @@ fn shot(out: &std::path::Path, patch: &str, notes: &[u8], tune: Option<&std::pat
             ui.tick();
         });
     }
+    if back {
+        // PLAY, then the logo.
+        for (x, y) in [(286.0, 242.0), (27.0, 26.0)] {
+            ui.pointer_moved(x * 2.0, y * 2.0, false);
+            ui.button(true, 0);
+            ui.button(false, 0);
+        }
+        ui.pointer_left();
+    }
     let mut block = [0.0f32; 256];
     notes.iter().for_each(|note| player.note(*note, true));
-    for _ in 0..120 {
+    // The tune until all three of its voices sound; a held note until it has settled.
+    for step in 0..if back { PLAYING_BLOCKS } else { 120 } {
         player.render(&mut block);
+        let mut other = block;
+        monitor.preview_mix(&mut block, &mut other);
         monitor.push(&block, player.envelopes(), player.notes());
+        monitor.push_chips(&player.registers().map(|(registers, envelopes)| sid_editor::monitor::Chip { registers, envelopes }));
+        ui.tick_at(step * 256 * 1000 / 44_100);
     }
     let mut picture = vec![0u32; (width * height) as usize];
-    ui.tick();
+    if !back {
+        ui.tick();
+    }
     ui.draw(&mut picture);
     let mut ppm = format!("P6 {width} {height} 255\n").into_bytes();
     ppm.extend(picture.iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]));
@@ -52,7 +71,8 @@ fn main() {
         eprintln!("usage: panel_shots OUT_DIR TUNE.sid");
         std::process::exit(2);
     };
-    shot(&dir.join("panel.ppm"), "NIGHT DRIVE", &[60, 63, 67], None);
-    shot(&dir.join("ring.ppm"), "SYNC LEAD", &[60], None);
-    shot(&dir.join("tune.ppm"), "INIT", &[], Some(&tune));
+    shot(&dir.join("panel.ppm"), "NIGHT DRIVE", &[60, 63, 67], None, false);
+    shot(&dir.join("ring.ppm"), "SYNC LEAD", &[60], None, false);
+    shot(&dir.join("tune.ppm"), "INIT", &[], Some(&tune), false);
+    shot(&dir.join("back.ppm"), "INIT", &[], Some(&tune), true);
 }

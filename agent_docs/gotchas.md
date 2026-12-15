@@ -55,6 +55,14 @@ Append traps as they are diagnosed.
 - **Never build the plugin with `panic = "abort"`.** On Linux `baseview` runs the editor
   window on its own thread; with unwinding a panic there ends that thread, with abort it
   ends the DAW.
+- **On macOS and Windows a panic in the editor ends the DAW all the same:** the window runs
+  on the host's thread and `baseview` catches nothing. Always call the `Ui` from
+  `window.rs` through `Handler::guarded`. `process` has the same guard.
+- **A `.sid` file can hold anything.** Always call a tune job from `ui.rs` through
+  `attempt`, which turns a panic into a message. Up to v2026.12.1 a file that ran into a
+  halting or unstable opcode ended the editor, because `mos6502` panicked on it (found
+  2026-12-15 by random input); `undead-sid` returns an error for it since then. In wasm a panic cannot be caught: the page stops the panel,
+  ends its notes and forgets the tune (`guard` and `stopPanel` in `docs/player.js`).
 - **`baseview` needs the host window as a `raw-window-handle` type and does not re-export
   the crate.** On X11 the VST3 parent pointer is the window ID itself, passed as
   `XcbWindowHandle`.

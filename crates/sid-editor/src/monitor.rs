@@ -32,6 +32,21 @@ pub struct Frame {
     pub notes: [u8; VOICES],
 }
 
+/// What the back of the panel shows of one chip.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Chip {
+    /// The writable registers, $D400 to $D418, as last written.
+    pub registers: [u8; REGISTERS],
+    /// Envelope level per voice, 0..=255.
+    pub envelopes: [u8; 3],
+}
+
+impl Chip {
+    pub const SILENT: Chip = Chip { registers: [0; REGISTERS], envelopes: [0; 3] };
+}
+
+pub const REGISTERS: usize = 25;
+pub const CHIPS: usize = VOICES / 3;
 pub const NO_NOTE: u8 = 255;
 /// Voices that can hold a note: four chips of three.
 pub const VOICES: usize = 12;
@@ -64,6 +79,8 @@ pub struct Monitor {
     phase: AtomicU32,
     envelopes: [AtomicU8; 3],
     notes: [AtomicU8; VOICES],
+    /// Chip by chip: the registers, then the envelope levels.
+    chips: [[AtomicU8; REGISTERS + 3]; CHIPS],
     /// The other direction: one bit per note held on the editor's keyboard. The audio
     /// thread reads it at the start of each block and plays the differences.
     keys: [AtomicU64; 2],
@@ -85,6 +102,7 @@ impl Monitor {
             phase: AtomicU32::new(0),
             envelopes: [AtomicU8::new(0), AtomicU8::new(0), AtomicU8::new(0)],
             notes: std::array::from_fn(|_| AtomicU8::new(NO_NOTE)),
+            chips: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU8::new(0))),
             keys: [AtomicU64::new(0), AtomicU64::new(0)],
         })
     }
@@ -225,6 +243,30 @@ impl Monitor {
         for (slot, note) in self.notes.iter().zip(notes) {
             slot.store(note, Ordering::Relaxed);
         }
+    }
+
+    /// Audio thread: what each chip was last written and how loud its voices are. Stored
+    /// whether or not anyone looks, so the view cannot change the sound.
+    pub fn push_chips(&self, chips: &[Chip; CHIPS]) {
+        for (slots, chip) in self.chips.iter().zip(chips) {
+            for (slot, byte) in slots.iter().zip(chip.registers.iter().chain(&chip.envelopes)) {
+                slot.store(*byte, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// A count that moves while the audio side runs.
+    pub fn heard(&self) -> usize {
+        self.written.load(Ordering::Relaxed)
+    }
+
+    /// One chip's registers and levels, for the back of the panel.
+    pub fn chip(&self, index: usize) -> Chip {
+        let Some(slots) = self.chips.get(index) else {
+            return Chip::SILENT;
+        };
+        let byte = |at: usize| slots[at].load(Ordering::Relaxed);
+        Chip { registers: std::array::from_fn(byte), envelopes: std::array::from_fn(|voice| byte(REGISTERS + voice)) }
     }
 
     /// The newest picture, for a scope `half_height` pixels tall either side of center.

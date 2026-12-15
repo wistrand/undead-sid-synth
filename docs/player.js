@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '20261215c';
+  const VERSION = '20261215i';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   // The demo's recordings: starting one stops the other, so they are heard in turn.
@@ -15,12 +15,26 @@
   const figure = document.querySelector('figure.shot');
   if (!figure || !window.WebAssembly || !window.ResizeObserver) return;
 
+  // A crash in the wasm leaves it in an unknown state: it is not called again, the notes
+  // and the tune it had going are ended, and the page says so. The sound is another instance.
+  let broken = false, audio = null, node = null, ready = false, sent = '', last = null;
+  const guard = (exports) => {
+    const calls = {};
+    for (const [name, one] of Object.entries(exports)) {
+      calls[name] = typeof one !== 'function' ? one : (...values) => {
+        if (broken) return 0;
+        try { return one(...values); } catch (err) { stopPanel(err); return 0; }
+      };
+    }
+    return calls;
+  };
+
   let bytes, x;
   try {
     const response = await fetch('undead_sid.wasm?v=' + VERSION);
     if (!response.ok) return;
     bytes = await response.arrayBuffer();
-    x = (await WebAssembly.instantiate(bytes, {})).instance.exports;
+    x = guard((await WebAssembly.instantiate(bytes, {})).instance.exports);
   } catch (err) {
     return;
   }
@@ -76,18 +90,30 @@
   for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, measure);
 
   // ---- audio: started by the first click or key, as browsers require
-  let audio = null, node = null, ready = false, sent = '';
+  function stopPanel(err) {
+    broken = true;
+    console.error(err);
+    if (node) {
+      if (last) node.port.postMessage({ ...last, keys: [0, 0, 0, 0] });
+      node.port.postMessage({ type: 'preview', reset: true });
+    }
+    // The tune may be why, and would be read again after a reload.
+    remember(null);
+    say('The panel stopped. Reload the page to go on. If a tune was just loaded, it cannot be played here.');
+  }
   const count = x.ui_value_count();
   const sync = () => {
-    if (!ready) return;
+    if (!ready || broken) return;
     const values = new Float64Array(x.memory.buffer, x.ui_values(), count).slice();
     const keys = Array.from(new Uint32Array(x.memory.buffer, x.ui_keys(), 4));
     // The register program of a tune patch, when the panel's PROGRAM switch is on.
     const program = new Uint8Array(x.memory.buffer, x.ui_program(), x.program_message_length()).slice();
+    if (broken) return;
     const now = values.join() + '|' + keys.join() + '|' + program.join();
     if (now === sent) return;
     sent = now;
-    node.port.postMessage({ type: 'state', values, keys, program });
+    last = { type: 'state', values, keys, program };
+    node.port.postMessage(last);
   };
   const start = async () => {
     if (audio) {
@@ -108,6 +134,7 @@
     }
     node.port.onmessage = (e) => {
       const m = e.data;
+      if (broken) return;
       if (m.type === 'ready') {
         ready = true;
         x.ui_rate(m.rate);
@@ -117,6 +144,8 @@
         const n = Math.min(m.samples.length, x.ui_sample_capacity());
         new Float32Array(x.memory.buffer, x.ui_samples(), n).set(m.samples.subarray(0, n));
         x.ui_monitor(n, m.envelopes, m.notes[0], m.notes[1], m.notes[2]);
+        new Uint8Array(x.memory.buffer, x.ui_chips(), x.chip_message_length()).set(m.chips);
+        x.ui_chips_written();
       } else if (m.type === 'stopped') {
         ready = false;
         say('The sound stopped: ' + m.text);
@@ -283,6 +312,7 @@
       // A slice at a time, so the panel keeps drawing and playing in between.
       for (;;) {
         const done = x.export_step();
+        if (broken) { exportSay('Not exported: the panel stopped.'); return; }
         if (done >= 1) break;
         exportSay('Exporting: ' + Math.round(done * 100) + '%');
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -372,22 +402,24 @@
       node.port.postMessage({ type: 'preview', reset: true });
     }
     if (!playing) return;
-    const want = Math.floor((audio.currentTime - carriedFrom + PREVIEW_AHEAD) * audio.sampleRate) - carriedCount;
-    if (want <= 0) return;
-    const n = x.ui_preview(want);
-    if (!n) return;
+    const due = Math.floor((audio.currentTime - carriedFrom) * audio.sampleRate);
+    const want = due + Math.floor(PREVIEW_AHEAD * audio.sampleRate) - carriedCount;
+    const n = want > 0 ? x.ui_preview(want) : 0;
     carriedCount += n;
+    x.ui_preview_held(Math.max(0, carriedCount - due));
+    if (!n) return;
     const samples = new Float32Array(x.memory.buffer, x.ui_preview_data(), n).slice();
     node.port.postMessage({ type: 'preview', samples }, [samples.buffer]);
   };
 
   // ---- picture
   const frame = () => {
-    if (x.ui_draw(force ? 1 : 0)) {
+    if (x.ui_draw(force ? 1 : 0, performance.now())) {
       force = false;
       // A fresh view every time: the wasm memory's buffer is replaced when it grows.
       context.putImageData(new ImageData(new Uint8ClampedArray(x.memory.buffer, x.ui_pixels(), width * height * 4), width, height), 0, 0);
     }
+    if (broken) return;
     sync();
     carry();
     requestAnimationFrame(frame);

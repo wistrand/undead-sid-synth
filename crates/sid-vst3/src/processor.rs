@@ -4,6 +4,7 @@
 //! `setupProcessing`, which the host calls off the audio thread.
 
 use std::cell::RefCell;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
@@ -119,6 +120,7 @@ impl Engine {
             #[cfg(feature = "gui")]
             if let Some(instrument) = self.instrument.as_deref() {
                 self.monitor.push(mean, instrument.envelopes(), instrument.notes());
+                self.monitor.push_chips(&instrument.registers().map(|(registers, envelopes)| sid_editor::monitor::Chip { registers, envelopes }));
             }
             for (index, channel) in channels.iter().enumerate() {
                 if !channel.is_null() {
@@ -376,73 +378,26 @@ impl IComponentTrait for Processor {
     }
 }
 
-impl IAudioProcessorTrait for Processor {
-    unsafe fn setBusArrangements(
-        &self,
-        _inputs: *mut SpeakerArrangement,
-        numIns: int32,
-        outputs: *mut SpeakerArrangement,
-        numOuts: int32,
-    ) -> tresult {
-        if numIns == 0 && numOuts == 1 && !outputs.is_null() && *outputs == SpeakerArr::kStereo {
-            kResultTrue
-        } else {
-            kResultFalse
+/// Zeros every output channel of the block.
+unsafe fn silence(data: *const ProcessData) {
+    let data = &*data;
+    if data.numOutputs <= 0 || data.outputs.is_null() || data.symbolicSampleSize as SymbolicSampleSizes != SymbolicSampleSizes_::kSample32 {
+        return;
+    }
+    let (bus, samples) = (&*data.outputs, data.numSamples.max(0) as usize);
+    let pointers = bus.__field0.channelBuffers32;
+    if bus.numChannels > 0 && !pointers.is_null() {
+        for channel in slice::from_raw_parts(pointers, bus.numChannels as usize) {
+            if !channel.is_null() {
+                slice::from_raw_parts_mut(*channel, samples).fill(0.0);
+            }
         }
     }
+}
 
-    unsafe fn getBusArrangement(
-        &self,
-        dir: BusDirection,
-        index: int32,
-        arr: *mut SpeakerArrangement,
-    ) -> tresult {
-        if arr.is_null() || index != 0 || dir as BusDirections != BusDirections_::kOutput {
-            return kInvalidArgument;
-        }
-        *arr = SpeakerArr::kStereo;
-        kResultOk
-    }
-
-    unsafe fn canProcessSampleSize(&self, symbolicSampleSize: int32) -> tresult {
-        if symbolicSampleSize as SymbolicSampleSizes == SymbolicSampleSizes_::kSample32 {
-            kResultTrue
-        } else {
-            kResultFalse
-        }
-    }
-
-    unsafe fn getLatencySamples(&self) -> uint32 {
-        0
-    }
-
-    unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
-        if setup.is_null() {
-            return kInvalidArgument;
-        }
-        let rate = (*setup).sampleRate;
-        if !(rate >= 8000.0 && rate <= 768_000.0) {
-            return kResultFalse;
-        }
-        let Some(_turn) = Turn::take(&self.busy) else {
-            return kResultFalse;
-        };
-        let Ok(mut engine) = self.engine.try_borrow_mut() else {
-            return kResultFalse;
-        };
-        // Allocates and settles the chips: allowed here, never in process.
-        engine.instrument = Some(Box::new(Chips::new(engine.settings.model, rate.round() as u32)));
-        #[cfg(feature = "gui")]
-        self.monitor.set_sample_rate(rate.round() as u32);
-        engine.dirty = true;
-        kResultOk
-    }
-
-    unsafe fn setProcessing(&self, _state: TBool) -> tresult {
-        kResultOk
-    }
-
-    unsafe fn process(&self, data: *mut ProcessData) -> tresult {
+impl Processor {
+    /// One block: what `process` does.
+    unsafe fn play(&self, data: *mut ProcessData) -> tresult {
         if data.is_null() {
             return kInvalidArgument;
         }
@@ -584,6 +539,88 @@ impl IAudioProcessorTrait for Processor {
         engine.render(channels, position, num_samples - position);
 
         kResultOk
+    }
+}
+
+impl IAudioProcessorTrait for Processor {
+    unsafe fn setBusArrangements(
+        &self,
+        _inputs: *mut SpeakerArrangement,
+        numIns: int32,
+        outputs: *mut SpeakerArrangement,
+        numOuts: int32,
+    ) -> tresult {
+        if numIns == 0 && numOuts == 1 && !outputs.is_null() && *outputs == SpeakerArr::kStereo {
+            kResultTrue
+        } else {
+            kResultFalse
+        }
+    }
+
+    unsafe fn getBusArrangement(
+        &self,
+        dir: BusDirection,
+        index: int32,
+        arr: *mut SpeakerArrangement,
+    ) -> tresult {
+        if arr.is_null() || index != 0 || dir as BusDirections != BusDirections_::kOutput {
+            return kInvalidArgument;
+        }
+        *arr = SpeakerArr::kStereo;
+        kResultOk
+    }
+
+    unsafe fn canProcessSampleSize(&self, symbolicSampleSize: int32) -> tresult {
+        if symbolicSampleSize as SymbolicSampleSizes == SymbolicSampleSizes_::kSample32 {
+            kResultTrue
+        } else {
+            kResultFalse
+        }
+    }
+
+    unsafe fn getLatencySamples(&self) -> uint32 {
+        0
+    }
+
+    unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        if setup.is_null() {
+            return kInvalidArgument;
+        }
+        let rate = (*setup).sampleRate;
+        if !(rate >= 8000.0 && rate <= 768_000.0) {
+            return kResultFalse;
+        }
+        let Some(_turn) = Turn::take(&self.busy) else {
+            return kResultFalse;
+        };
+        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+            return kResultFalse;
+        };
+        // Allocates and settles the chips: allowed here, never in process.
+        engine.instrument = Some(Box::new(Chips::new(engine.settings.model, rate.round() as u32)));
+        #[cfg(feature = "gui")]
+        self.monitor.set_sample_rate(rate.round() as u32);
+        engine.dirty = true;
+        kResultOk
+    }
+
+    unsafe fn setProcessing(&self, _state: TBool) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn process(&self, data: *mut ProcessData) -> tresult {
+        // The host calls this: a panic that got out would end it, with the user's work. It
+        // ends the sound instead, until the host sets the plugin up again.
+        catch_unwind(AssertUnwindSafe(|| self.play(data))).unwrap_or_else(|_| {
+            if let Some(_turn) = Turn::take(&self.busy) {
+                if let Ok(mut engine) = self.engine.try_borrow_mut() {
+                    // Not dropped, which would free memory on the audio thread.
+                    std::mem::forget(engine.instrument.take());
+                }
+            }
+            silence(data);
+            kResultOk
+        })
     }
 
     unsafe fn getTailSamples(&self) -> uint32 {

@@ -103,15 +103,38 @@ fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>,
 #[cfg(feature = "tune")]
 struct Previewing {
     stream: sid_player::stream::TuneStream,
-    /// What the stream reports of each call of the tune's code. Not used here.
+    /// What the stream reported of calls of the tune's code that are not heard yet: it
+    /// runs the code a little ahead of the samples.
     frames: Vec<sid_player::stream::Frame>,
+    registers: [u8; 25],
+    rendered: u64,
+    rate: u64,
+    model: &'static str,
 }
 
 #[cfg(feature = "tune")]
 impl sid_editor::PreviewJob for Previewing {
     fn render(&mut self, out: &mut [f32]) -> Result<(), String> {
-        self.frames.clear();
-        self.stream.render(out, &mut self.frames)
+        self.stream.render(out, &mut self.frames)?;
+        self.rendered += out.len() as u64;
+        let now = self.rendered * sid_core::PAL_CLOCK_HZ as u64 / self.rate;
+        let heard = self.frames.iter().take_while(|frame| frame.cycle <= now).count();
+        if let Some(last) = self.frames.drain(..heard).last() {
+            self.registers = last.regs;
+        }
+        Ok(())
+    }
+
+    fn registers(&self) -> [u8; 25] {
+        self.registers
+    }
+
+    fn envelopes(&self) -> Option<[u8; 3]> {
+        Some(self.stream.envelopes())
+    }
+
+    fn model(&self) -> &'static str {
+        self.model
     }
 }
 
@@ -124,7 +147,8 @@ fn play_tune(bytes: &[u8], subsong: u32, rate: u32) -> Result<Box<dyn sid_editor
     let wants_8580 = version >= 2 && bytes.get(0x77).is_some_and(|flags| flags >> 4 & 3 == 2);
     let model = if wants_8580 { sid_core::ChipModel::Mos8580 } else { sid_core::ChipModel::Mos6581 };
     let stream = sid_player::stream::TuneStream::new(bytes, Some(subsong), model, rate).map_err(|_| "CANNOT PLAY THIS TUNE".to_string())?;
-    Ok(Box::new(Previewing { stream, frames: Vec::with_capacity(64) }))
+    let model = if wants_8580 { "8580" } else { "6581" };
+    Ok(Box::new(Previewing { stream, frames: Vec::with_capacity(64), registers: [0; 25], rendered: 0, rate: rate.max(1) as u64, model }))
 }
 
 #[cfg(feature = "tune")]
@@ -202,3 +226,50 @@ impl sid_editor::TuneJob for TuneReading {
 }
 
 const _: () = assert!(crate::program::BYTES == sid_editor::PROGRAM_BYTES);
+
+#[cfg(all(test, feature = "tune"))]
+mod tests {
+    use super::*;
+    use sid_editor::{monitor::Monitor, ui::Ui, Kept, ProgramChoice, Shared};
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+    use std::sync::Arc;
+
+    fn editor(width: u32, height: u32) -> Ui {
+        let params = editor_params();
+        let values: Arc<[AtomicU64]> = params.infos.iter().map(|info| AtomicU64::new(info.default.to_bits())).collect();
+        let shared = Shared::new(values, Arc::new(AtomicUsize::new(0)), Arc::new(Kept::new(ProgramChoice::default())));
+        Ui::new(shared, params, Some(Monitor::new()), width, height)
+    }
+
+    /// A .sid file can hold anything. An opcode that halts the processor ended the editor
+    /// up to v2026.12.1 (found 2026-12-15).
+    #[test]
+    fn a_tune_that_halts_the_processor_leaves_the_editor_working() {
+        // Init at $1000, play at $1003; first a halt in the one, then in the other.
+        for code in [[0x02, 0x60, 0x60, 0x60], [0x60, 0x60, 0x60, 0x02]] {
+            let mut tune = vec![0u8; 0x7C];
+            tune[..4].copy_from_slice(b"PSID");
+            for (at, word) in [(4, 2u16), (6, 0x7C), (8, 0x1000), (10, 0x1000), (12, 0x1003), (14, 1), (16, 1)] {
+                tune[at..at + 2].copy_from_slice(&word.to_be_bytes());
+            }
+            tune.extend(code);
+            let mut ui = editor(480, 422);
+            ui.drop_tune("halt.sid", &tune);
+            for _ in 0..10_000 {
+                if !ui.reading() {
+                    break;
+                }
+                ui.tick();
+            }
+            assert!(!ui.reading());
+            assert!(ui.draw(&mut vec![0; 480 * 422]));
+        }
+    }
+
+    #[test]
+    fn a_window_without_an_area_draws_nothing() {
+        for (width, height) in [(0, 0), (0, 5), (5, 0)] {
+            assert!(!editor(width, height).draw(&mut []));
+        }
+    }
+}

@@ -126,6 +126,11 @@ impl Player {
         self.chips.envelopes()
     }
 
+    /// Each chip's registers and envelope levels: [Chips::registers].
+    pub fn registers(&self) -> [([u8; 25], [u8; 3]); crate::chips::MAX_CHIPS] {
+        self.chips.registers()
+    }
+
     /// The note each voice holds, or [NO_NOTE]: chip by chip, three each.
     pub fn notes(&self) -> [u8; crate::chips::VOICES] {
         self.chips.notes()

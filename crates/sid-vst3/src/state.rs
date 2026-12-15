@@ -29,6 +29,7 @@
 //! | Tag    | Content                                                         |
 //! |--------|-----------------------------------------------------------------|
 //! | `PROG` | the register program in use (`sid_params::program`), if any    |
+//! | `NAME` | the sound's label (`sid_params::program::label`), if it has one |
 //!
 //! Never change the meaning of version 1 once a build has been published.
 //! Never make this build's reader reject bytes after the entries: published builds must
@@ -52,10 +53,10 @@ const ENTRY: usize = 8;
 pub const ENCODED_LEN: usize = HEADER + ENTRY * COUNT;
 const SECTION_HEADER: usize = 8;
 const TAG_PROGRAM: u32 = u32::from_le_bytes(*b"PROG");
-/// The most this build writes: the parameters and a program section.
 const TAG_NAME: u32 = u32::from_le_bytes(*b"NAME");
 /// The length with a program and no label.
 const WITH_PROGRAM: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
+/// The most this build writes: the parameters, a program and a label.
 const MAX_WRITTEN: usize = WITH_PROGRAM + SECTION_HEADER + program::LABEL_BYTES;
 /// Bytes read after the most entries a state may declare: room for sections.
 const SECTION_ROOM: usize = 1024;

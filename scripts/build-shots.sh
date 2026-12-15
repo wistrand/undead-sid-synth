@@ -1,6 +1,7 @@
 #!/bin/sh
 # The web page's pictures of the panel: docs/screenshot.png (the whole panel) and, for the
-# reference page, docs/panel-ring.png and docs/panel-tune.png (parts of it). Rerun after a
+# reference page, docs/panel-ring.png and docs/panel-tune.png (parts of it) and
+# docs/panel-back.png (its other side while it plays Clean Room). Rerun after a
 # change to the panel. Needs ImageMagick (magick).
 set -eu
 cd "$(dirname "$0")/.."
@@ -12,5 +13,6 @@ cargo run --release -p sid-params --features editor,tune --example panel_shots -
 # Few colors and no date, so the same picture is the same file.
 magick "$work/panel.ppm" -strip -define png:exclude-chunks=date,time PNG8:docs/screenshot.png
 magick "$work/ring.ppm" -crop 936x352+12+104 +repage -strip -define png:exclude-chunks=date,time PNG8:docs/panel-ring.png
+magick "$work/back.ppm" -strip -define png:exclude-chunks=date,time PNG8:docs/panel-back.png
 magick "$work/tune.ppm" -crop 424x112+524+464 +repage -strip -define png:exclude-chunks=date,time PNG8:docs/panel-tune.png
 ls -l docs/*.png

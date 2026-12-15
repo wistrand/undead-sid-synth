@@ -11,7 +11,8 @@ use std::sync::Arc;
 pub use keyboard_types::Code;
 use sid_draw::{Canvas, Scale};
 
-use crate::monitor::{Frame, Monitor};
+use crate::monitor::{Chip, Frame, Monitor, REGISTERS};
+use crate::panel::back::{turn, Inside, MARK_MS};
 use crate::panel::{Kind, Panel, BG, SCOPE_HALF};
 use crate::{EditorParams, Gesture, Shared, HEIGHT, WIDTH};
 
@@ -24,6 +25,17 @@ const STEP_PIXELS: f64 = 8.0;
 const FINE: f64 = 0.1;
 /// Two presses on a knob within this many milliseconds reset it.
 const DOUBLE_CLICK_MS: u64 = 400;
+/// How long the panel takes to turn over.
+const TURN_MS: u32 = 420;
+/// How long the dots on the back's lines take to move a pixel.
+const FLOW_MS: u32 = 40;
+/// The time between ticks, for a caller that does not say.
+const TICK_MS: u32 = 33;
+/// With no block from the audio side for this long, nothing is sounding.
+const QUIET_MS: u32 = 250;
+/// Samples of a playing tune between two looks at its chip: 12 ms, less than the 20 ms
+/// most tunes take for a step.
+const PREVIEW_SLICE: usize = 512;
 
 /// Computer keys that play notes, by physical position, with their semitone above the
 /// base C: the two-row piano layout trackers use. The bottom row starts at Z, the top row
@@ -69,6 +81,8 @@ pub struct Ui {
     scratch: Vec<u32>,
     /// Last pointer position, in device pixels.
     pointer: (f64, f64),
+    /// Whether the pointer is over the window.
+    pointer_in: bool,
     hover: Option<usize>,
     drag: Option<Drag>,
     /// When the last press on a knob was, in the caller's milliseconds, and on which.
@@ -83,6 +97,24 @@ pub struct Ui {
     typed: Vec<(u8, u8)>,
     /// The note the Z key plays; moved an octave at a time with minus and equals.
     base: u8,
+    /// Whether the back is up: the chip at work. Not saved; a window opens on the front.
+    back: bool,
+    /// Milliseconds until a turn to the side in `back` is over.
+    turning: u32,
+    /// The chip the back shows, what it holds, how long each register that
+    /// changed stays lit, and for how long there has been sound: the dots on the lines.
+    inside: usize,
+    chip: Chip,
+    marks: [u16; REGISTERS],
+    flow: u32,
+    /// The monitor's sample count at the last tick, and for how long it has not moved.
+    heard: usize,
+    quiet: u32,
+    /// When the last tick was, if the caller said: [Ui::tick_at].
+    ticked: Option<u64>,
+    /// The pointer is on the logo, or on one of the back's chip choosers.
+    over_logo: bool,
+    over_chip: Option<usize>,
     /// A digest of what the last frame showed, to redraw only on change.
     drawn: Option<u64>,
     /// How many of the panel's patches are the factory's; a dropped tune's follow them.
@@ -109,6 +141,17 @@ pub struct Ui {
     /// The tune playing, for the user to hear which one it is, and room for its samples.
     preview: Option<Box<dyn crate::PreviewJob>>,
     preview_block: Vec<f32>,
+    /// The tune's chip as its samples were rendered: after how many of them, its
+    /// registers, and its envelope levels if they are known. Kept until they are heard.
+    preview_steps: std::collections::VecDeque<(usize, [u8; REGISTERS], Option<[u8; 3]>)>,
+    /// How many of the tune's samples went to the audio side, and how many of those that
+    /// it took it still holds back: see [Ui::set_preview_held].
+    preview_sent: usize,
+    preview_held: usize,
+    /// The last step that was heard.
+    preview_chip: (Chip, bool),
+    /// Whether the back shows the tune's chip, and not the instrument's.
+    inside_tune: bool,
     /// The pointer is on the play button.
     over_play: bool,
     /// Which of the panel's export lengths is chosen, and whether the pointer is on it.
@@ -124,6 +167,15 @@ pub struct Ui {
     /// this is set, so a tune's instruments arrive as knobs, which every control works
     /// on, and stepping through them keeps the user's choice.
     program_wanted: bool,
+}
+
+/// Does something with a tune. Its file can hold anything, and code that runs into a
+/// halting opcode ends in a panic (`mos6502`): caught here, or it would take the editor
+/// down, and on macOS and Windows the host with it. Whatever did the work is in an unknown
+/// state afterwards: drop it. In the wasm build a panic cannot be caught; there the page
+/// deals with it.
+fn attempt<T>(work: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|_| "TUNE CANNOT BE PLAYED".to_string())
 }
 
 /// The user's documents folder: where the system says it is on Linux
@@ -222,6 +274,7 @@ impl Ui {
             backdrop: Vec::new(),
             scratch: Vec::new(),
             pointer: (0.0, 0.0),
+            pointer_in: false,
             hover: None,
             drag: None,
             last_press: None,
@@ -242,6 +295,22 @@ impl Ui {
             over_play: false,
             export_length: 0,
             over_length: false,
+            back: false,
+            turning: 0,
+            inside: 0,
+            chip: Chip::SILENT,
+            marks: [0; REGISTERS],
+            flow: 0,
+            heard: 0,
+            quiet: 0,
+            ticked: None,
+            preview_steps: Default::default(),
+            preview_sent: 0,
+            preview_held: 0,
+            preview_chip: (Chip::SILENT, false),
+            inside_tune: false,
+            over_logo: false,
+            over_chip: None,
         }
     }
 
@@ -252,9 +321,22 @@ impl Ui {
         self.drawn = None;
     }
 
+    /// [Ui::tick] at a time in milliseconds, on the clock of [Ui::button]: what moves by
+    /// itself then takes as long on every screen.
+    pub fn tick_at(&mut self, now_ms: u64) {
+        let passed = self.ticked.map_or(TICK_MS, |before| now_ms.saturating_sub(before).min(100) as u32);
+        self.ticked = Some(now_ms);
+        self.advance(passed);
+    }
+
     /// Takes the newest monitor picture. Call at the frame rate, then ask [Ui::stale].
     pub fn tick(&mut self) {
+        self.advance(TICK_MS);
+    }
+
+    fn advance(&mut self, passed: u32) {
         self.frame = self.monitor.as_ref().map(|monitor| monitor.frame(SCOPE_HALF));
+        self.look_inside(passed);
         if self.song_wait > 0 {
             self.song_wait -= 1;
             if self.song_wait == 0 {
@@ -264,6 +346,97 @@ impl Ui {
         self.read_tune();
         self.export_more();
         self.feed_preview();
+    }
+
+    /// What the back shows, at the frame rate: only while it can be seen.
+    fn look_inside(&mut self, passed: u32) {
+        self.hear_preview();
+        if self.turning > 0 {
+            self.turning = self.turning.saturating_sub(passed);
+            if self.turning == 0 && self.pointer_in {
+                // The pointer may have moved, or be on something of this side.
+                self.hover = self.hit();
+                self.look_under();
+            }
+        }
+        if !self.back && self.turning == 0 {
+            return;
+        }
+        // Another chip than last time: a tune started or ended, or the chip was taken away.
+        if self.inside_tune != self.preview.is_some() || self.inside >= self.chips_playing() {
+            self.look_at();
+        }
+        let chip = self.chip_now();
+        for (mark, (now, before)) in self.marks.iter_mut().zip(chip.registers.iter().zip(&self.chip.registers)) {
+            *mark = if now != before { MARK_MS } else { mark.saturating_sub(passed as u16) };
+        }
+        self.chip = chip;
+        // The dots stand still when a host stops calling the audio side: what the chip was
+        // last seen at stays, and is not sounding.
+        let heard = self.monitor.as_ref().map_or(0, |monitor| monitor.heard());
+        self.quiet = if heard == self.heard { self.quiet.saturating_add(passed) } else { 0 };
+        self.heard = heard;
+        if self.quiet < QUIET_MS && chip.envelopes.iter().any(|level| *level > 0) {
+            self.flow = self.flow.wrapping_add(passed);
+        }
+    }
+
+    /// The chip the back is about: the tune's while one plays, else the instrument's.
+    fn chip_now(&self) -> Chip {
+        if self.preview.is_some() {
+            return self.preview_chip.0;
+        }
+        self.monitor.as_ref().map_or(Chip::SILENT, |monitor| monitor.chip(self.inside))
+    }
+
+    /// Starts over with the chip the back is about: nothing on it has just changed.
+    fn look_at(&mut self) {
+        self.inside_tune = self.preview.is_some();
+        self.inside = self.inside.min(self.chips_playing() - 1);
+        self.chip = self.chip_now();
+        self.marks = [0; REGISTERS];
+    }
+
+    /// How many samples of the playing tune the audio side took and has not played: the
+    /// page's audio thread keeps some. Zero for a host, which plays what it takes.
+    pub fn set_preview_held(&mut self, samples: usize) {
+        self.preview_held = samples;
+    }
+
+    /// Moves on to the state of the tune's chip that is heard now.
+    fn hear_preview(&mut self) {
+        let Some(monitor) = &self.monitor else {
+            return;
+        };
+        let heard = self.preview_sent.saturating_sub(monitor.preview_waiting()).saturating_sub(self.preview_held);
+        while self.preview_steps.front().is_some_and(|(at, ..)| *at <= heard) {
+            if let Some((_, registers, levels)) = self.preview_steps.pop_front() {
+                // Without levels an open gate stands in for one.
+                let envelopes = levels.unwrap_or_else(|| std::array::from_fn(|voice| if registers[voice * 7 + 4] & 1 != 0 { 255 } else { 0 }));
+                self.preview_chip = (Chip { registers, envelopes }, levels.is_some());
+            }
+        }
+    }
+
+    fn chips_playing(&self) -> usize {
+        let param = self.panel.params.map.chips;
+        let steps = self.panel.params.infos.get(param).map_or(0, |info| info.steps);
+        (self.shared.value(param) * steps as f64).round() as usize + 1
+    }
+
+    /// The pointer's position if the front is up and still.
+    fn front(&self) -> Option<(i32, i32)> {
+        self.logical().filter(|_| !self.back && self.turning == 0)
+    }
+
+    fn on_logo(&self) -> bool {
+        self.turning == 0 && self.logical().is_some_and(|(x, y)| self.panel.logo_hit(x, y))
+    }
+
+    /// The chooser of a chip that plays.
+    fn on_chooser(&self) -> Option<usize> {
+        let (x, y) = self.logical().filter(|_| self.back && self.turning == 0 && self.preview.is_none())?;
+        self.panel.chooser_hit(x, y).filter(|chip| *chip < self.chips_playing())
     }
 
     /// Whether a dropped tune is being read: [Ui::tick] may then queue gestures.
@@ -284,7 +457,14 @@ impl Ui {
             return;
         };
         if !*last {
-            let progress = job.step();
+            let progress = match attempt(|| job.step()) {
+                Ok(progress) => progress,
+                Err(error) => {
+                    self.export = None;
+                    self.say(error);
+                    return;
+                }
+            };
             if progress < 1.0 {
                 self.say(format!("{}% EXPORTING", (progress.max(0.0) * 100.0) as u32));
             } else {
@@ -297,7 +477,7 @@ impl Ui {
         let Some((job, name, _)) = self.export.take() else {
             return;
         };
-        let written = job.finish().and_then(|bytes| write_export(&name, &bytes));
+        let written = attempt(|| job.finish()).and_then(|finished| finished).and_then(|bytes| write_export(&name, &bytes));
         match written {
             Ok(name) => self.say(format!("SAVED {name}")),
             Err(error) => self.say(error),
@@ -320,7 +500,7 @@ impl Ui {
         let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "tune".to_string());
         let name = if self.song.1 > 1 { format!("{stem}-{}-export", self.song.0 + 1) } else { format!("{stem}-export") };
         let minutes = crate::panel::EXPORT_MINUTES[self.export_length % crate::panel::EXPORT_MINUTES.len()];
-        match export(&source.bytes, self.song.0, minutes as f64 * 60.0) {
+        match attempt(|| export(&source.bytes, self.song.0, minutes as f64 * 60.0)).and_then(|started| started) {
             Ok(job) => {
                 self.export = Some((job, name, false));
                 self.say("0% EXPORTING".to_string());
@@ -341,7 +521,7 @@ impl Ui {
     }
 
     fn on_play_button(&self) -> bool {
-        self.can_play() && self.logical().is_some_and(|(x, y)| self.panel.play_hit(x, y))
+        self.can_play() && self.front().is_some_and(|(x, y)| self.panel.play_hit(x, y))
     }
 
     /// Whether the tune is playing.
@@ -356,9 +536,13 @@ impl Ui {
         let (Some(source), Some(play), Some(monitor)) = (self.shared.source(), self.panel.params.play_tune, &self.monitor) else {
             return;
         };
-        match play(&source.bytes, song, monitor.sample_rate()) {
+        match attempt(|| play(&source.bytes, song, monitor.sample_rate())).and_then(|started| started) {
             Ok(job) => {
                 monitor.preview_start();
+                self.preview_steps.clear();
+                self.preview_sent = 0;
+                self.preview_held = 0;
+                self.preview_chip = (Chip::SILENT, false);
                 self.preview = Some(job);
                 self.revision += 1;
                 self.feed_preview();
@@ -391,13 +575,21 @@ impl Ui {
         }
         self.preview_block.clear();
         self.preview_block.resize(ahead - waiting, 0.0);
-        match job.render(&mut self.preview_block) {
+        // In slices, for the back to have the chip's state at each of them.
+        let mut at = self.preview_sent;
+        let rendered = self.preview_block.chunks_mut(PREVIEW_SLICE).try_for_each(|slice| {
+            attempt(|| job.render(slice)).and_then(|rendered| rendered)?;
+            at += slice.len();
+            self.preview_steps.push_back((at, job.registers(), job.envelopes()));
+            Ok::<(), String>(())
+        });
+        match rendered {
             Ok(()) => {
                 // Under the instrument's own level, which plays on top of it.
                 for sample in &mut self.preview_block {
                     *sample *= 0.7;
                 }
-                monitor.preview_push(&self.preview_block);
+                self.preview_sent += monitor.preview_push(&self.preview_block);
             }
             Err(_) => {
                 self.stop_preview();
@@ -413,7 +605,7 @@ impl Ui {
     }
 
     fn on_song_arrow(&self) -> Option<i32> {
-        let (x, y) = self.logical()?;
+        let (x, y) = self.front()?;
         self.panel.song_hit(x, y).filter(|_| self.can_step_song())
     }
 
@@ -453,7 +645,7 @@ impl Ui {
             return;
         };
         let name = format!("SONG {} OF {}", song + 1, self.song.1.max(1));
-        match load(&source.bytes, song) {
+        match attempt(|| load(&source.bytes, song)).and_then(|started| started) {
             Ok(job) => {
                 self.say(format!("0% READING {name}"));
                 self.job = Some((name, job, Some(source)));
@@ -467,11 +659,11 @@ impl Ui {
     }
 
     fn on_length_button(&self) -> bool {
-        self.can_export() && self.logical().is_some_and(|(x, y)| self.panel.length_hit(x, y))
+        self.can_export() && self.front().is_some_and(|(x, y)| self.panel.length_hit(x, y))
     }
 
     fn on_export_button(&self) -> bool {
-        self.can_export() && self.logical().is_some_and(|(x, y)| self.panel.export_hit(x, y))
+        self.can_export() && self.front().is_some_and(|(x, y)| self.panel.export_hit(x, y))
     }
 
     /// A slice of reading a dropped tune, if one is being read. The footer says how far
@@ -480,7 +672,15 @@ impl Ui {
         let Some((name, job, _)) = self.job.as_mut() else {
             return;
         };
-        let progress = job.step();
+        let progress = match attempt(|| job.step()) {
+            Ok(progress) => progress,
+            Err(error) => {
+                self.job = None;
+                self.reading_song = None;
+                self.say(error);
+                return;
+            }
+        };
         if progress < 1.0 {
             let text = format!("{}% READING {name}", (progress.max(0.0) * 100.0) as u32);
             self.say(text);
@@ -490,7 +690,7 @@ impl Ui {
             return;
         };
         self.reading_song = None;
-        match job.finish() {
+        match attempt(|| job.finish()).and_then(|finished| finished) {
             Ok(tune) if tune.patches.is_empty() => self.say("NO INSTRUMENT FOUND".to_string()),
             Ok(tune) => {
                 let count = tune.patches.len();
@@ -518,10 +718,11 @@ impl Ui {
     }
 
     /// Draws the window into `target`, `0x00RRGGBB` per pixel, row by row. Returns false
-    /// and draws nothing if `target` is smaller than the window.
+    /// and draws nothing if `target` is smaller than the window, or the window has no area.
     pub fn draw(&mut self, target: &mut [u32]) -> bool {
         let (width, height) = (self.width as usize, self.height as usize);
-        if target.len() < width * height {
+        // A window without an area has nothing to draw, and the panel is never below 1x1.
+        if width == 0 || height == 0 || target.len() < width * height {
             return false;
         }
         let scale = scale(self.width, self.height);
@@ -534,8 +735,15 @@ impl Ui {
             self.scratch = vec![0; pw * ph];
             self.panel.draw_static(&mut Canvas::new(&mut self.backdrop, pw, ph, scale));
         }
-        self.scratch.copy_from_slice(&self.backdrop);
+        // The side that shows: past the middle of a turn it is the one turned to.
+        let gone = 1.0 - self.turning as f32 / TURN_MS as f32;
+        let turned = gone * gone * (3.0 - 2.0 * gone);
+        let back = self.back == (turned >= 0.5);
+        if !back {
+            self.scratch.copy_from_slice(&self.backdrop);
+        }
         let active = self.drag.as_ref().map(|d| d.control).or(self.hover);
+        let count = self.chips_playing();
         let shared = &self.shared;
         let value = |param: usize| shared.value(param);
         let patch = self.panel.current_patch(shared.patch(), &value);
@@ -545,39 +753,66 @@ impl Ui {
         let label = if self.tune.is_none() { shared.label() } else { String::new() };
         let kept = label.split_once('\n').filter(|(name, _)| !name.is_empty());
         let patch = if kept.is_some() { usize::MAX } else { patch };
-        if let Some((name, title)) = kept {
-            self.panel.draw_patch_name(&mut canvas, name);
+        if let (Some((_, title)), false) = (kept, back) {
             self.panel.draw_tune(&mut canvas, title, true);
         }
-        self.panel.draw_dynamic(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base), program.in_use().is_some());
-        let can_play = self.panel.params.play_tune.is_some() && self.monitor.is_some() && self.tune.is_some() && shared.source().is_some();
-        if let Some(title) = &self.tune {
-            // Cut where the export's length is, if it is there.
-            let exports = self.panel.params.export_tune.is_some() && shared.source().is_some_and(|source| source.path.is_some());
-            let shown: String = title.chars().take(if exports { self.panel.title_room() } else { usize::MAX }).collect();
-            self.panel.draw_tune(&mut canvas, &shown, !can_play);
+        if back {
+            let map = &self.panel.params.map;
+            let model = self.preview.as_ref().map_or_else(|| (self.panel.params.display)(map.model, value(map.model)), |job| job.model().to_string());
+            let inside = Inside {
+                index: self.inside,
+                count,
+                model: &model,
+                tune: self.preview.as_ref().map(|_| self.tune.as_deref().unwrap_or("A TUNE")),
+                levels: self.preview.is_none() || self.preview_chip.1,
+                chip: &self.chip,
+                marks: &self.marks,
+                flow: self.flow / FLOW_MS,
+                over: self.over_chip,
+            };
+            self.panel.draw_back(&mut canvas, &inside, self.frame.as_ref());
+            self.panel.draw_foot(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base));
+        } else {
+            self.panel.draw_dynamic(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base), program.in_use().is_some());
+            let can_play = self.panel.params.play_tune.is_some() && self.monitor.is_some() && self.tune.is_some() && shared.source().is_some();
+            if let Some(title) = &self.tune {
+                // Cut where the export's length is, if it is there.
+                let exports = self.panel.params.export_tune.is_some() && shared.source().is_some_and(|source| source.path.is_some());
+                let shown: String = title.chars().take(if exports { self.panel.title_room() } else { usize::MAX }).collect();
+                self.panel.draw_tune(&mut canvas, &shown, !can_play);
+            }
+            if can_play {
+                self.panel.draw_play(&mut canvas, self.preview.is_some(), self.over_play);
+            }
+            if program.held.is_some() {
+                self.panel.draw_program(&mut canvas, program.on, self.over_program);
+            }
+            let source = shared.source();
+            if self.panel.params.export_tune.is_some() && source.as_ref().is_some_and(|source| source.path.is_some()) {
+                self.panel.draw_export(&mut canvas, self.export.is_some(), self.over_export);
+                self.panel.draw_length(&mut canvas, crate::panel::EXPORT_MINUTES[self.export_length % crate::panel::EXPORT_MINUTES.len()], self.over_length);
+            }
+            if self.song.1 > 1 && self.tune.is_some() && source.is_some() {
+                self.panel.draw_song(&mut canvas, self.reading_song.unwrap_or(self.song.0), self.over_song);
+            }
+            if self.tune.is_some() || program.held.is_some() || kept.is_some() {
+                self.panel.draw_tune_notice(&mut canvas);
+            }
         }
-        if can_play {
-            self.panel.draw_play(&mut canvas, self.preview.is_some(), self.over_play);
+        if let Some((name, _)) = kept {
+            self.panel.draw_patch_name(&mut canvas, name);
         }
-        if program.held.is_some() {
-            self.panel.draw_program(&mut canvas, program.on, self.over_program);
-        }
-        let source = shared.source();
-        if self.panel.params.export_tune.is_some() && source.as_ref().is_some_and(|source| source.path.is_some()) {
-            self.panel.draw_export(&mut canvas, self.export.is_some(), self.over_export);
-            self.panel.draw_length(&mut canvas, crate::panel::EXPORT_MINUTES[self.export_length % crate::panel::EXPORT_MINUTES.len()], self.over_length);
-        }
-        if self.song.1 > 1 && self.tune.is_some() && source.is_some() {
-            self.panel.draw_song(&mut canvas, self.reading_song.unwrap_or(self.song.0), self.over_song);
-        }
-        if self.tune.is_some() || program.held.is_some() || kept.is_some() {
-            self.panel.draw_tune_notice(&mut canvas);
-        }
-        if let (Some(message), None) = (&self.message, active) {
+        if self.over_logo {
+            self.panel.draw_logo_mark(&mut canvas);
+            self.panel.draw_message(&mut canvas, if back { "BACK TO THE CONTROLS" } else { "LOOK INSIDE THE CHIP" });
+        } else if let (Some(message), None) = (&self.message, active) {
             self.panel.draw_message(&mut canvas, message);
         }
 
+        if self.turning > 0 {
+            let flat = self.scratch.clone();
+            turn(&mut self.scratch, &flat, pw, ph, turned);
+        }
         target[..width * height].fill(BG);
         for (row, line) in self.scratch.chunks_exact(pw).enumerate() {
             let at = (top + row) * width + left;
@@ -586,15 +821,23 @@ impl Ui {
         true
     }
 
-    /// The pointer moved to a position in device pixels. `fine` is the Shift key.
-    pub fn pointer_moved(&mut self, x: f64, y: f64, fine: bool) {
-        let previous = self.pointer;
-        self.pointer = (x, y);
+    /// Which of the things that are no [Control](crate::panel::Control) the pointer is on.
+    fn look_under(&mut self) {
         self.over_program = self.on_program_switch();
         self.over_export = self.on_export_button();
         self.over_song = self.on_song_arrow();
         self.over_play = self.on_play_button();
         self.over_length = self.on_length_button();
+        self.over_logo = self.on_logo();
+        self.over_chip = self.on_chooser();
+    }
+
+    /// The pointer moved to a position in device pixels. `fine` is the Shift key.
+    pub fn pointer_moved(&mut self, x: f64, y: f64, fine: bool) {
+        let previous = self.pointer;
+        self.pointer = (x, y);
+        self.pointer_in = true;
+        self.look_under();
         match self.drag.as_ref().map(|drag| (drag.control, drag.value)) {
             Some((control, from)) => {
                 let moved = (previous.1 - y) / factor(self.width, self.height) / self.drag_range(control);
@@ -698,7 +941,8 @@ impl Ui {
         // Only a tune has subsongs and can be exported, not a patch bank.
         let is_tune = bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID");
         let source = is_tune.then(|| Arc::new(crate::TuneFile { path: path.map(std::path::Path::to_path_buf), bytes: bytes.to_vec() }));
-        self.job = Some((name.clone(), load(bytes, 0)?, source));
+        let job = attempt(|| load(bytes, 0)).and_then(|started| started)?;
+        self.job = Some((name.clone(), job, source));
         self.reading_song = None;
         self.song_wait = 0;
         self.stop_preview();
@@ -713,11 +957,14 @@ impl Ui {
     }
 
     pub fn pointer_left(&mut self) {
+        self.pointer_in = false;
         self.over_program = false;
         self.over_export = false;
         self.over_song = None;
         self.over_play = false;
         self.over_length = false;
+        self.over_logo = false;
+        self.over_chip = None;
         self.hover = None;
     }
 
@@ -810,6 +1057,14 @@ impl Ui {
         mix(self.shared.label().bytes().fold(7u64, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as u64)));
         mix((self.song.0 as u64) << 32 | (self.song.1 as u64) << 2 | self.over_song.map_or(0, |step| if step < 0 { 1 } else { 2 }));
         mix(self.can_step_song() as u64 | (self.can_play() as u64) << 1 | (self.over_play as u64) << 2 | (self.preview.is_some() as u64) << 3 | (self.over_length as u64) << 4 | (self.export_length as u64) << 5);
+        mix(self.back as u64 | (self.over_logo as u64) << 1 | (self.inside as u64) << 2 | self.over_chip.map_or(0, |chip| chip as u64 + 1) << 4 | (self.turning as u64) << 8);
+        if self.back || self.turning > 0 {
+            for byte in self.chip.registers.iter().chain(&self.chip.envelopes) {
+                mix(*byte as u64);
+            }
+            mix(self.marks.iter().fold(0, |sum, mark| sum << 1 | (*mark > 0) as u64));
+            mix((self.flow / FLOW_MS) as u64);
+        }
         if let Some(frame) = &self.frame {
             for (low, high) in frame.scope {
                 mix((low as u8 as u64) << 8 | high as u8 as u64);
@@ -825,19 +1080,23 @@ impl Ui {
     /// Whether the pointer is on the program switch, which is there only while the sound
     /// in hand has a program.
     fn on_program_switch(&self) -> bool {
-        self.shared.program().held.is_some() && self.logical().is_some_and(|(x, y)| self.panel.program_hit(x, y))
+        self.shared.program().held.is_some() && self.front().is_some_and(|(x, y)| self.panel.program_hit(x, y))
     }
 
     fn hit(&self) -> Option<usize> {
-        let (x, y) = self.logical()?;
-        self.panel.hit(x, y)
+        let (x, y) = self.logical().filter(|_| self.turning == 0)?;
+        if self.back {
+            self.panel.back_hit(x, y)
+        } else {
+            self.panel.hit(x, y)
+        }
     }
 
     /// The pointer position in the panel's logical pixels, if it is over the panel.
     fn logical(&self) -> Option<(i32, i32)> {
         let scale = scale(self.width, self.height);
         let (pw, ph, left, top) = placement(self.width, self.height);
-        let (x, y) = (self.pointer.0 as i32 - left as i32, self.pointer.1 as i32 - top as i32);
+        let (x, y) = ((self.pointer.0 as i32).saturating_sub(left as i32), (self.pointer.1 as i32).saturating_sub(top as i32));
         if x < 0 || y < 0 || x >= pw as i32 || y >= ph as i32 {
             return None;
         }
@@ -966,6 +1225,24 @@ impl Ui {
             self.revision += 1;
         }
         self.end_drag();
+        if self.turning > 0 {
+            self.last_press = None;
+            return;
+        }
+        if self.on_logo() {
+            self.back = !self.back;
+            self.turning = TURN_MS;
+            self.look_at();
+            self.hover = None;
+            self.last_press = None;
+            return;
+        }
+        if let Some(chip) = self.on_chooser() {
+            self.inside = chip;
+            self.look_at();
+            self.last_press = None;
+            return;
+        }
         if self.on_program_switch() {
             // Between the patch's program and its knobs alone. The program stays in hand.
             let mut choice = self.shared.program();

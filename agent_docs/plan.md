@@ -110,9 +110,9 @@ Use the UNDEAD SID concept as a single panel: 3:2 as first planned, 480x422 sinc
 - Test: it cannot be compiled or heard on Linux. Add a step to `.github/workflows/macos.yml` that builds `sid-standalone` for both targets, as the compile check (today the workflow builds `sid-vst3` only, through `scripts/package-macos.sh`). Then the user runs `cargo run --release -p sid-standalone` on a Mac and listens. Expect a round or two of fixes after the first run.
 - Windows stays without sound from the standalone. `--export` needs no audio and should work on both; nobody has tried it there.
 
-**Ring modulation, hard sync and a pitch sweep (user, 2026-12-15): built, not released.** Two switches per voice and two bars. The rule and the instrument half are `undead-sid`'s (`agent_docs/architecture-instrument.md` there): a voice with RING or SYNC on is a carrier, and the voice before it on the chip (1 from 3, 2 from 1, 3 from 2) is its source, which follows the carrier's note with its own TUNE, is never gated and takes no notes. SWEEP moves the carrier's pitch alone, once per note. A register program ignores all of it.
+**Ring modulation, hard sync and a pitch sweep (user, 2026-12-15): new in v2026.12.1.** Two switches per voice and two bars. The rule and the instrument half are `undead-sid`'s (`agent_docs/architecture-instrument.md` there): a voice with RING or SYNC on is a carrier, and the voice before it on the chip (1 from 3, 2 from 1, 3 from 2) is its source, which follows the carrier's note with its own TUNE, is never gated and takes no notes. SWEEP moves the carrier's pitch alone, once per note. A register program ignores all of it.
 
-- Parameters: `V_RING` and `V_SYNC` (IDs 108, 109, 208, ...), `PITCH_SWEEP` 37 (-24 to 24 semitones, 0 off), `PITCH_SWEEP_TIME` 38 (16 steps, 20 ms to 3 s). All off by default, so projects saved before load with them off. The IDs freeze with the next release.
+- Parameters: `V_RING` and `V_SYNC` (IDs 108, 109, 208, ...), `PITCH_SWEEP` 37 (-24 to 24 semitones, 0 off), `PITCH_SWEEP_TIME` 38 (16 steps, 20 ms to 3 s). All off by default, so projects saved before load with them off. The IDs are frozen since v2026.12.1.
 - `chips.rs` asks `Instrument::takes_notes`: a source holds no note, so "holds none" alone made every chip look free for ever.
 - The processor and `Player` bring the instrument up to the settings before a note, not only before sound. A patch change and a note on the same sample could otherwise give the note to a voice the patch makes a source, and lose it.
 - Panel: RING and SYNC beside FILTER; SWEEP (filled from its middle) and TIME as bars under MOD, where the row had room. RING is dim off triangle, a source's controls are dim except TUNE, the bars are dim with no carrier.
@@ -121,7 +121,7 @@ Use the UNDEAD SID concept as a single panel: 3:2 as first planned, 480x422 sinc
 - Every patch sets 44 parameters, the new ones too, so stepping on from a ring patch turns ring off.
 - Left out: a looping sweep, a source that stays audible, and the source rule for register programs (it would change how saved projects play; the user decides).
 
-**Tight timing (user, 2026-12-15): built, not released.** A user reported that a clip of 16ths "shuffles". Cause and cure are `undead-sid`'s (`agent_docs/architecture-instrument.md` there, `Instrument::set_tight`): the envelope's rate counter is not reset by the gate, so most notes on a voice that still sounds started 33 ms late and a few on time. With the switch on the note's writes wait for the counter: 12 ms at most, about 1 ms for releases up to 12, and no latency to report.
+**Tight timing (user, 2026-12-15): new in v2026.12.1.** A user reported that a clip of 16ths "shuffles". Cause and cure are `undead-sid`'s (`agent_docs/architecture-instrument.md` there, `Instrument::set_tight`): the envelope's rate counter is not reset by the gate, so most notes on a voice that still sounds started 33 ms late and a few on time. With the switch on the note's writes wait for the counter: 12 ms at most, about 1 ms for releases up to 12, and no latency to report.
 
 - Parameter `TIGHT` (ID 25, "Tight Timing"), a switch beside LEGATO in the footer. How notes are played, so a patch leaves it alone.
 - On for a new instance. Always off for a saved state that does not have it (`state::decode`), so a project from before plays as it did. The one parameter whose absence does not mean its default.
@@ -142,42 +142,27 @@ Use the UNDEAD SID concept as a single panel: 3:2 as first planned, 480x422 sinc
 
 **Scope for later.** Defer a full preset browser, tune import, additional plugin formats and multi-chip layering. Keep the first preset selector limited to bundled patches, including Night Drive.
 
-**The back of the panel (idea and go-ahead for a plan: user, 2026-12-15): planned, not built.** Clicking the logo turns the panel over and shows the chip at work; clicking again turns it back. Notes and the computer keyboard keep playing. Its use is to show what the front cannot: the registers as they are written, above all with PROGRAM on, where the knobs are dimmed and nothing shows the tune's steps. After the next release, not in it.
+**The back of the panel (idea and go-ahead: user, 2026-12-15): built, not released, not tried in a host.** Clicking the logo turns the panel over and shows the chip at work; clicking again turns it back. Notes, the keys and the patch arrows work on both sides. Its use is to show what the front cannot: the registers as they are written, above all with PROGRAM on, where the knobs are dimmed and nothing shows the tune's steps.
 
-What the back shows, as a drawing of an opened chip:
-
-| Block     | Content                                                                                  |
-|-----------|------------------------------------------------------------------------------------------|
-| Voices    | waveform, pitch, pulse width, gate and envelope of each; a lit line for RING and SYNC    |
-| Filter    | which voices go through it, its outputs, cutoff and resonance                            |
-| Registers | the 25 writable ones in hex, marked for a moment when they change                        |
-| Output    | the scope the front has                                                                  |
-| Chips     | one at a time, chosen with X1 to X4, which on the back choose the view and not the count |
-
-What is there and what is missing (read in the code, 2026-12-15):
-
-- `Monitor` carries output samples, three envelopes and the held notes. It needs the registers and envelopes of every chip, as more atomics.
-- `sid-instrument` has `envelope`, `held_note` and `takes_notes`, but no public way to read the registers. Needs from `undead-sid`: `Instrument::registers(&self) -> [u8; 25]`, the values last written, without allocating. `SidRunner::snapshot` returns a `Vec`, so it is no use on the audio thread.
-- The waveforms are drawn from the registers. The oscillators' real phase is not needed and not asked for.
-- The web page gets its monitor data in a worklet message, which needs the registers too. Bump the page's version with it.
+- Drawing: `crates/sid-editor/src/panel/back.rs`. Everything on it comes from the 25 registers and three envelope levels of one chip (`Monitor::chip`), except the output scope, which is all chips together. The waveforms and the filter curve are simple drawings, not the chip's output.
+- Way there: `Instrument::registers` (`undead-sid` `aec5f51`), `Chips::registers`, `Player::registers`, `Monitor::push_chips`; on the page `synth_chips` in the worklet's message and `ui_chips`.
+- While PLAY plays a tune the back shows the tune's chip (user, 2026-12-15): `PreviewJob::registers`, looked at every 512 samples as the editor renders ahead, kept with their place in the tune and shown when that place is heard (`Ui::hear_preview`; the page reports what its audio thread still holds with `ui_preview_held`). Notes played on top are not on it, and CHIP is dimmed. The levels are `TuneStream::envelopes` (`undead-sid` `f2f0229`). A job without them (`PreviewJob::envelopes` gives None) leaves the bars empty and counts an open gate as full level.
+- CHIP 1 to 4 on the back choose the view. They are not the front's X1 to X4, which choose the count.
+- The turn takes 420 ms by the clock (`Ui::tick_at`), whatever the screen's rate, and costs 6 ms a frame at 1920x1688 (measured on the user's Linux machine, 2026-12-15).
+- With the pointer on the logo the footer says what a click does.
+- The picture on the main page and the reference page is the back while PLAY plays Clean Room (user, 2026-12-15), from `scripts/build-shots.sh`.
 
 Rules:
 
-- Never let the view change the sound: the audio thread stores the values whether or not anyone looks, as it does for the scope.
-- The turn is drawn in our own pixel buffer, by squeezing and slanting columns, in under half a second. No 3D library, no CSS transform, so all three programs look the same.
-- The layout is our own drawing. Never trace or copy a die photo.
-- The side shown is not a parameter and is not saved. A window opens on the front.
-- A drag ends before the turn starts, and controls take no clicks until it is over.
+- Never let the view change the sound: the audio thread stores the values whether or not anyone looks. Reading the registers leaves the sound bit for bit the same (three patches, 2026-12-15).
+- Never use a 3D library or a CSS transform for the turn: it is drawn in our own pixel buffer, so all three programs look the same.
+- Never trace or copy a die photo. The layout is our own drawing.
+- Never save the side shown. A window opens on the front.
+- Always end a drag before the turn starts. Controls take no clicks until it is over.
 
-Steps:
+Limits: only the last write of a render block is seen, so a gate that goes off and on within one block does not show; while a retriggered note is held back, its envelope registers can differ from the knobs for up to 12 ms; after a change of chip model all registers read 0 until the next block.
 
-1. `undead-sid`: `Instrument::registers`. A handover for that repository.
-2. Registers and envelopes through `Chips`, `Player`, `Monitor` and the page's worklet.
-3. The turn and a back with registers and voices.
-4. The filter, the output and the signals moving between the blocks.
-5. A section in `docs/reference.html` with a picture from `scripts/build-shots.sh`.
-
-Passes when a render with the back open is sample for sample the one with it closed, and the turn runs smoothly in REAPER on Linux, in Live on macOS and in the browser. Open questions: whether anyone finds the logo without a hint (a line in the footer when the pointer is over it, inferred to be enough), and whether the back should also say which instrument of a tune is playing.
+Left: the turn and the back in REAPER on Linux and in Live on macOS (user). With the release, take the sentence about v2026.12.1 out of "Inside the chip" in `docs/reference.html` and `docs/index.html`. Open: whether the back should name the instrument of a tune that is playing.
 
 ## Milestones
 
@@ -312,11 +297,11 @@ If ordinary approval consistently fails, label the build experimental and priori
   - Since 2026-12-14 it needs `undead-sid` at `f565fc3` or later: `PitchProgram::Table` and `Program::speed` in `sid-instrument`, `Song` and the MIDI writer in `sid-player`. The stored program is format 2 since then (304 bytes, with speed and pitch table); format 1 still loads.
   - Since the evening of 2026-12-14 the stored program is format 3: the same 304 bytes with `gate_ticks` and `cut`, which `undead-sid` added so that a tune's drums and note ends come out as the tune had them. Formats 1 and 2 still load. Exports of several tunes made with it from the panel in REAPER play right in REAPER and Live (user, 2026-12-14: "works fine").
   - Tests: 61 passed on 2026-12-15 11:15 (2026.12.1) and 10:53 (`sid-draw` 8, `sid-params` 47, `sid-vst3` 6), 60 at 10:29, 59 at 09:46. 57 on 2026-12-14 21:19 and 20:51 (workspace: `sid-draw` 8, `sid-params` 43, `sid-vst3` 6), the two new ones the packer's. 55 at 20:35 and 19:41. 43 at 12:24; 35 after program format 2 that morning.
-- **v2026.12.1 prepared (user, 2026-12-15), not tagged.** Everything marked "After v0.1.0" or "built, not released" here, and the name and title of a tune's instrument saved with PROGRAM off. Its notes are `.github/release-notes/v2026.12.1.md`. Publishing it freezes parameter IDs 25, 37, 38 and the voices' 8 and 9. To test from the draft's archives first: a v0.1.0 project on Linux (TIGHT off, same sound except programs' drums), ring, sync, sweep, TIGHT and a packed Live set on macOS.
+- **v2026.12.1 is published** (user, 2026-12-15, a pre-release): <https://github.com/wistrand/undead-sid-synth/releases/tag/v2026.12.1>, built in 1 min 28 s from this repository at `719f645` and `undead-sid` at `0e6f2e9`. Everything marked "new in v2026.12.1" here, and the name and title of a tune's instrument saved with PROGRAM off. From this release on parameter IDs 25, 37, 38 and the voices' offsets 8 and 9 are frozen too. Archives: Linux 827 kB, macOS universal 1,113 kB, Windows 567 kB; downloaded and their checksums match. Works in REAPER on Linux (the build installed here, 2026-12-15 11:14) and in Ableton Live on macOS (user: "tested on mac", with no detail on what was tried, so a packed Live set opened there is not confirmed). Windows has still not been run in a host. The published notes name macOS as tested; the file in `.github/release-notes/` was corrected after the tag.
 - **Reference page (user, 2026-12-15): built.** `docs/reference.html` explains every control with a marked picture of the panel, drawn examples and one table per part, and the main page is shorter for it. A test checks its tables and the counts. The pictures come from `scripts/build-shots.sh`. Seen in headless Chrome, desktop and phone width.
-- **After v0.1.0, not released (2026-12-14): the page's demo.** `clean_room.sid` in four forms as a chart after the editor, with the export's notes played by the plugin's instruments (`--replay`) as the new part. `docs/demo/` is the one exception to the rule against bundling tune-derived files. In [plan-song-export.md](plan-song-export.md).
-- **After v0.1.0, not released (2026-12-14): exports of 1, 3 or 5 minutes, a packed Live set, no stall at the end of an export.** In [plan-song-export.md](plan-song-export.md). The build of 2026-12-14 20:56 with these works in REAPER on Linux (user: "works", with no detail on what was tried).
-- **After v0.1.0, not released (2026-12-14): a subsong stepper, a PLAY button and a label in the saved state.** The stepper reads another subsong of a dropped file; PLAY plays the tune itself so the user hears which one it is; the label (`NAME` section) lets a reloaded project say whose sound it holds. They work in REAPER on Linux (user). Detail in [plan-song-export.md](plan-song-export.md), "Export from the panel", and [architecture-tune-patches.md](architecture-tune-patches.md). A release with them needs a new version in `Cargo.toml` and its tag.
+- **New in v2026.12.1 (2026-12-14): the page's demo.** `clean_room.sid` in four forms as a chart after the editor, with the export's notes played by the plugin's instruments (`--replay`) as the new part. `docs/demo/` is the one exception to the rule against bundling tune-derived files. In [plan-song-export.md](plan-song-export.md).
+- **New in v2026.12.1 (2026-12-14): exports of 1, 3 or 5 minutes, a packed Live set, no stall at the end of an export.** In [plan-song-export.md](plan-song-export.md). The build of 2026-12-14 20:56 with these works in REAPER on Linux (user: "works", with no detail on what was tried).
+- **New in v2026.12.1 (2026-12-14): a subsong stepper, a PLAY button and a label in the saved state.** The stepper reads another subsong of a dropped file; PLAY plays the tune itself so the user hears which one it is; the label (`NAME` section) lets a reloaded project say whose sound it holds. They work in REAPER on Linux (user). Detail in [plan-song-export.md](plan-song-export.md), "Export from the panel", and [architecture-tune-patches.md](architecture-tune-patches.md).
 - **Export from the panel and as a Live set (2026-12-14).** An EXPORT button on the panel writes a dropped tune's archive to `UndeadSID` in the user's documents; the archive can hold an Ableton Live set beside the REAPER project. Both are in [plan-song-export.md](plan-song-export.md).
   - Record of the first spike (2026-12-13): extraction and playback already existed in `sid-player`; `PatchSynth::frame` allocates and starts notes on a 20 ms grid, so the plugin plays programs through `sid-instrument` instead. The first distance figures (knobs 16 to 30 dB off for arpeggios, noise and swept basses) compared raw chip output against the instrument's output stage, without aligning the starts and over the silent tail; the figures in the architecture doc replace them. Extraction of a one-minute tune takes about 1.2 s native and 1.6 s in wasm. The page's wasm grew from 148 kB to about 300 kB. baseview sets `WM_NAME` and not `_NET_WM_NAME`, so the standalone window shows no title on GNOME Wayland (inferred from `xprop`).
 - **Legato (2026-12-14): a parameter and a switch in the panel's footer.** ID 22, a toggle, off by default: a note played while exactly one other is held moves that voice to the new pitch with no new attack (`sid_instrument::Instrument::note_on_tied`, through `sid_params::player::note_on`). Made for the tied notes of an exported tune; the reasons are in [plan-song-export.md](plan-song-export.md), "Tied notes". 41 parameters now. Not tried in a host. Tests: workspace run of 2026-12-14 12:34 against `undead-sid` `f565fc3`, 43 passed. `docs/screenshot.png` predates the switch and has to be retaken from the running program.

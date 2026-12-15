@@ -335,6 +335,15 @@ pub struct TuneFile {
 pub trait PreviewJob: Send {
     /// The next samples. Never called on an audio thread. An error ends the playing.
     fn render(&mut self, out: &mut [f32]) -> Result<(), String>;
+    /// The tune's chip at the end of the last render, for the back of the panel: its
+    /// registers as last written.
+    fn registers(&self) -> [u8; 25];
+    /// Its envelope levels then, if the job knows them.
+    fn envelopes(&self) -> Option<[u8; 3]> {
+        None
+    }
+    /// The chip model it plays on, as the panel writes it.
+    fn model(&self) -> &'static str;
 }
 
 /// Exporting a tune takes some seconds, so it is done a slice at a time as reading is.

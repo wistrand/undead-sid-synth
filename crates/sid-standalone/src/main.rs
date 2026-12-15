@@ -69,6 +69,7 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
             *sample = (l + r) * 0.5;
         }
         monitor.push(&mean, player.envelopes(), player.notes());
+        monitor.push_chips(&player.registers().map(|(registers, envelopes)| sid_editor::monitor::Chip { registers, envelopes }));
         for (chunk, (l, r)) in bytes.chunks_exact_mut(8).zip(left.iter().zip(&right)) {
             chunk[..4].copy_from_slice(&l.to_le_bytes());
             chunk[4..].copy_from_slice(&r.to_le_bytes());
