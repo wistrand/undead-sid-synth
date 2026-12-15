@@ -86,15 +86,21 @@ Append traps as they are diagnosed.
 - **Never end a drag on focus loss while the mouse button is down.** Inside a host the
   click that starts the drag can also move keyboard focus, and `baseview` reports every
   X11 focus-out. Inferred from knobs failing to follow in REAPER only.
-- **Always retake `docs/screenshot.png` from the running program, never from the
-  `render_panel` example** (its values and monitor are made up):
-  `undead-sid --silent --title UndeadSID-shot --patch 1 --hold 48,55,63`, then
-  `magick import -window UndeadSID-shot docs/screenshot.png`. The title matters: with the
-  default one, `import` can capture another UndeadSID window that is open.
+- **Always retake the page's panel pictures with `scripts/build-shots.sh`**, never from the
+  `render_panel` example (its values and monitor are made up). It writes
+  `docs/screenshot.png`, `docs/panel-ring.png` and `docs/panel-tune.png`. The boxes over them
+  in `docs/reference.html` are SVG in the panel's own coordinates: move them by hand when a
+  control moves.
+- **`docs/reference.html` is written by hand.** A test in `sid_params::params` fails when a
+  parameter's name, range or default is missing there, or the setting or patch count is wrong there, on the main page or in the
+  README.
+  It does not check the descriptions or the drawings.
+- The site is called "UndeadSID Synth" in its header, titles and link previews, since the chip model's
+  site is called "undead-sid" (user, 2026-12-15). The plugin itself is still "UndeadSID".
 - **`docs/style.css` copies the color variables of `undead-sid/docs/style.css`.** Change
   them there first and keep the two in step.
 - `docs/undead_sid.wasm` is committed and is not rebuilt by anything. Always run `scripts/build-web.sh` after changing the panel, the parameters, the patches or the pinned chip, or the page plays an older instrument than the plugin.
-- Never change a `ui_*` or `synth_*` export of `sid-web` without changing `docs/player.js` and `docs/player-worklet.js` in the same edit, and bump `VERSION` in `player.js` and the `?v=` strings in `index.html`, or browsers pair a cached script with a new module.
+- Never change a `ui_*` or `synth_*` export of `sid-web` without changing `docs/player.js` and `docs/player-worklet.js` in the same edit, and bump `VERSION` in `player.js` and the `?v=` strings in `index.html` and `reference.html`, or browsers pair a cached script with a new module.
 - The wasm module also exports `sid-core`'s `ev_*` functions, because they are `#[no_mangle]` in the chip crate. The page ignores them.
 - Headless Chrome with `--virtual-time-budget` never resolves `audioWorklet.addModule`. Test the worklet in real time (an `OfflineAudioContext` works).
 - Never put a window type into `sid-editor/src/ui.rs` or `panel.rs`: they must build for wasm32 without the `window` feature.
@@ -109,13 +115,16 @@ Append traps as they are diagnosed.
 - Never run `sid_player::stream::TuneStream` (or any tune code) on an audio thread: it allocates. The PLAY button's sound is rendered by the editor's tick and crosses in the monitor's ring.
 - A new `sid_instrument::Program` field is not saved until `sid_params::program` stores it: add it to `encode` and `decode` under a new format number, keep the older formats reading, and move the "not known yet" format in the `state.rs` test up by one.
 - Never call `Instrument::note_on` directly for a played note: `sid_params::player::note_on` (which is `Chips::note_on`) is the one place that knows the chip count and the Legato parameter, and the processor, the standalone and the page must agree on it.
-- A parameter that says how notes are played rather than how they sound (bend range, legato) or how the instance is set up (chip count, spread) belongs in `tune::NOT_IN_A_PATCH`, or choosing a tune patch resets it.
+- A parameter that says how notes are played rather than how they sound (bend range, legato, tight timing) or how the instance is set up (chip count, spread) belongs in `tune::NOT_IN_A_PATCH`, or choosing a tune patch resets it.
 - The export's REAPER project (`sid_params::reaper`) holds the plugin's class ID, REAPER's number for it and the saved state's layout a second time. Changing the plugin ID or what `getState` writes breaks it: the test `the_exports_state_is_this_one` in `state.rs` catches the state, nothing catches the ID. How REAPER wraps a VST3 state is copied from one saved project (REAPER 7.86, Linux), not from documentation.
 - A project saved with a tune patch's program on holds a few hundred bytes derived from that tune (state section `PROG`). Never commit or ship such a project, a preset made from one, or a test fixture cut from one.
 - `sid_editor::Kept` is what outlives the editor window: the program choice and the dropped tune's patch list. Anything the editor must still know after closing and reopening goes there, never in `Ui`.
 - `cargo build` does not compile examples. `crates/sid-editor/examples/render_panel.rs` builds its own `ParamMap`, so a new field there fails only under `cargo test` (seen 2026-12-14 with `legato`). After changing `ParamMap` or `EditorParams`, run `cargo test --release --workspace --no-run`.
 - Always clock every chip of the count in `sid_params::chips::Chips::render`, also the ones that hold no note. Skipping an idle chip would make its state depend on where a block ended, and the same events would no longer give the same audio at another buffer size. Four chips cost four times one (measured 2026-12-14 in the wasm under Deno: 26 ms and 99 ms per second of sound).
-- The chip count has to be in force before a note-on, since it decides which chip takes the note: `Player::set_keys` and the processor's `apply_keys` and `apply_event` call `Chips::set_count` first. The other settings wait for the next render.
+- All settings have to be in force before a note-on: the chip count decides which chip takes it, and ring or sync which voices can. `Player` and the processor call `settle` before a note as well as before a render. Without it a patch change and a note on the same sample can lose the note.
+- A voice that holds no note is not always free: a source of ring or sync never takes one. Ask `Instrument::takes_notes`.
+- The default of `TIGHT` is on, but a saved state without it means off (`state::decode`). A later parameter whose default changes how old projects play needs the same.
+- A factory patch sets every parameter that is part of a sound. Add a new one to `Factory::plain`, or stepping to the next patch leaves it as the last one had it.
 - `sid_editor::monitor::Frame::notes` has 12 entries (chip by chip, three voices each) and the page passes them as three words (`synth_notes(word)`, `ui_monitor`). `docs/player.js`, `docs/player-worklet.js` and the wasm must be of the same build: the cache version ties them.
 - A VST3 host gives view sizes in points on macOS and in device pixels on Windows and Linux. Always pass a host's size to `baseview` through `sid_editor::open::host_size`, never as `PhysicalSize` directly: as pixels on a Retina display the editor is half the size the host asked for and sits in the lower left (Ableton Live 12, 2026-12-14). What the window reports back (`WindowSize::physical`) is device pixels on every platform, and the panel works in those.
 - Ableton Live remembers a plugin that failed its scan and skips it on a plain rescan. After fixing whatever blocked it, rescan with Option held (macOS), or the plugin stays missing with no message.

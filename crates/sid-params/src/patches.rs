@@ -3,7 +3,7 @@
 //! A patch sets the three voice rows, the filter and the modulation. It leaves the chip
 //! model, the output level and the pitch-bend range alone, so stepping through patches
 //! never changes revision, loudness or how the wheel feels. Selecting one is nothing but
-//! 36 ordinary parameter edits: the host records and saves them like any others, and no
+//! 44 ordinary parameter edits: the host records and saves them like any others, and no
 //! patch number is stored anywhere.
 //!
 //! Never reorder or rename the entries of a published build without telling the user.
@@ -24,7 +24,21 @@ pub struct Factory {
     pub filter: [i32; 5],
     /// Vibrato rate, depth, delay; pulse sweep rate, depth; arpeggio, arpeggio speed.
     pub modulation: [i32; 7],
+    /// Per voice: ring modulation, hard sync. Either makes the voice before it on the chip
+    /// (3, 1, 2) a source, which plays no notes.
+    pub carriers: [[i32; 2]; 3],
+    /// Pitch sweep in semitones, and its time.
+    pub sweep: [i32; 2],
 }
+
+/// No ring, no sync, and no sweep: the parameter defaults.
+const ALONE: [[i32; 2]; 3] = [[0, 0]; 3];
+const NO_SWEEP: [i32; 2] = [0, 10];
+/// Voice 1 listens to voice 3 by ring modulation or by sync, and voice 3 to voice 2. That
+/// leaves one voice to play, so every key sounds the same: one note per chip. Tune 2 and 3
+/// alike and the sync between them changes nothing.
+const RING_ON_1: [[i32; 2]; 3] = [[1, 0], [0, 0], [0, 1]];
+const SYNC_ON_1: [[i32; 2]; 3] = [[0, 1], [0, 0], [0, 1]];
 
 /// No modulation: the parameter defaults.
 const STILL: [i32; 7] = [0, 0, 0, 0, 0, 0, 2];
@@ -42,7 +56,13 @@ const fn even(name: &'static str, voice: [i32; 7], filter: [i32; 5]) -> Factory 
 }
 
 const fn moving(name: &'static str, voice: [i32; 7], filter: [i32; 5], modulation: [i32; 7]) -> Factory {
-    Factory { name, voices: [voice, voice, voice], filter, modulation }
+    Factory { name, voices: [voice, voice, voice], filter, modulation, carriers: ALONE, sweep: NO_SWEEP }
+}
+
+/// One voice played through another: `voice` is heard, `source` is tuned semitones from it.
+const fn crossed(name: &'static str, voice: [i32; 7], source: i32, filter: [i32; 5], modulation: [i32; 7], carriers: [[i32; 2]; 3], sweep: [i32; 2]) -> Factory {
+    let silent = [SAW, source, 2048, 1, 6, 10, 6];
+    Factory { name, voices: [voice, silent, silent], filter, modulation, carriers, sweep }
 }
 
 const OPEN: [i32; 5] = [1024, 0, 0, 0, 0];
@@ -63,6 +83,8 @@ pub const FACTORY: &[Factory] = &[
         voices: [[TRI, 0, 2048, 1, 7, 10, 7], [SAW, 0, 2048, 1, 7, 10, 7], [PULSE, 0, 1000, 1, 7, 10, 7]],
         filter: OPEN,
         modulation: STILL,
+        carriers: ALONE,
+        sweep: NO_SWEEP,
     },
     // Added with the modulation parameters. A slow pulse-width sweep, the SID lead sound.
     moving("SWEEP LEAD", [PULSE, 0, 2048, 0, 8, 11, 7], [1400, 4, 1, 0, 0], [6, 5, 4, 5, 10, 0, 2]),
@@ -92,7 +114,14 @@ pub const FACTORY: &[Factory] = &[
         voices: [[PULSE, 0, 1400, 1, 7, 10, 7], [SAW, 0, 2048, 1, 7, 10, 7], [PULSE, 12, 3000, 1, 7, 9, 7]],
         filter: [1100, 5, 1, 0, 0],
         modulation: [5, 4, 5, 4, 9, 0, 2],
+        carriers: ALONE,
+        sweep: NO_SWEEP,
     },
+    // Added with ring, sync and the pitch sweep. The sweep falls two octaves to the fifth.
+    crossed("SYNC LEAD", [SAW, 7, 2048, 0, 8, 11, 7], 0, [1500, 4, 1, 0, 0], [6, 4, 8, 0, 0, 0, 2], SYNC_ON_1, [24, 11]),
+    // An interval between the notes of the scale's own overtones: struck metal.
+    crossed("RING BELL", [TRI, 0, 2048, 0, 10, 0, 10], 18, OPEN, STILL, RING_ON_1, NO_SWEEP),
+    crossed("METAL DROP", [TRI, 0, 2048, 0, 9, 0, 9], 11, OPEN, STILL, RING_ON_1, [24, 9]),
 ];
 
 impl Factory {
@@ -112,12 +141,14 @@ impl Factory {
             let base = VOICE_BASE * (voice as u32 + 1);
             // Offsets 0..=6 are V_WAVE..=V_RELEASE, in the order of the array. Every
             // factory patch sends all three voices through the filter.
-            values.iter().enumerate().map(move |(offset, value)| (base + offset as u32, *value)).chain([(base + params::V_FILTER, 1)])
+            let [ring, sync] = self.carriers[voice];
+            values.iter().enumerate().map(move |(offset, value)| (base + offset as u32, *value)).chain([(base + params::V_FILTER, 1), (base + params::V_RING, ring), (base + params::V_SYNC, sync)])
         });
         filter
             .into_iter()
             .zip(self.filter)
             .chain(modulation.into_iter().zip(self.modulation))
+            .chain([(params::PITCH_SWEEP, self.sweep[0]), (params::PITCH_SWEEP_TIME, self.sweep[1])])
             .chain(voices)
             .filter_map(|(id, value)| Some((params::index_of(id)?, value)))
     }
@@ -128,14 +159,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_patch_sets_36_parameters_within_range() {
+    fn every_patch_sets_44_parameters_within_range() {
         for patch in FACTORY {
             let values: Vec<_> = patch.plain().collect();
-            assert_eq!(values.len(), 36, "{}", patch.name);
+            assert_eq!(values.len(), 44, "{}", patch.name);
             for (index, value) in values {
                 let def = params::def(index).unwrap();
                 assert!(value >= def.min && value <= def.max, "{} {}", patch.name, def.title);
             }
+        }
+    }
+
+    #[test]
+    fn every_patch_sounds() {
+        for patch in FACTORY {
+            let mut plain = params::default_plain();
+            patch.plain().for_each(|(index, value)| plain[index] = value);
+            let mut player = crate::player::Player::new(44_100);
+            player.set_plain(&plain);
+            player.note(60, true);
+            let mut out = vec![0.0f32; 22_050];
+            player.render(&mut out);
+            assert!(out.iter().any(|sample| sample.abs() > 0.02), "{}", patch.name);
         }
     }
 

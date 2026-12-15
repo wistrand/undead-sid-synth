@@ -70,8 +70,8 @@ impl Player {
 
     /// Plays what changed in the set of held keys, one bit per note. No allocation.
     pub fn set_keys(&mut self, keys: [u64; 2]) {
-        // The count decides where a note goes, so it is in force before the note.
-        self.chips.set_count(self.settings.chips);
+        // The count and the patch decide where a note goes: in force before the note.
+        self.settle();
         for (word, (now, seen)) in keys.iter().zip(self.keys_seen.iter_mut()).enumerate() {
             let mut changed = *now ^ *seen;
             while changed != 0 {
@@ -94,6 +94,7 @@ impl Player {
             self.chips.set_spread(self.settings.spread);
             self.chips.set_model(self.settings.model);
             self.chips.set_level(self.settings.level);
+            self.chips.set_tight(self.settings.tight);
             self.chips.set_patch(&self.settings.patch);
             self.chips.set_pitch_bend(self.settings.bend);
             self.dirty = false;
@@ -147,6 +148,38 @@ mod tests {
         let mut notes: Vec<u8> = player.notes().into_iter().filter(|note| *note != NO_NOTE).collect();
         notes.sort();
         notes
+    }
+
+    #[test]
+    fn sixteenths_start_on_time_when_tight() {
+        // A line of 16ths at 120 BPM, each half its length, all on one voice whose release
+        // is still running: the longest a note takes before its envelope rises.
+        let latest = |tight: i32| {
+            let mut plain = params::default_plain();
+            plain[params::index_of(params::TIGHT).unwrap()] = tight;
+            let mut player = Player::new(48_000);
+            player.set_plain(&plain);
+            let mut one = [0.0f32];
+            let mut latest = 0;
+            for n in 0..24u8 {
+                player.note(60 + n % 4, true);
+                let mut last = player.envelopes()[0];
+                let mut rise = None;
+                for at in 0..6_000 {
+                    if at == 3_000 {
+                        player.note(60 + n % 4, false);
+                    }
+                    player.render(&mut one);
+                    let level = player.envelopes()[0];
+                    rise = rise.or((level > last).then_some(at));
+                    last = level;
+                }
+                latest = latest.max(rise.expect("every note sounds"));
+            }
+            latest
+        };
+        assert!(latest(1) < 48, "under a millisecond: {} samples", latest(1));
+        assert!(latest(0) > 1_400, "the chip's own 33 ms: {} samples", latest(0));
     }
 
     #[test]

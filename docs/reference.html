@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UndeadSID Synth reference</title>
+<meta name="description" content="What every knob and switch of the UndeadSID plugin does, with pictures.">
+<meta name="theme-color" content="#0e0d1a">
+<meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://wistrand.github.io/undead-sid-synth/reference.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%23f0a04b'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%239a5a14' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="UndeadSID Synth">
+<meta property="og:title" content="UndeadSID Synth reference">
+<meta property="og:description" content="What every knob and switch of the UndeadSID plugin does, with pictures.">
+<meta property="og:url" content="https://wistrand.github.io/undead-sid-synth/reference.html">
+<meta property="og:image" content="https://wistrand.github.io/undead-sid-synth/screenshot.png">
+<meta property="og:image:width" content="960">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css?v=20261215b">
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <a class="brand" href="index.html"><img src="logo.svg" alt="" width="24" height="24">UndeadSID Synth</a>
+    <div class="links">
+      <a href="index.html#editor">Try it</a>
+      <a href="index.html#demo">Demo</a>
+      <a href="index.html#releases">Releases</a>
+      <a href="reference.html">Reference</a>
+      <a href="https://github.com/wistrand/undead-sid-synth">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+
+<section class="first">
+  <div class="container">
+    <h1>Reference</h1>
+    <p>
+      This page describes the controls on the UndeadSID panel. Click a numbered area to jump to
+      its section. All 52 settings can be automated from the DAW, where some of them have longer
+      names than on the panel, so the tables list both.
+    </p>
+    <div class="marked">
+      <img src="screenshot.png" width="960" height="844" alt="The UndeadSID panel with the patch Night Drive and three keys held.">
+      <svg class="marks" viewBox="0 0 480 422" role="img" aria-label="The panel with its eight parts numbered"><a href="#chip"><title>Chip and output</title><rect x="348" y="10" width="122" height="42" rx="3"/><rect x="353" y="396" width="35" height="20" rx="3"/><circle cx="353" cy="396" r="8"/><text x="353" y="399.6" text-anchor="middle">1</text><circle cx="348" cy="10" r="8"/><text x="348" y="13.6" text-anchor="middle">1</text></a><a href="#voice"><title>Voice</title><rect x="12" y="58" width="458" height="50" rx="3"/><circle cx="470" cy="58" r="8"/><text x="470" y="61.6" text-anchor="middle">2</text></a><a href="#ring"><title>Ring, sync and sweep</title><rect x="90" y="146" width="68" height="18" rx="3"/><rect x="9" y="303" width="37" height="36" rx="3"/><circle cx="9" cy="303" r="8"/><text x="9" y="306.6" text-anchor="middle">3</text><circle cx="158" cy="146" r="8"/><text x="158" y="149.6" text-anchor="middle">3</text></a><a href="#filter"><title>Filter</title><rect x="12" y="234" width="242" height="50" rx="3"/><circle cx="254" cy="234" r="8"/><text x="254" y="237.6" text-anchor="middle">4</text></a><a href="#modulation"><title>Modulation</title><rect x="49" y="293" width="362" height="51" rx="3"/><circle cx="411" cy="293" r="8"/><text x="411" y="296.6" text-anchor="middle">5</text></a><a href="#playing"><title>Playing</title><rect x="388" y="396" width="83" height="20" rx="3"/><rect x="416" y="293" width="42" height="51" rx="3"/><circle cx="458" cy="293" r="8"/><text x="458" y="296.6" text-anchor="middle">6</text><circle cx="471" cy="396" r="8"/><text x="471" y="399.6" text-anchor="middle">6</text></a><a href="#patches"><title>Patches</title><rect x="10" y="396" width="200" height="20" rx="3"/><circle cx="210" cy="396" r="8"/><text x="210" y="399.6" text-anchor="middle">7</text></a><a href="#tune"><title>A tune</title><rect x="262" y="234" width="208" height="50" rx="3" stroke-dasharray="4 3"/><text class="in" x="366" y="263" text-anchor="middle">a .sid tune</text><circle cx="470" cy="234" r="8"/><text x="470" y="237.6" text-anchor="middle">8</text></a></svg>
+    </div>
+    <ol class="legend">
+      <li><a href="#chip">Chip and output</a></li>
+      <li><a href="#voice">Voice</a></li>
+      <li><a href="#ring">Ring, sync and sweep</a></li>
+      <li><a href="#filter">Filter</a></li>
+      <li><a href="#modulation">Modulation</a></li>
+      <li><a href="#playing">Playing</a></li>
+      <li><a href="#patches">Patches</a></li>
+      <li><a href="#tune">A tune</a></li>
+    </ol>
+    <p>
+      Drag a knob up or down to change it, with <kbd>Shift</kbd> held for finer steps.
+      Double-click resets it to the default, and the current value is shown at the bottom of the
+      panel. Controls that have no effect with the current settings are dimmed. Area 8 stays empty
+      until you load a tune.
+    </p>
+  </div>
+</section>
+
+<section id="chip">
+  <div class="container">
+    <h2><span class="num">1</span>Chip and output</h2>
+    <p>
+      A SID chip has three voices and one filter. If you need more than three notes at once, you
+      can run up to four chips, all with the same settings.
+    </p>
+    <div class="figs">
+      <figure class="fig"><svg viewBox="0 0 200 58" role="img" aria-label="1 chip between left and right"><path class="g" d="M20 30L180 30"/><rect x="85" y="20" width="30" height="20" rx="3" class="chip"/><circle cx="91.5" cy="30" r="2.8" class="v1d"/><circle cx="100" cy="30" r="2.8" class="v2d"/><circle cx="108.5" cy="30" r="2.8" class="v3d"/><text x="4" y="34" class="t">L</text><text x="196" y="34" class="t" text-anchor="end">R</text></svg><figcaption><b>X1.</b> 3 voices.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 58" role="img" aria-label="2 chips between left and right"><path class="g" d="M20 30L180 30"/><rect x="19" y="20" width="30" height="20" rx="3" class="chip"/><circle cx="25.5" cy="30" r="2.8" class="v1d"/><circle cx="34" cy="30" r="2.8" class="v2d"/><circle cx="42.5" cy="30" r="2.8" class="v3d"/><rect x="151" y="20" width="30" height="20" rx="3" class="chip"/><circle cx="157.5" cy="30" r="2.8" class="v1d"/><circle cx="166" cy="30" r="2.8" class="v2d"/><circle cx="174.5" cy="30" r="2.8" class="v3d"/><text x="4" y="34" class="t">L</text><text x="196" y="34" class="t" text-anchor="end">R</text></svg><figcaption><b>X2.</b> 6 voices.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 58" role="img" aria-label="4 chips between left and right"><path class="g" d="M20 30L180 30"/><rect x="63" y="20" width="30" height="20" rx="3" class="chip"/><circle cx="69.5" cy="30" r="2.8" class="v1d"/><circle cx="78" cy="30" r="2.8" class="v2d"/><circle cx="86.5" cy="30" r="2.8" class="v3d"/><rect x="107" y="20" width="30" height="20" rx="3" class="chip"/><circle cx="113.5" cy="30" r="2.8" class="v1d"/><circle cx="122" cy="30" r="2.8" class="v2d"/><circle cx="130.5" cy="30" r="2.8" class="v3d"/><rect x="19" y="20" width="30" height="20" rx="3" class="chip"/><circle cx="25.5" cy="30" r="2.8" class="v1d"/><circle cx="34" cy="30" r="2.8" class="v2d"/><circle cx="42.5" cy="30" r="2.8" class="v3d"/><rect x="151" y="20" width="30" height="20" rx="3" class="chip"/><circle cx="157.5" cy="30" r="2.8" class="v1d"/><circle cx="166" cy="30" r="2.8" class="v2d"/><circle cx="174.5" cy="30" r="2.8" class="v3d"/><text x="4" y="34" class="t">L</text><text x="196" y="34" class="t" text-anchor="end">R</text></svg><figcaption><b>X4.</b> 12 voices.</figcaption></figure>
+    </div>
+    <p>
+      The drawings show where the chips sit in the stereo image with WIDE at 100 %. A chip is only
+      used once the ones before it are full, so with few notes held you may hear just one side.
+    </p>
+    <div class="tablewrap">
+      <table class="params">
+        <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
+        <tr><td>6581, 8580</td><td>Chip Model</td><td>6581, 8580</td><td>6581</td><td>Which version of the chip to use. The biggest difference is in the filter. Switching restarts any held notes.</td></tr>
+        <tr><td>X1 to X4</td><td>Chips</td><td>1 to 4</td><td>1</td><td>Number of chips, each with three voices.</td></tr>
+        <tr><td>WIDE</td><td>Chip Spread</td><td>0 to 100 %</td><td>0 %</td><td>Stereo spread of the chips. Has no effect with a single chip.</td></tr>
+        <tr><td>LEVEL</td><td>Output Level</td><td>0 to 100 %</td><td>70 %</td><td>Output volume. The plugin ignores note velocity, since the SID has no volume setting per voice.</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="voice">
+  <div class="container">
+    <h2><span class="num">2</span>Voice</h2>
+    <p>
+      Each row on the panel is one of the chip's voices, and a new note goes to the first voice
+      that is not holding one. For chords you normally want the same settings in all three rows.
+      If they differ, the sound of a note depends on which voice it happens to get.
+    </p>
+    <div class="figs">
+      <figure class="fig wide"><svg viewBox="0 0 360 84" role="img" aria-label="Three held notes fill the three voices, and a fourth note takes the voice of the first"><rect x="46" y="14" width="154" height="12" class="n1"/><rect x="92" y="32" width="250" height="12" class="n2"/><rect x="138" y="50" width="204" height="12" class="n3"/><rect x="204" y="14" width="138" height="12" class="n1"/><path class="d" d="M202 8L202 66"/><text x="10" y="24" class="t c1">V1</text><text x="10" y="42" class="t c2">V2</text><text x="10" y="60" class="t c3">V3</text><text x="50" y="24" class="k">1</text><text x="96" y="42" class="k">2</text><text x="142" y="60" class="k">3</text><text x="208" y="24" class="k">4</text><text x="202" y="80" text-anchor="middle">a fourth note takes the oldest</text></svg><figcaption>If all voices are busy, a new note takes over the one that has been held longest.</figcaption></figure>
+    </div>
+    <h3>Waveform</h3>
+    <div class="figs four">
+      <figure class="fig"><svg viewBox="0 0 200 64" role="img" aria-label="Triangle wave"><path class="g" d="M10 32L190 32"/><path class="a" d="M10 52L40 12L70 52L100 12L130 52L160 12L190 52"/></svg><figcaption><b>Triangle.</b> Soft and hollow.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 64" role="img" aria-label="Saw wave"><path class="g" d="M10 32L190 32"/><path class="a" d="M10 52L70 12L70 52L130 12L130 52L190 12"/></svg><figcaption><b>Saw.</b> Bright and full.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 64" role="img" aria-label="Pulse wave"><path class="g" d="M10 32L190 32"/><path class="a" d="M10 12L40 12L40 52L70 52L70 12L100 12L100 52L130 52L130 12L160 12L160 52L190 52"/></svg><figcaption><b>Pulse.</b> Its tone depends on WIDTH.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 64" role="img" aria-label="Noise wave"><path class="g" d="M10 32L190 32"/><path class="a" d="M10 35.9L15 35.9L15 24L20 24L20 33.7L25 33.7L25 51.5L30 51.5L30 38.9L35 38.9L35 33.2L40 33.2L40 46.8L45 46.8L45 48.6L50 48.6L50 15L55 15L55 51.9L60 51.9L60 20.4L65 20.4L65 19.7L70 19.7L70 51.7L75 51.7L75 14.4L80 14.4L80 27.4L85 27.4L85 13.2L90 13.2L90 14.9L95 14.9L95 38.9L100 38.9L100 49L105 49L105 44.4L110 44.4L110 41.6L115 41.6L115 14.5L120 14.5L120 36.7L125 36.7L125 31.8L130 31.8L130 20.2L135 20.2L135 47.7L140 47.7L140 14.8L145 14.8L145 44.1L150 44.1L150 17.9L155 17.9L155 13.1L160 13.1L160 40.7L165 40.7L165 41.6L170 41.6L170 46.5L175 46.5L175 44.7L180 44.7L180 45.4L185 45.4L185 41.7L190 41.7"/></svg><figcaption><b>Noise.</b> Higher notes give a brighter hiss.</figcaption></figure>
+    </div>
+    <h3>Pulse width</h3>
+    <div class="figs">
+      <figure class="fig"><svg viewBox="0 0 200 64" role="img" aria-label="Pulse wave high for 50 percent of each cycle"><path class="g" d="M10 32L190 32"/><path class="a" d="M10 12L40 12L40 52L70 52L70 12L100 12L100 52L130 52L130 12L160 12L160 52L190 52"/></svg><figcaption><b>2048.</b> A square wave, with a hollow sound.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 64" role="img" aria-label="Pulse wave high for 25 percent of each cycle"><path class="g" d="M10 32L190 32"/><path class="a" d="M10 12L25 12L25 52L70 52L70 12L85 12L85 52L130 52L130 12L145 12L145 52L190 52"/></svg><figcaption><b>1024.</b> A 25 % pulse, more nasal.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 64" role="img" aria-label="Pulse wave high for 6 percent of each cycle"><path class="g" d="M10 32L190 32"/><path class="a" d="M10 12L13.6 12L13.6 52L70 52L70 12L73.6 12L73.6 52L130 52L130 12L133.6 12L133.6 52L190 52"/></svg><figcaption><b>250.</b> A very narrow pulse, thin and reedy.</figcaption></figure>
+    </div>
+    <h3>Envelope</h3>
+    <div class="figs">
+      <figure class="fig wide"><svg viewBox="0 0 420 140" role="img" aria-label="Loudness over time: it rises during attack, falls to the sustain level during decay, stays there while the key is held, and falls to silence during release"><rect x="30" y="112" width="260" height="9" class="key"/><path class="g" d="M90 10L90 104"/><path class="g" d="M180 10L180 104"/><path class="g" d="M290 10L290 104"/><path class="g" d="M30 104L410 104"/><path class="a" d="M30 104L90 16L90 16L94.6 22.2L99.2 27.3L103.8 31.5L108.3 35L112.9 37.9L117.5 40.3L122.1 42.3L126.7 44L131.3 45.3L135.8 46.5L140.4 47.4L145 48.2L149.6 48.9L154.2 49.4L158.8 49.8L163.3 50.2L167.9 50.5L172.5 50.8L177.1 51L181.7 51.2L186.3 51.3L190.8 51.4L195.4 51.5L200 51.6L290 52L290 52L294.6 60.9L299.2 68.3L303.8 74.4L308.3 79.4L312.9 83.6L317.5 87.1L322.1 90L326.7 92.4L331.3 94.4L335.8 96L340.4 97.4L345 98.5L349.6 99.5L354.2 100.2L358.8 100.9L363.3 101.4L367.9 101.9L372.5 102.2L377.1 102.5L381.7 102.8L386.3 103L390.8 103.2L395.4 103.3L400 103.4"/><text x="60" y="100" class="t" text-anchor="middle">ATK</text><text x="135" y="100" class="t" text-anchor="middle">DEC</text><text x="235" y="100" class="t" text-anchor="middle">SUS</text><text x="364" y="88" class="t" text-anchor="middle">REL</text><text x="30" y="134">key down</text><text x="290" y="134" text-anchor="middle">key up</text></svg><figcaption>ATK, DEC and REL set how long each stage takes, and SUS sets the level held until you let go of the key.</figcaption></figure>
+    </div>
+    <div class="tablewrap">
+      <table class="params">
+        <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
+        <tr><td>The four shapes</td><td>V1 Waveform</td><td>Triangle, Saw, Pulse, Noise</td><td>Pulse</td><td>Waveform of the voice.</td></tr>
+        <tr><td>TUNE</td><td>V1 Tune</td><td>-24 to 24 st</td><td>0 st</td><td>Transposes the voice in semitones.</td></tr>
+        <tr><td>WIDTH</td><td>V1 Pulse Width</td><td>0 to 4095</td><td>2048</td><td>Pulse width. Only used with the pulse waveform.</td></tr>
+        <tr><td>ATK</td><td>V1 Attack</td><td>2 ms to 8 s</td><td>8 ms</td><td>Time to reach full volume.</td></tr>
+        <tr><td>DEC</td><td>V1 Decay</td><td>6 ms to 24 s</td><td>204 ms</td><td>Time for a fall from full volume to silence. The fall stops at the sustain level, so it is usually shorter.</td></tr>
+        <tr><td>SUS</td><td>V1 Sustain</td><td>0 to 15</td><td>10</td><td>Level while the key is held. At 0 the note fades out even if you keep holding it.</td></tr>
+        <tr><td>REL</td><td>V1 Release</td><td>6 ms to 24 s</td><td>204 ms</td><td>Fade-out time after the key is released, counted from full volume.</td></tr>
+        <tr><td>FILTER</td><td>V1 To Filter</td><td>Off, On</td><td>On</td><td>Routes the voice through the filter.</td></tr>
+      </table>
+    </div>
+    <p>
+      In the DAW these appear once per voice, with the prefix V1, V2 or V3.
+    </p>
+  </div>
+</section>
+
+<section id="ring">
+  <div class="container">
+    <h2><span class="num">3</span>Ring, sync and sweep</h2>
+    <p>
+      With RING or SYNC on, a voice is modulated by the one before it. The chip fixes the order:
+      voice 3 modulates voice 1, voice 1 modulates voice 2, and voice 2 modulates voice 3.
+    </p>
+    <div class="side">
+      <figure class="fig"><svg viewBox="0 0 260 140" role="img" aria-label="Voice 3 modulates voice 1, voice 1 modulates voice 2, voice 2 modulates voice 3"><path class="l3" d="M78.2 93.9L109.6 53.9"/><path class="l3 f" d="M114.6 47.7L113.5 57L105.7 50.9z"/><path class="l1" d="M144.2 46.1L175.6 86.1"/><path class="l1 f" d="M180.6 92.3L171.7 89.1L179.5 83z"/><path class="l2" d="M173 112L97 112"/><path class="l2 f" d="M89 112L97 107L97 117z"/><circle cx="130" cy="28" r="18" class="l1"/><text x="130" y="32" class="t c1" text-anchor="middle">V1</text><circle cx="196" cy="112" r="18" class="l2"/><text x="196" y="116" class="t c2" text-anchor="middle">V2</text><circle cx="64" cy="112" r="18" class="l3"/><text x="64" y="116" class="t c3" text-anchor="middle">V3</text></svg><figcaption>The arrows point from the source to the voice it modulates.</figcaption></figure>
+      <div>
+        <ul>
+          <li>While a voice is used as a source it is silent and follows the pitch of the voice it modulates. It can't play notes of its own, which leaves fewer voices for chords. Adding chips makes up for that.</li>
+          <li>TUNE on the source sets the interval between the two voices, and changing it has a large effect on the sound. The source's other controls are not used.</li>
+          <li>If all three voices were sources there would be nothing left to hear, so the panel refuses the last switch.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="figs two">
+      <figure class="fig"><svg viewBox="0 0 360 132" role="img" aria-label="Ring modulation: the triangle of voice 1 is flipped each time the wave of voice 3 changes half"><path class="d" d="M74 8L74 126"/><path class="d" d="M108.5 8L108.5 126"/><path class="d" d="M143 8L143 126"/><path class="d" d="M177.5 8L177.5 126"/><path class="d" d="M212 8L212 126"/><path class="d" d="M246.5 8L246.5 126"/><path class="d" d="M281 8L281 126"/><path class="d" d="M315.5 8L315.5 126"/><path class="d" d="M350 8L350 126"/><text x="4" y="25" class="t c3">V3</text><text x="4" y="36">the source</text><text x="4" y="67" class="t c1">V1</text><text x="4" y="78">alone</text><text x="4" y="109" class="t c1">V1</text><text x="4" y="120">with RING</text><path class="l3" d="M74 40L108 40L108.5 12L142.5 12L143 40L177 40L177.5 12L211.5 12L212 40L246 40L246.5 12L280.5 12L281 40L315 40L315.5 12L349.5 12L350 40"/><path class="l1 q" d="M74 82L92 54.6L92.5 54.2L110.5 81.5L111 81.7L129 54.3L129.5 54.5L147.5 81.8L148 81.4L166 54L184 81.4L184.5 81.8L202.5 54.5L203 54.3L221 81.7L221.5 81.5L239.5 54.2L240 54.6L258 82L276 54.6L276.5 54.2L294.5 81.5L295 81.7L313 54.3L313.5 54.5L331.5 81.8L332 81.4L350 54"/><path class="l1" d="M74 124L92 96.6L92.5 96.2L108 119.7L108.5 99.5L110.5 96.5L111 96.3L129 123.7L129.5 123.5L142.5 103.8L143 117L147.5 123.8L148 123.4L166 96L177 112.7L177.5 106.5L184 96.6L184.5 96.2L202.5 123.5L203 123.7L212 110L221 123.7L221.5 123.5L239.5 96.2L240 96.6L246 105.7L246.5 113.5L258 96L276 123.4L276.5 123.8L280.5 117.8L281 103L294.5 123.5L295 123.7L313 96.3L313.5 96.5L315 98.7L315.5 120.5L331.5 96.2L332 96.6L349.5 123.2L350 96"/></svg><figcaption><b>RING</b> inverts the triangle wave during half of each cycle of the source. This adds bell-like, often inharmonic tones. It only works with the triangle waveform.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 360 132" role="img" aria-label="Hard sync: the saw of voice 1 starts over each time voice 3 starts a new cycle"><path class="d" d="M74 8L74 126"/><path class="d" d="M143 8L143 126"/><path class="d" d="M212 8L212 126"/><path class="d" d="M281 8L281 126"/><path class="d" d="M350 8L350 126"/><text x="4" y="25" class="t c3">V3</text><text x="4" y="36">the source</text><text x="4" y="67" class="t c1">V1</text><text x="4" y="78">alone</text><text x="4" y="109" class="t c1">V1</text><text x="4" y="120">with SYNC</text><path class="l3" d="M74 40L142.5 12.2L143 40L211.5 12.2L212 40L280.5 12.2L281 40L349.5 12.2L350 40"/><path class="l1 q" d="M74 82L102.5 54.2L103 81.8L131 54.5L131.5 82L160 54.2L160.5 81.8L188.5 54.5L189 82L217.5 54.2L218 81.8L246 54.5L246.5 82L275 54.2L275.5 81.8L303.5 54.5L304 82L332.5 54.2L333 81.8L350 65.2"/><path class="l1" d="M74 124L102.5 96.2L103 123.8L131 96.5L131.5 124L142.5 113.3L143 124L171.5 96.2L172 123.8L200.5 96L201 123.5L211.5 113.3L212 124L240.5 96.2L241 123.8L269 96.5L269.5 124L280.5 113.3L281 124L309.5 96.2L310 123.8L338 96.5L338.5 124L349.5 113.3L350 124"/></svg><figcaption><b>SYNC</b> restarts the wave every time the source begins a new cycle. The note you hear has the pitch of the source, and the tuning of the voice itself changes the tone.</figcaption></figure>
+    </div>
+    <div class="marked part">
+      <img src="panel-ring.png" width="936" height="352" alt="The three voice rows with the patch Sync Lead. Voice 1 has SYNC on. Voices 2 and 3 are dim except for TUNE.">
+      <svg class="marks" viewBox="0 0 468 176" aria-hidden="true"><rect x="117" y="36" width="35" height="19" rx="3"/><rect x="152" y="66" width="36" height="42" rx="3"/><rect x="152" y="124" width="36" height="42" rx="3"/><circle cx="117" cy="36" r="8"/><text x="117" y="39.6" text-anchor="middle">A</text><circle cx="188" cy="66" r="8"/><text x="188" y="69.6" text-anchor="middle">B</text><circle cx="188" cy="124" r="8"/><text x="188" y="127.6" text-anchor="middle">B</text></svg>
+    </div>
+    <p>
+      The patch SYNC LEAD as an example. SYNC is on for voice 1 (<b>A</b>), so voice 3 is its
+      source, and voice 3 is in turn synced to voice 2. The TUNE knobs of those two (<b>B</b>)
+      still matter, while the rest of their rows is dimmed. RING BELL and METAL DROP use ring
+      modulation.
+    </p>
+    <h3>Sweep</h3>
+    <div class="figs">
+      <figure class="fig wide"><svg viewBox="0 0 360 124" role="img" aria-label="The pitch of the voice you hear starts away from its note and glides to it over TIME while the source stays at one pitch"><path class="g" d="M20 108L345 108"/><path class="d" d="M200 14L200 108"/><path class="l3" d="M20 84L345 84"/><path class="l1" d="M20 22L35 22L35 25.3L50 25.3L50 28.6L65 28.6L65 31.9L80 31.9L80 35.2L95 35.2L95 38.5L110 38.5L110 41.8L125 41.8L125 45.1L140 45.1L140 48.4L155 48.4L155 51.7L170 51.7L170 55L185 55L185 58.3L200 58.3L200 61.6L345 62"/><text x="26" y="16" class="t c1">SWEEP semitones away</text><text x="340" y="56" text-anchor="end">its own pitch</text><text x="340" y="98" class="c3" text-anchor="end">the source stays put</text><text x="196" y="118" class="t" text-anchor="end">TIME</text><text x="20" y="118">key down</text></svg><figcaption>SWEEP starts each note a number of semitones off and glides to the right pitch over TIME. Only the modulated voice moves. Combined with SYNC this gives the classic sync lead sound.</figcaption></figure>
+    </div>
+    <div class="tablewrap">
+      <table class="params">
+        <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
+        <tr><td>RING</td><td>V1 Ring Mod</td><td>Off, On</td><td>Off</td><td>Ring modulation from the previous voice. Only used with the triangle waveform.</td></tr>
+        <tr><td>SYNC</td><td>V1 Hard Sync</td><td>Off, On</td><td>Off</td><td>Hard sync to the previous voice.</td></tr>
+        <tr><td>SWEEP</td><td>Pitch Sweep</td><td>-24 to 24 st</td><td>0 st</td><td>Pitch offset at the start of the note. 0 turns the sweep off.</td></tr>
+        <tr><td>TIME</td><td>Pitch Sweep Time</td><td>20 ms to 3 s</td><td>500 ms</td><td>Time to reach the normal pitch.</td></tr>
+      </table>
+    </div>
+    <p>
+      SWEEP and TIME have no effect unless at least one voice has RING or SYNC on.
+    </p>
+  </div>
+</section>
+
+<section id="filter">
+  <div class="container">
+    <h2><span class="num">4</span>Filter</h2>
+    <p>
+      Each chip has one filter that its three voices share. You can combine LP, BP and HP. If all
+      three are off, the filter is bypassed and CUTOFF and RES have no effect.
+    </p>
+    <div class="figs">
+      <figure class="fig"><svg viewBox="0 0 200 76" role="img" aria-label="Low-pass response"><path class="d" d="M100 8L100 62"/><path class="g" d="M10 62L190 62"/><path class="b" d="M10 34L13 34L16 34L19 34L22 34L25 34L28 34L31 34L34 34L37 33.9L40 33.9L43 33.9L46 33.9L49 33.8L52 33.8L55 33.8L58 33.7L61 33.6L64 33.5L67 33.4L70 33.2L73 33L76 32.7L79 32.3L82 31.8L85 31.2L88 30.3L91 29.1L94 27.5L97 25.6L100 24.9L103 27.5L106 31.3L109 34.8L112 37.9L115 40.7L118 43.2L121 45.6L124 47.9L127 50.1L130 52.2L133 54.3L136 56.3L139 58.3L142 60.3L145 60.6L148 60.6L151 60.6L154 60.6L157 60.6L160 60.6L163 60.6L166 60.6L169 60.6L172 60.6L175 60.6L178 60.6L181 60.6L184 60.6L187 60.6L190 60.6"/><path class="a" d="M10 34L13 34L16 34L19 34L22 34L25 34L28 34L31 34L34 34L37 34L40 34L43 34L46 34L49 34L52 34L55 34L58 34L61 34L64 34L67 34L70 33.9L73 33.9L76 34L79 34L82 34L85 34.1L88 34.3L91 34.5L94 34.9L97 35.5L100 36.4L103 37.4L106 38.7L109 40.2L112 41.9L115 43.6L118 45.4L121 47.3L124 49.2L127 51L130 52.9L133 54.9L136 56.8L139 58.7L142 60.6L145 60.6L148 60.6L151 60.6L154 60.6L157 60.6L160 60.6L163 60.6L166 60.6L169 60.6L172 60.6L175 60.6L178 60.6L181 60.6L184 60.6L187 60.6L190 60.6"/><text x="10" y="71">low</text><text x="190" y="71" text-anchor="end">high</text><text x="100" y="71" class="t" text-anchor="middle">CUTOFF</text></svg><figcaption><b>LP</b> lets frequencies below the cutoff through.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 76" role="img" aria-label="Band-pass response"><path class="d" d="M100 8L100 62"/><path class="g" d="M10 62L190 62"/><path class="b" d="M10 60.6L13 60.6L16 60.6L19 60.6L22 60.6L25 60.6L28 60.6L31 60.6L34 60.6L37 60.6L40 60.6L43 60.6L46 60L49 59.1L52 58.1L55 57.1L58 56L61 55L64 54L67 52.9L70 51.8L73 50.6L76 49.3L79 48L82 46.6L85 45L88 43.2L91 41L94 38.5L97 35.6L100 34L103 35.6L106 38.5L109 41L112 43.2L115 45L118 46.6L121 48L124 49.3L127 50.6L130 51.8L133 52.9L136 54L139 55L142 56L145 57.1L148 58.1L151 59.1L154 60L157 60.6L160 60.6L163 60.6L166 60.6L169 60.6L172 60.6L175 60.6L178 60.6L181 60.6L184 60.6L187 60.6L190 60.6"/><path class="a" d="M10 60.1L13 59.2L16 58.2L19 57.3L22 56.3L25 55.4L28 54.4L31 53.5L34 52.5L37 51.6L40 50.6L43 49.7L46 48.7L49 47.8L52 46.8L55 45.9L58 44.9L61 43.9L64 43L67 42L70 41.1L73 40.1L76 39.2L79 38.3L82 37.4L85 36.5L88 35.7L91 35L94 34.5L97 34.1L100 34L103 34.1L106 34.5L109 35L112 35.7L115 36.5L118 37.4L121 38.3L124 39.2L127 40.1L130 41.1L133 42L136 43L139 43.9L142 44.9L145 45.9L148 46.8L151 47.8L154 48.7L157 49.7L160 50.6L163 51.6L166 52.5L169 53.5L172 54.4L175 55.4L178 56.3L181 57.3L184 58.2L187 59.2L190 60.1"/><text x="10" y="71">low</text><text x="190" y="71" text-anchor="end">high</text><text x="100" y="71" class="t" text-anchor="middle">CUTOFF</text></svg><figcaption><b>BP</b> lets a band around the cutoff through.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 76" role="img" aria-label="High-pass response"><path class="d" d="M100 8L100 62"/><path class="g" d="M10 62L190 62"/><path class="b" d="M10 60.6L13 60.6L16 60.6L19 60.6L22 60.6L25 60.6L28 60.6L31 60.6L34 60.6L37 60.6L40 60.6L43 60.6L46 60.6L49 60.6L52 60.6L55 60.6L58 60.3L61 58.3L64 56.3L67 54.3L70 52.2L73 50.1L76 47.9L79 45.6L82 43.2L85 40.7L88 37.9L91 34.8L94 31.3L97 27.5L100 24.9L103 25.6L106 27.5L109 29.1L112 30.3L115 31.2L118 31.8L121 32.3L124 32.7L127 33L130 33.2L133 33.4L136 33.5L139 33.6L142 33.7L145 33.8L148 33.8L151 33.8L154 33.9L157 33.9L160 33.9L163 33.9L166 34L169 34L172 34L175 34L178 34L181 34L184 34L187 34L190 34"/><path class="a" d="M10 60.6L13 60.6L16 60.6L19 60.6L22 60.6L25 60.6L28 60.6L31 60.6L34 60.6L37 60.6L40 60.6L43 60.6L46 60.6L49 60.6L52 60.6L55 60.6L58 60.6L61 58.7L64 56.8L67 54.9L70 52.9L73 51L76 49.2L79 47.3L82 45.4L85 43.6L88 41.9L91 40.2L94 38.7L97 37.4L100 36.4L103 35.5L106 34.9L109 34.5L112 34.3L115 34.1L118 34L121 34L124 34L127 33.9L130 33.9L133 34L136 34L139 34L142 34L145 34L148 34L151 34L154 34L157 34L160 34L163 34L166 34L169 34L172 34L175 34L178 34L181 34L184 34L187 34L190 34"/><text x="10" y="71">low</text><text x="190" y="71" text-anchor="end">high</text><text x="100" y="71" class="t" text-anchor="middle">CUTOFF</text></svg><figcaption><b>HP</b> lets frequencies above the cutoff through.</figcaption></figure>
+    </div>
+    <p>
+      The dashed curves are with a higher RES. These are simplified drawings, and the real filters
+      of the 6581 and 8580 behave differently from them and from each other.
+    </p>
+    <div class="tablewrap">
+      <table class="params">
+        <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
+        <tr><td>LP</td><td>Low-pass</td><td>Off, On</td><td>Off</td><td>Low-pass filter.</td></tr>
+        <tr><td>BP</td><td>Band-pass</td><td>Off, On</td><td>Off</td><td>Band-pass filter.</td></tr>
+        <tr><td>HP</td><td>High-pass</td><td>Off, On</td><td>Off</td><td>High-pass filter.</td></tr>
+        <tr><td>CUTOFF</td><td>Filter Cutoff</td><td>0 to 2047</td><td>1024</td><td>Cutoff frequency, as the chip's own register value. The resulting frequency differs between the 6581 and the 8580.</td></tr>
+        <tr><td>RES</td><td>Filter Resonance</td><td>0 to 15</td><td>0</td><td>Emphasis around the cutoff frequency.</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="modulation">
+  <div class="container">
+    <h2><span class="num">5</span>Modulation</h2>
+    <p>
+      These settings apply to all three voices and restart with each note. They are updated 50
+      times a second, which is how music programs on the C64 usually worked, so fast vibrato and
+      sweeps sound slightly stepped.
+    </p>
+    <div class="figs">
+      <figure class="fig"><svg viewBox="0 0 200 76" role="img" aria-label="Pitch over time: steady during the delay, then moving up and down"><path class="g" d="M10 34L190 34"/><path class="d" d="M58 8L58 62"/><path class="a" d="M10 34L13 34L13 34L16 34L16 34L19 34L19 34L22 34L22 34L25 34L25 34L28 34L28 34L31 34L31 34L34 34L34 34L37 34L37 34L40 34L40 34L43 34L43 34L46 34L46 34L49 34L49 34L52 34L52 34L55 34L55 34L58 34L58 34L61 34L61 28L64 28L64 21.9L67 21.9L67 16.1L70 16.1L70 22.2L73 22.2L73 28.2L76 28.2L76 34.3L79 34.3L79 40.3L82 40.3L82 46.4L85 46.4L85 51.6L88 51.6L88 45.5L91 45.5L91 39.5L94 39.5L94 33.4L97 33.4L97 27.4L100 27.4L100 21.3L103 21.3L103 16.7L106 16.7L106 22.8L109 22.8L109 28.8L112 28.8L112 34.9L115 34.9L115 40.9L118 40.9L118 47L121 47L121 51L124 51L124 44.9L127 44.9L127 38.9L130 38.9L130 32.8L133 32.8L133 26.8L136 26.8L136 20.8L139 20.8L139 17.3L142 17.3L142 23.3L145 23.3L145 29.4L148 29.4L148 35.4L151 35.4L151 41.5L154 41.5L154 47.5L157 47.5L157 50.4L160 50.4L160 44.4L163 44.4L163 38.3L166 38.3L166 32.3L169 32.3L169 26.2L172 26.2L172 20.2L175 20.2L175 17.9L178 17.9L178 23.9L181 23.9L181 30L184 30L184 36L187 36L187 42.1L190 42.1"/><text x="34" y="71" class="t" text-anchor="middle">VIB DLY</text><text x="190" y="71" class="t" text-anchor="end">VIB RATE, VIB DEP</text></svg><figcaption><b>Vibrato</b> varies the pitch, optionally after a delay.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 76" role="img" aria-label="A pulse wave whose width grows and shrinks"><path class="g" d="M10 34L190 34"/><path class="a" d="M10 16L17.5 16L17.5 52L25 52L25 16L34.3 16L34.3 52L40 52L40 16L51.1 16L51.1 52L55 52L55 16L67.3 16L67.3 52L70 52L70 16L81.1 16L81.1 52L85 52L85 16L94.3 16L94.3 52L100 52L100 16L107.5 16L107.5 52L115 52L115 16L120.7 16L120.7 52L130 52L130 16L133.9 16L133.9 52L145 52L145 16L147.7 16L147.7 52L160 52L160 16L163.9 16L163.9 52L175 52L175 16L180.7 16L180.7 52L190 52"/><text x="10" y="71" class="t">PWM RATE, PWM DEP</text></svg><figcaption><b>PWM</b> varies the pulse width around the value set by WIDTH.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 76" role="img" aria-label="The notes C, E and G one after the other, over and over"><path class="g" d="M26 56L190 56"/><text x="10" y="60" class="t">C</text><path class="g" d="M26 41.6L190 41.6"/><text x="10" y="45.6" class="t">E</text><path class="g" d="M26 30.8L190 30.8"/><text x="10" y="34.8" class="t">G</text><rect x="28" y="52" width="12.5" height="8" class="n1"/><rect x="41.5" y="37.6" width="12.5" height="8" class="n1"/><rect x="55" y="26.8" width="12.5" height="8" class="n1"/><rect x="68.5" y="52" width="12.5" height="8" class="n1"/><rect x="82" y="37.6" width="12.5" height="8" class="n1"/><rect x="95.5" y="26.8" width="12.5" height="8" class="n1"/><rect x="109" y="52" width="12.5" height="8" class="n1"/><rect x="122.5" y="37.6" width="12.5" height="8" class="n1"/><rect x="136" y="26.8" width="12.5" height="8" class="n1"/><rect x="149.5" y="52" width="12.5" height="8" class="n1"/><rect x="163" y="37.6" width="12.5" height="8" class="n1"/><rect x="176.5" y="26.8" width="12.5" height="8" class="n1"/><text x="190" y="71" class="t" text-anchor="end">each step: ARP SPD</text></svg><figcaption><b>Arpeggio</b> cycles through the notes of a chord while you hold one key. The drawing shows Major on C.</figcaption></figure>
+    </div>
+    <div class="tablewrap">
+      <table class="params">
+        <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
+        <tr><td>VIB RATE</td><td>Vibrato Rate</td><td>0 to 15</td><td>0</td><td>Vibrato speed in steps of 0.8 Hz. 0 turns it off.</td></tr>
+        <tr><td>VIB DEP</td><td>Vibrato Depth</td><td>0 to 15</td><td>0</td><td>Vibrato depth in steps of about 3 cents. 0 turns it off.</td></tr>
+        <tr><td>VIB DLY</td><td>Vibrato Delay</td><td>0 to 15</td><td>0</td><td>Delay before the vibrato starts, in steps of 80 ms.</td></tr>
+        <tr><td>PWM RATE</td><td>Pulse Sweep Rate</td><td>0 to 15</td><td>0</td><td>Sweep speed in steps of 0.2 Hz. 0 turns it off.</td></tr>
+        <tr><td>PWM DEP</td><td>Pulse Sweep Depth</td><td>0 to 15</td><td>0</td><td>Sweep depth in each direction, in steps of 128 pulse width units. 0 turns it off.</td></tr>
+        <tr><td>ARP</td><td>Arpeggio</td><td>Off, Octave, Fifth, Major, Minor, Major + Octave, Minor + Octave</td><td>Off</td><td>Which chord to play, with the held key as the root.</td></tr>
+        <tr><td>ARP SPD</td><td>Arpeggio Speed</td><td>1 to 16 ticks</td><td>2 ticks</td><td>Length of each note. One tick is 20 ms, and at 1 the notes blend into a chord.</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="playing">
+  <div class="container">
+    <h2><span class="num">6</span>Playing</h2>
+    <h3>LEGATO</h3>
+    <div class="figs two">
+      <figure class="fig"><svg viewBox="0 0 200 92" role="img" aria-label="Two overlapping notes, each with its own attack"><rect x="14" y="22" width="92" height="8" class="n1"/><rect x="94" y="10" width="92" height="8" class="n2"/><path class="g" d="M14 84L190 84"/><path class="l1" d="M14 84L19 46L19 46L25.3 51.1L31.5 54.8L37.8 57.4L44 59.3L50.3 60.6L56.5 61.6L62.8 62.3L69 62.7L75.3 63.1L81.5 63.4L87.8 63.5L94 63.7L94 64"/><path class="l2" d="M94 84L99 46L99 46L106.3 51.1L113.5 54.8L120.8 57.4L128 59.3L135.3 60.6L142.5 61.6L149.8 62.3L157 62.7L164.3 63.1L171.5 63.4L178.8 63.5L186 63.7"/><text x="14" y="42">loudness</text></svg><figcaption><b>Off.</b> The second note gets its own voice and its own attack.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 200 92" role="img" aria-label="Two overlapping notes as one: the pitch moves and there is a single attack"><path class="l1 w" d="M14 26L94 26L94 14L186 14"/><path class="g" d="M14 84L190 84"/><path class="l1" d="M14 84L19 46L19 46L32.9 51.1L46.8 54.8L60.8 57.4L74.7 59.3L88.6 60.6L102.5 61.6L116.4 62.3L130.3 62.7L144.3 63.1L158.2 63.4L172.1 63.5L186 63.7"/><text x="14" y="42">loudness</text></svg><figcaption><b>On.</b> The voice moves to the new pitch without a new attack.</figcaption></figure>
+    </div>
+    <p>
+      Legato applies when exactly one note is held as the next one is played. Since the second
+      note of a chord would also be treated that way, turn LEGATO off when you play chords.
+    </p>
+    <h3>TIGHT</h3>
+    <div class="figs">
+      <figure class="fig wide"><svg viewBox="0 0 370 100" role="img" aria-label="Eight sixteenth notes against the grid. With TIGHT off five of them start late and end on time, with it on all start on the grid"><path class="g2" d="M46 8L46 84"/><path class="d" d="M85 8L85 84"/><path class="d" d="M124 8L124 84"/><path class="d" d="M163 8L163 84"/><path class="g2" d="M202 8L202 84"/><path class="d" d="M241 8L241 84"/><path class="d" d="M280 8L280 84"/><path class="d" d="M319 8L319 84"/><text x="4" y="27" class="t">off</text><rect x="46" y="16" width="27.3" height="14" class="n1"/><rect x="96.2" y="16" width="16.1" height="14" class="nl"/><rect x="135.2" y="16" width="16.1" height="14" class="nl"/><rect x="174.2" y="16" width="16.1" height="14" class="nl"/><rect x="202" y="16" width="27.3" height="14" class="n1"/><rect x="252.2" y="16" width="16.1" height="14" class="nl"/><rect x="280" y="16" width="27.3" height="14" class="n1"/><rect x="330.2" y="16" width="16.1" height="14" class="nl"/><text x="4" y="63" class="t">on</text><rect x="46" y="52" width="27.3" height="14" class="n1"/><rect x="85" y="52" width="27.3" height="14" class="n1"/><rect x="124" y="52" width="27.3" height="14" class="n1"/><rect x="163" y="52" width="27.3" height="14" class="n1"/><rect x="202" y="52" width="27.3" height="14" class="n1"/><rect x="241" y="52" width="27.3" height="14" class="n1"/><rect x="280" y="52" width="27.3" height="14" class="n1"/><rect x="319" y="52" width="27.3" height="14" class="n1"/><text x="46" y="97">the grid: 16ths at 130 BPM</text></svg><figcaption>Measured with the patch INIT. The outlined notes start 33 ms late. A different sound, tempo or sequence of notes gives a different pattern.</figcaption></figure>
+    </div>
+    <p>
+      Because of how the SID's envelope generator works, a note on a voice that is still sounding
+      can start up to 33 ms late. Some notes are delayed and others are not, which makes fast
+      lines sound uneven. With TIGHT on, the plugin waits until the envelope can start cleanly.
+      That usually takes about 1 ms and at most 12 ms.
+    </p>
+    <p>
+      TIGHT is on in new instances. It is off in projects saved before the switch was added, so
+      that they sound the same as before, and in projects created with EXPORT, because the
+      original tunes have the same delay.
+    </p>
+    <div class="tablewrap">
+      <table class="params">
+        <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
+        <tr><td>LEGATO</td><td>Legato</td><td>Off, On</td><td>Off</td><td>Plays overlapping notes without a new attack.</td></tr>
+        <tr><td>TIGHT</td><td>Tight Timing</td><td>Off, On</td><td>On</td><td>Evens out the timing of fast notes.</td></tr>
+        <tr><td>BEND</td><td>Pitch Bend Range</td><td>0 to 24 st</td><td>2 st</td><td>Range of the pitch wheel.</td></tr>
+        <tr><td>The pitch wheel</td><td>Pitch Bend</td><td>-8192 to 8191</td><td>0</td><td>Position of the wheel. It is reset to the middle when a project is opened.</td></tr>
+      </table>
+    </div>
+    <h3 id="keys">Computer keyboard</h3>
+    <p>
+      When the panel has focus you can play notes on the computer keyboard, using the same layout
+      as most trackers. The lower octave starts at <kbd>Z</kbd>, with <kbd>S</kbd> <kbd>D</kbd>
+      <kbd>G</kbd> <kbd>H</kbd> <kbd>J</kbd> as the black keys. The next octave starts at
+      <kbd>Q</kbd>, with <kbd>2</kbd> <kbd>3</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>7</kbd>. Use
+      <kbd>-</kbd> and <kbd>=</kbd> to shift both by an octave. A bar under the on-screen keyboard
+      marks the current range. All other keys, and combinations with Ctrl or Alt, are passed on to
+      the DAW.
+    </p>
+  </div>
+</section>
+
+<section id="patches">
+  <div class="container">
+    <h2><span class="num">7</span>Patches</h2>
+    <p>
+      Use the arrows to step through the 26 factory patches. A small square after the name shows
+      that you have changed the patch since loading it. Your changes are saved with the DAW
+      project.
+    </p>
+    <p>
+      Loading a patch does not change the chip model, the number of chips, WIDE, LEVEL, BEND,
+      LEGATO or TIGHT.
+    </p>
+  </div>
+</section>
+
+<section id="tune">
+  <div class="container">
+    <h2><span class="num">8</span>A tune</h2>
+    <p>
+      You can load the instruments from a C64 tune by dropping its <code>.sid</code> file on the
+      panel. On the web page there is also an Import SID button.
+    </p>
+    <div class="figs">
+      <figure class="fig wide"><svg viewBox="0 0 420 132" role="img" aria-label="A .sid file is played for its first minute, up to nine instruments are found in it, and they are added to the patch list after the factory patches"><path class="bx" d="M12 34H46L58 46V94H12z"/><text x="35" y="72" class="t" text-anchor="middle">.sid</text><text x="35" y="122" text-anchor="middle">the file</text><path class="a" d="M66 64L161 64"/><path class="a f" d="M168 64L160 59L160 69z"/><text x="115" y="54" text-anchor="middle">plays the first</text><text x="115" y="82" text-anchor="middle">minute</text><rect x="178" y="16" width="60" height="7" class="n1"/><rect x="178" y="26.5" width="52" height="7" class="n2"/><rect x="178" y="37" width="45" height="7" class="n3"/><rect x="178" y="47.5" width="38" height="7" class="n1"/><rect x="178" y="58" width="32" height="7" class="n2"/><rect x="178" y="68.5" width="26" height="7" class="n3"/><rect x="178" y="79" width="20" height="7" class="n1"/><rect x="178" y="89.5" width="14" height="7" class="n2"/><rect x="178" y="100" width="9" height="7" class="n3"/><text x="178" y="122">up to nine instruments</text><path class="a" d="M250 64L289 64"/><path class="a f" d="M296 64L288 59L288 69z"/><rect x="306" y="12" width="104" height="96" class="bx"/><text x="314" y="27">SYNC LEAD</text><text x="314" y="40">RING BELL</text><text x="314" y="53">METAL DROP</text><path class="g" d="M306 59L410 59"/><text x="314" y="73" class="t c1">instrument 1</text><text x="314" y="86" class="t c2">instrument 2</text><text x="314" y="99" class="t c3">instrument 3</text><text x="358" y="122" text-anchor="middle">the patch list</text></svg><figcaption>The plugin runs the first minute of the tune and works out which instruments it uses. They are added after the factory patches, with the most used one first.</figcaption></figure>
+    </div>
+    <p>
+      When a tune is loaded, these controls appear next to the filter:
+    </p>
+    <div class="marked part small">
+      <img src="panel-tune.png" width="424" height="112" alt="The buttons PLAY, PROGRAM and EXPORT, the title Clean Room, a button that says 1M, and a note that the project holds data derived from a tune.">
+    </div>
+    <div class="tablewrap">
+      <table>
+        <tr><th>Control</th><th>What it does</th></tr>
+        <tr><td>PLAY</td><td>Plays the original tune, so you can check that it is the right one. It stops when you close the plugin window.</td></tr>
+        <tr><td>Arrows</td><td>Select another tune, if the file contains more than one.</td></tr>
+        <tr><td>PROGRAM</td><td>Switches between the two ways of playing an instrument, described below.</td></tr>
+        <tr><td>EXPORT</td><td>Saves a ZIP with MIDI, the instruments, a REAPER project and an Ableton Live set in Documents/UndeadSID.</td></tr>
+        <tr><td>1M, 3M, 5M</td><td>Number of minutes to export.</td></tr>
+      </table>
+    </div>
+    <p>
+      Patch banks (<code>.sidpatch</code>), such as the one included in an export, can be dropped
+      on the panel too. A bank contains only instruments, so PLAY and EXPORT are not available for
+      it.
+    </p>
+    <p>
+      The DAW project stores the instrument you have selected, but not the <code>.sid</code> file
+      or the tune's other instruments. To get those back, or to use PLAY and EXPORT after
+      reopening a project, drop the file again. The names of the instrument and the tune are only
+      stored if PROGRAM is on.
+    </p>
+    <h3>PROGRAM</h3>
+    <div class="figs two">
+      <figure class="fig"><svg viewBox="0 0 360 62" role="img" aria-label="With PROGRAM off the note keeps one waveform"><rect x="10" y="24" width="340" height="32" class="bx"/><path class="l1" d="M16 50L16 30L36.5 30L36.5 50L57 50"/><path class="l1" d="M57 50L57 30L77.5 30L77.5 50L98 50"/><path class="l1" d="M98 50L98 30L118.5 30L118.5 50L139 50"/><path class="l1" d="M139 50L139 30L159.5 30L159.5 50L180 50"/><path class="l1" d="M180 50L180 30L200.5 30L200.5 50L221 50"/><path class="l1" d="M221 50L221 30L241.5 30L241.5 50L262 50"/><path class="l1" d="M262 50L262 30L282.5 30L282.5 50L303 50"/><path class="l1" d="M303 50L303 30L323.5 30L323.5 50L344 50"/><text x="10" y="16" class="t">PROGRAM off</text><text x="350" y="16" text-anchor="end">one waveform for the whole note</text></svg><figcaption>The instrument is approximated with the normal controls, which you can then adjust.</figcaption></figure>
+      <figure class="fig"><svg viewBox="0 0 360 76" role="img" aria-label="With PROGRAM on the note goes through waveforms step by step"><rect x="10" y="24" width="68" height="32" class="bx"/><path class="l1" d="M16 30.7L25.3 30.7L25.3 36.8L34.7 36.8L34.7 33L44 33L44 43.2L53.3 43.2L53.3 37.7L62.7 37.7L62.7 36L72 36"/><text x="44" y="69" text-anchor="middle">noise</text><rect x="78" y="24" width="68" height="32" class="bx"/><path class="l1" d="M84 50L84 30L98 30L98 50L112 50L112 50L112 30L126 30L126 50L140 50"/><text x="112" y="69" text-anchor="middle">pulse</text><rect x="146" y="24" width="68" height="32" class="bx"/><path class="l1" d="M152 36L161.3 36L161.3 37.7L170.7 37.7L170.7 43.2L180 43.2L180 33L189.3 33L189.3 36.8L198.7 36.8L198.7 30.7L208 30.7"/><text x="180" y="69" text-anchor="middle">noise</text><rect x="214" y="24" width="68" height="32" class="bx"/><path class="l1" d="M220 50L220 30L248 30L248 50L276 50"/><text x="248" y="69" text-anchor="middle">pulse</text><rect x="282" y="24" width="68" height="32" class="bx"/><path class="l1" d="M288 50L288 30L316 30L316 50L344 50"/><text x="316" y="69" text-anchor="middle">pulse</text><text x="10" y="16" class="t">PROGRAM on</text><text x="350" y="16" text-anchor="end">a step every tick</text></svg><figcaption>The plugin repeats the steps the tune used, in this example a drum that alternates between noise and pulse.</figcaption></figure>
+    </div>
+    <p>
+      With PROGRAM on, the waveform, pulse width, pitch movement and arpeggio come from the tune,
+      and the corresponding controls are dimmed. RING, SYNC and SWEEP are not used either. You can
+      still change TUNE, the envelope, the filter and BEND. The program is saved with the project
+      but can't be automated.
+    </p>
+    <p>
+      Instruments extracted from a tune are derived from that tune, and the one you use is saved
+      in your project. Keep that in mind before sharing a project if the tune is someone else's
+      work.
+    </p>
+    <h3 id="export">What an export holds</h3>
+    <p>
+      The export is a ZIP file. It contains a MIDI file with one track per instrument, a patch
+      bank with the instruments, and a text file that lists which instrument belongs to which
+      track and what could not be converted. The REAPER project was made for REAPER 7.86 and the
+      Live set for Live 12.4 beta. Other versions may work but have not been tested. In other
+      DAWs, import the MIDI file, add one UndeadSID per track, drop the patch bank on each and
+      select the instrument for that track.
+    </p>
+    <p>
+      Expect some differences from the original. In the tune three voices share one filter, while
+      in the export every track has its own chip. Filter sweeps are not included, and notes that
+      were tied in the tune get a new attack unless you turn LEGATO on. The notes keep their
+      original timing, so they will not line up with the DAW's grid. Samples can't be played by
+      the instruments and are exported as a separate audio file, which the Live set does not
+      include. As with the instruments, the exported files are derived from the tune.
+    </p>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="container">
+    UndeadSID is free software under the Apache License 2.0. VST is a registered trademark
+    of Steinberg Media Technologies GmbH.
+  </div>
+</footer>
+</body>
+</html>

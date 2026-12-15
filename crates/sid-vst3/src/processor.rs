@@ -42,18 +42,36 @@ struct Engine {
 }
 
 impl Engine {
+    /// Brings the instrument up to the settings. Before a note as well as before sound:
+    /// the chip count and the patch decide which voices can take one.
+    fn settle(&mut self) {
+        let Some(instrument) = self.instrument.as_deref_mut() else {
+            return;
+        };
+        if self.dirty {
+            // Settings are rebuilt from the parameters, which know no program.
+            self.settings.patch.program = self.program;
+            instrument.set_count(self.settings.chips);
+            instrument.set_spread(self.settings.spread);
+            instrument.set_model(self.settings.model);
+            instrument.set_level(self.settings.level);
+            instrument.set_tight(self.settings.tight);
+            instrument.set_patch(&self.settings.patch);
+            instrument.set_pitch_bend(self.settings.bend);
+            self.dirty = false;
+        }
+    }
+
     /// Plays what changed on the editor's keyboard since the last block. Like a live
     /// player, it lands on block boundaries.
     #[cfg(feature = "gui")]
     fn apply_keys(&mut self) {
+        self.settle();
         let keys = self.monitor.keys();
         let legato = self.settings.legato;
-        let chips = self.settings.chips;
         let Some(instrument) = self.instrument.as_deref_mut() else {
             return;
         };
-        // The count decides where a note goes, so it is in force before the note.
-        instrument.set_count(chips);
         for (word, (now, seen)) in keys.iter().zip(self.keys_seen.iter_mut()).enumerate() {
             let mut changed = *now ^ *seen;
             while changed != 0 {
@@ -81,19 +99,9 @@ impl Engine {
         while done < count {
             let n = (count - done).min(CHUNK);
             let (left, right, mean) = (&mut left[..n], &mut right[..n], &mut mean[..n]);
+            self.settle();
             match self.instrument.as_deref_mut() {
                 Some(instrument) => {
-                    if self.dirty {
-                        // Settings are rebuilt from the parameters, which know no program.
-                        self.settings.patch.program = self.program;
-                        instrument.set_count(self.settings.chips);
-                        instrument.set_spread(self.settings.spread);
-                        instrument.set_model(self.settings.model);
-                        instrument.set_level(self.settings.level);
-                        instrument.set_patch(&self.settings.patch);
-                        instrument.set_pitch_bend(self.settings.bend);
-                        self.dirty = false;
-                    }
                     instrument.render(left, right);
                 }
                 None => {
@@ -128,12 +136,11 @@ impl Engine {
     }
 
     fn apply_event(&mut self, event: &Event) {
+        self.settle();
         let legato = self.settings.legato;
-        let chips = self.settings.chips;
         let Some(instrument) = self.instrument.as_deref_mut() else {
             return;
         };
-        instrument.set_count(chips);
         let kind = event.r#type as Event_::EventTypes;
         if kind == Event_::EventTypes_::kNoteOnEvent {
             // SAFETY: the type tag says which union member the host wrote.

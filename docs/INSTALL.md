@@ -49,6 +49,8 @@ Ableton Live, hold Option while you click Rescan in Settings > Plug-Ins, and che
 Add UndeadSID to an instrument track and play a note. You should hear a pulse-wave tone at
 the pitch you play, with up to three notes at once.
 
+Every control is explained at https://wistrand.github.io/undead-sid-synth/reference.html
+
 ## Tunes you drop on the panel
 
 UndeadSID includes no tunes and no patches made from tunes. When you drop a `.sid` file on
@@ -66,9 +68,11 @@ chosen as a MIDI file, the instruments, a REAPER project and an Ableton Live set
 button at the right of the title sets how much of the tune it takes: 1, 3 or 5 minutes
 from the start. That archive is derived from the tune too.
 
-That data is saved with your DAW project. The knob settings are saved like any others. The
-register program is saved while the PROGRAM switch is on; a dropped tune's patches start
-with it off, playing as knob settings. The panel says so while such a patch is loaded.
+The instrument you have loaded is saved with your DAW project. The tune and its other
+instruments are not, so drop the file again to get them back. The knob settings are saved
+like any others. The register program, the instrument's name and the tune's title are saved
+while the PROGRAM switch is on; a dropped tune's patches start with it off, playing as knob
+settings. The panel says so while such a patch is loaded.
 
 If the tune is someone else's work, a project or preset you share carries data derived from
 that work. Whether you may share it is between you and the tune's rights holder; this note

@@ -76,13 +76,16 @@ const PATCH_W: i32 = 34;
 const PATCH_H: i32 = 16;
 /// The legato switch, at the footer's right end under the keys it changes: x and width.
 const LEGATO_X: i32 = W - 12 - LEGATO_W;
-const LEGATO_W: i32 = 46;
+const LEGATO_W: i32 = 40;
+/// Left of it, whether notes on sounding voices start on time.
+const TIGHT_W: i32 = 34;
+const TIGHT_X: i32 = LEGATO_X - 4 - TIGHT_W;
 /// Where the footer's readout starts, and where it has to end: left of the clock label.
 const READOUT_X: i32 = 200;
-/// The spread of the chips over left and right, left of the legato switch: a bar that
+/// The spread of the chips over left and right, left of the two switches: a bar that
 /// is dragged like a knob. x and width.
-const SPREAD_W: i32 = 40;
-const SPREAD_X: i32 = LEGATO_X - 6 - SPREAD_W;
+const SPREAD_W: i32 = 30;
+const SPREAD_X: i32 = TIGHT_X - 4 - SPREAD_W;
 const READOUT_END: i32 = SPREAD_X - 6;
 /// Where the patch name starts, right of the two buttons.
 const PATCH_NAME_X: i32 = 12 + 2 * (PATCH_W + 2) + 6;
@@ -113,6 +116,12 @@ fn black_x(index: i32) -> i32 {
 /// Knob columns shared by the voice rows and the filter row.
 const KNOB_X: [i32; 6] = [176, 228, 280, 332, 384, 436];
 const BUTTON_X: i32 = 44;
+/// RING and SYNC, beside a voice's FILTER switch.
+const CROSS_X: i32 = BUTTON_X + 48;
+const CROSS_W: i32 = 31;
+/// Clear of the first knob's label, which starts at x 48.
+const SWEEP_BAR_X: i32 = 11;
+const SWEEP_BAR_W: i32 = 33;
 const MONITOR: [i32; 4] = [184, 12, 160, 36];
 /// The scope inside the monitor: its width in columns, and its height either side of
 /// the center line.
@@ -170,6 +179,18 @@ enum Face {
     Wave(usize),
 }
 
+/// What makes a control do nothing.
+#[derive(Clone, Copy)]
+enum Idle {
+    Never,
+    /// The voice's waveform parameter is not at this step.
+    UnlessWave(usize, i64),
+    /// One chip plays (the chip count parameter): nothing to spread.
+    AtOneChip(usize),
+    /// No voice has ring or sync on: nothing to sweep.
+    NoCarrier,
+}
+
 #[derive(Clone, Copy)]
 pub struct Control {
     /// Index into the shared value table.
@@ -182,14 +203,17 @@ pub struct Control {
     h: i32,
     face: Face,
     color: Color,
-    /// For a pulse-width knob: the waveform parameter that decides whether it is dimmed.
-    dim_unless_pulse: Option<usize>,
+    /// When the control does nothing and is drawn dim.
+    idle: Idle,
+    /// The voice row whose sound it shapes, if it is one voice's: dim while that voice is
+    /// the source of another, which is heard in its place.
+    sound_of: Option<usize>,
     /// A register program decides this in place of the control: drawn dim while one plays.
     overridden: bool,
     /// A knob drawn as a bar that fills with its value, its label inside.
     bar: bool,
-    /// For the spread: the chip count parameter, which makes it idle at one chip.
-    dim_at_one_chip: Option<usize>,
+    /// A bar that fills from its middle: a value with a sign.
+    signed: bool,
     /// How far the grab area reaches beyond the rectangle: to each side, and below it
     /// over the label. Zero for buttons.
     pad_x: i32,
@@ -203,11 +227,11 @@ pub struct Panel {
 
 fn knob(param: usize, cx: i32, cy: i32, label: &'static str, color: Color) -> Control {
     let half = KNOB_RADIUS + 3;
-    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, dim_unless_pulse: None, overridden: false, bar: false, dim_at_one_chip: None, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
+    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, idle: Idle::Never, sound_of: None, overridden: false, bar: false, signed: false, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
 }
 
 fn button(param: usize, kind: Kind, x: i32, y: i32, w: i32, face: Face, color: Color) -> Control {
-    Control { param, kind, x, y, w, h: 15, face, color, dim_unless_pulse: None, overridden: false, bar: false, dim_at_one_chip: None, pad_x: 0, pad_bottom: 0 }
+    Control { param, kind, x, y, w, h: 15, face, color, idle: Idle::Never, sound_of: None, overridden: false, bar: false, signed: false, pad_x: 0, pad_bottom: 0 }
 }
 
 impl Panel {
@@ -227,18 +251,24 @@ impl Panel {
         for (row, voice) in map.voices.iter().enumerate() {
             let (y, color) = (ROW_Y[row], VOICE_COLORS[row]);
             for wave in 0..4 {
-                controls.push(button(voice.wave, Kind::Radio(wave as u32), BUTTON_X + wave * 24, y + 14, 22, Face::Wave(wave as usize), color));
+                controls.push(Control { sound_of: Some(row), ..button(voice.wave, Kind::Radio(wave as u32), BUTTON_X + wave * 24, y + 14, 22, Face::Wave(wave as usize), color) });
             }
+            // Modulated by the voice before it. Ahead of the knobs: the first one's grab
+            // area reaches over the end of SYNC.
+            controls.push(Control { idle: Idle::UnlessWave(voice.wave, 0), ..button(voice.ring, Kind::Toggle, CROSS_X, y + 34, CROSS_W, Face::Text("RING"), color) });
+            controls.push(button(voice.sync, Kind::Toggle, CROSS_X + CROSS_W + 2, y + 34, CROSS_W, Face::Text("SYNC"), color));
             let knobs = [(voice.tune, "TUNE"), (voice.width, "WIDTH"), (voice.attack, "ATK"), (voice.decay, "DEC"), (voice.sustain, "SUS"), (voice.release, "REL")];
             for (column, (param, label)) in knobs.into_iter().enumerate() {
                 let mut control = knob(param, KNOB_X[column], y + 20, label, color);
                 if column == 1 {
-                    control.dim_unless_pulse = Some(voice.wave);
+                    control.idle = Idle::UnlessWave(voice.wave, 2);
                 }
+                // A source's tune still counts: it sets the interval.
+                control.sound_of = (column > 0).then_some(row);
                 controls.push(control);
             }
             // Whether this voice goes through the shared filter.
-            controls.push(button(voice.filter, Kind::Toggle, BUTTON_X, y + 34, 46, Face::Text("FILTER"), color));
+            controls.push(Control { sound_of: Some(row), ..button(voice.filter, Kind::Toggle, BUTTON_X, y + 34, 46, Face::Text("FILTER"), color) });
         }
 
         let filters = [(map.low_pass, "LP"), (map.band_pass, "BP"), (map.high_pass, "HP")];
@@ -248,6 +278,11 @@ impl Panel {
         controls.push(knob(map.cutoff, KNOB_X[0], FILTER_Y + 20, "CUTOFF", TEXT));
         controls.push(knob(map.resonance, KNOB_X[1], FILTER_Y + 20, "RES", TEXT));
 
+        // The pitch sweep of the voices with ring or sync: the row's knobs fill it, so it
+        // is two bars under the row's name.
+        for (i, (param, label)) in [(map.pitch_sweep, "SWEEP"), (map.pitch_sweep_time, "TIME")].into_iter().enumerate() {
+            controls.push(Control { kind: Kind::Knob, bar: true, signed: i == 0, idle: Idle::NoCarrier, ..button(param, Kind::Toggle, SWEEP_BAR_X, MOD_Y + 15 + i as i32 * 17, SWEEP_BAR_W, Face::Text(label), TEXT) });
+        }
         // Modulation, shared by the three voices, and the pitch wheel's range.
         let modulation = [
             (map.vibrato_rate, "VIB RATE"),
@@ -265,7 +300,8 @@ impl Panel {
 
         // How the keys are played: beside them, not among the knobs of the sound.
         controls.push(button(map.legato, Kind::Toggle, LEGATO_X, FOOTER_Y + 4, LEGATO_W, Face::Text("LEGATO"), TEXT));
-        controls.push(Control { kind: Kind::Knob, bar: true, dim_at_one_chip: Some(map.chips), ..button(map.spread, Kind::Toggle, SPREAD_X, FOOTER_Y + 4, SPREAD_W, Face::Text("WIDE"), TEXT) });
+        controls.push(button(map.tight, Kind::Toggle, TIGHT_X, FOOTER_Y + 4, TIGHT_W, Face::Text("TIGHT"), TEXT));
+        controls.push(Control { kind: Kind::Knob, bar: true, idle: Idle::AtOneChip(map.chips), ..button(map.spread, Kind::Toggle, SPREAD_X, FOOTER_Y + 4, SPREAD_W, Face::Text("WIDE"), TEXT) });
 
         if !params.patches.is_empty() {
             for (i, step) in [-1, 1].into_iter().enumerate() {
@@ -276,9 +312,9 @@ impl Panel {
 
         // What a register program decides for itself: waveform, pulse width, modulation.
 
-        let mut programmed = vec![map.vibrato_rate, map.vibrato_depth, map.vibrato_delay, map.sweep_rate, map.sweep_depth, map.arp, map.arp_speed];
+        let mut programmed = vec![map.vibrato_rate, map.vibrato_depth, map.vibrato_delay, map.sweep_rate, map.sweep_depth, map.arp, map.arp_speed, map.pitch_sweep, map.pitch_sweep_time];
 
-        programmed.extend(map.voices.iter().flat_map(|voice| [voice.wave, voice.width]));
+        programmed.extend(map.voices.iter().flat_map(|voice| [voice.wave, voice.width, voice.ring, voice.sync]));
 
         for control in &mut controls {
 
@@ -399,6 +435,36 @@ impl Panel {
 
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
         self.controls.iter().position(|c| x >= c.x - c.pad_x && x < c.x + c.w + c.pad_x && y >= c.y && y < c.y + c.h + c.pad_bottom)
+    }
+
+    /// Whether ring or sync is on for voice row `row`.
+    fn is_carrier(&self, row: usize, value: &dyn Fn(usize) -> f64) -> bool {
+        let voice = &self.params.map.voices[row];
+        value(voice.ring) >= 0.5 || value(voice.sync) >= 0.5
+    }
+
+    /// Whether turning on the switch `param` would make every voice the source of another,
+    /// and the patch silent.
+    pub fn would_silence(&self, param: usize, value: &dyn Fn(usize) -> f64) -> bool {
+        let voices = &self.params.map.voices;
+        let row = voices.iter().position(|voice| voice.ring == param || voice.sync == param);
+        row.is_some_and(|row| (0..voices.len()).all(|other| other == row || self.is_carrier(other, value)))
+    }
+
+    /// Whether a control does nothing under the current values.
+    fn is_idle(&self, control: &Control, value: &dyn Fn(usize) -> f64, program_on: bool) -> bool {
+        // What a playing program decides is shown, but as not in charge.
+        if program_on && control.overridden {
+            return true;
+        }
+        let idle = match control.idle {
+            Idle::Never => false,
+            Idle::UnlessWave(wave, step) => self.step_of(wave, value(wave)) != step,
+            Idle::AtOneChip(chips) => self.step_of(chips, value(chips)) == 0,
+            Idle::NoCarrier => !(0..3).any(|row| self.is_carrier(row, value)),
+        };
+        // A program ignores the switches, so no voice is a source under one.
+        idle || !program_on && control.sound_of.is_some_and(|row| self.is_carrier((row + 1) % 3, value))
     }
 
     fn step_of(&self, param: usize, value: f64) -> i64 {
@@ -591,21 +657,20 @@ impl Panel {
             let steps = self.params.infos.get(control.param).map_or(1, |i| i.steps.max(1));
             let step = (v * steps as f64).round() as u32;
             let highlighted = active == Some(index);
-            // What a playing program decides is shown, but as not in charge.
-            let overridden = program_on && control.overridden;
+            let dimmed = self.is_idle(control, &value, program_on);
             match control.kind {
                 Kind::Knob if control.bar => {
-                    let idle = control.dim_at_one_chip.is_some_and(|chips| self.step_of(chips, value(chips)) == 0);
-                    let (edge, fill, ink) = if idle { (DISABLED, DISABLED, DISABLED_INK) } else { (control.color, ACCENT, control.color) };
+                    let (edge, fill, ink) = if dimmed { (DISABLED, DISABLED, DISABLED_INK) } else { (control.color, ACCENT, control.color) };
                     canvas.fill_rect(control.x, control.y, control.w, control.h, BG);
-                    canvas.fill_rect(control.x + 1, control.y + 1, ((control.w - 2) as f64 * v).round() as i32, control.h - 2, fill);
+                    let (room, to) = (control.w - 2, ((control.w - 2) as f64 * v).round() as i32);
+                    let from = if control.signed { room / 2 } else { 0 };
+                    canvas.fill_rect(control.x + 1 + from.min(to), control.y + 1, (to - from).abs(), control.h - 2, fill);
                     canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { edge });
                     if let Face::Text(label) = control.face {
                         canvas.text(control.x + (control.w - text_width(label)) / 2 + 1, control.y + 4, label, ink);
                     }
                 }
                 Kind::Knob => {
-                    let dimmed = overridden || control.dim_unless_pulse.is_some_and(|wave| (value(wave) * 3.0).round() as u32 != 2);
                     let color = if dimmed { DISABLED_INK } else { control.color };
                     let (cx, cy) = (control.x + control.w / 2, control.y + control.h / 2);
                     for r in [KNOB_RADIUS + 3, KNOB_RADIUS + 2] {
@@ -631,7 +696,7 @@ impl Panel {
                         _ => step != 0,
                     };
                     // The chosen one stays readable; the rest sink into the panel.
-                    let color = if !overridden { control.color } else if on { DISABLED_INK } else { DISABLED };
+                    let color = if !dimmed { control.color } else if on { DISABLED_INK } else { DISABLED };
                     let (back, ink) = if on { (color, BG) } else { (BG, color) };
                     canvas.fill_rect(control.x, control.y, control.w, control.h, back);
                     canvas.frame_rect(control.x, control.y, control.w, control.h, if highlighted { TEXT } else { color });

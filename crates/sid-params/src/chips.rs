@@ -97,6 +97,13 @@ impl Chips {
         }
     }
 
+    /// Whether notes on sounding voices start on time ([Instrument::set_tight]).
+    pub fn set_tight(&mut self, tight: bool) {
+        for chip in &mut self.chips {
+            chip.set_tight(tight);
+        }
+    }
+
     pub fn set_level(&mut self, level: f32) {
         for chip in &mut self.chips {
             chip.set_level(level);
@@ -125,7 +132,8 @@ impl Chips {
     }
 
     /// Starts a note. Chip choice, in order: the chip already holding this note; the
-    /// first chip with a voice that holds none; the chip holding the note held longest,
+    /// first chip with a voice that holds none and can take one (a source of ring or sync
+    /// cannot); the chip holding the note held longest,
     /// which loses it. With `legato`, a note played while exactly one other note is held
     /// is tied to that note: its voice moves to the new pitch with no new attack, and
     /// the first note's note-off, when it comes, does nothing. With no note or with two
@@ -146,7 +154,7 @@ impl Chips {
                 return;
             }
         }
-        let free = self.active().iter().position(|chip| (0..sid_instrument::VOICES).any(|voice| chip.held_note(voice).is_none()));
+        let free = self.active().iter().position(|chip| (0..sid_instrument::VOICES).any(|voice| chip.takes_notes(voice) && chip.held_note(voice).is_none()));
         let chip = free.unwrap_or_else(|| {
             // Every voice holds a note: the chip with the oldest gives it up, and its
             // own rule picks that same voice.
@@ -262,6 +270,27 @@ mod tests {
         // A note-off reaches whichever chip holds the note.
         four.note_off(51);
         assert!(!held(&four).contains(&51));
+    }
+
+    #[test]
+    fn a_chip_with_a_source_passes_its_third_note_on() {
+        let mut two = chips(2);
+        let mut patch = Patch::default();
+        patch.voices[0].ring = true; // voice 3 is its source
+        two.set_patch(&patch);
+        for note in [40, 41, 42, 43] {
+            two.note_on(note, false);
+        }
+        assert_eq!(two.notes()[..6], [40, 41, NO_NOTE, 42, 43, NO_NOTE]);
+        // Full: the oldest goes.
+        two.note_on(44, false);
+        assert_eq!(two.notes()[..6], [44, 41, NO_NOTE, 42, 43, NO_NOTE]);
+        // Nothing but sources: no note, and no panic.
+        patch.voices.iter_mut().for_each(|voice| voice.sync = true);
+        two.set_patch(&patch);
+        two.note_on(50, false);
+        two.note_on(51, true);
+        assert!(held(&two).is_empty());
     }
 
     #[test]

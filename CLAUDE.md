@@ -14,13 +14,13 @@ Status: milestones 1 to 4 in progress, tested in REAPER on Linux x64 and in Able
 Beta on macOS. Windows is untested. v0.1.0 is published as a pre-release (2026-12-14), so
 the invariants below about published builds are in force. `sid-vst3`
 plays one to four chips through `sid-instrument` with host parameters and saves its settings in the
-project. The editor has every control (a legato switch among them), a live monitor, a keyboard,
+project. The editor has every control (legato and tight timing switches among them), a live monitor, a keyboard,
 factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` bank gives its instruments as
-patches, each with a register program that the project saves with a label naming it. The panel steps through a
+patches, each with a register program that the project saves with a label naming it; the tune itself is never saved. The panel steps through a
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
-The stepper, PLAY, the label, the export lengths and the packed Live set came after v0.1.0 and are not released. It needs the sibling checkout at
-`../undead-sid` to build, at `62d3634` or later (`Program::gate_ticks` and `cut`; temporary path dependency, see the
+The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing came after v0.1.0 and are not released. It needs the sibling checkout at
+`../undead-sid` to build, at `0e6f2e9` or later (`VoicePatch::ring` and `sync`, `Patch::pitch_sweep`, `Instrument::set_tight`; temporary path dependency, see the
 plan).
 
 ```
@@ -48,7 +48,7 @@ a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a re
 | `crates/sid-standalone/` | `undead-sid`: the editor as its own program (Linux, piped audio), the tune-patch check tool and `--export`                                                                                                                                                                                                                                                                                                                                                                                        |
 | `scripts/`               | user-run packaging per platform and the dependency listing; `.github/workflows/` runs the macOS and Windows ones on GitHub runners, started by hand, and `release.yml` builds all three into a draft release when a version tag is pushed                                                                                                                                                                                                                                                         |
 | `docs/INSTALL.md`        | the user install guide shipped in every archive                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `docs/` (the rest)       | the project web page with the live panel; `undead_sid.wasm` and `demo/` are committed build products                                                                                                                                                                                                                                                                                                                                                                                              |
+| `docs/` (the rest)       | the project web page with the live panel, and `reference.html`, every control explained (a test checks its parameter tables); `undead_sid.wasm` and `demo/` are committed build products                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ## Commands
 
@@ -64,6 +64,7 @@ scripts/package-macos.sh                                 # on macOS, universal, 
 scripts/package-windows.ps1                              # on Windows x64
 scripts/build-web.sh                                     # sid-web -> docs/undead_sid.wasm; rerun after any panel, parameter, patch or chip change
 scripts/build-demo.sh                                    # docs/demo/: clean_room.sid, its sound, the export's sound and the export; needs lame; rerun after an extractor, instrument or export change
+scripts/build-shots.sh                                   # the page's panel pictures, docs/screenshot.png and docs/panel-*.png; needs ImageMagick; rerun after a panel change
 scripts/dep-review.sh [--editor]                         # crates and licenses per target
 ```
 
@@ -114,7 +115,7 @@ change to those contracts.
 
 ## Conventions
 
-- Rust only, except the web page's glue (`docs/player.js`, `docs/player-worklet.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh` and `scripts/build-demo.sh`.
+- Rust only, except the web page's glue (`docs/player.js`, `docs/player-worklet.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh`, `scripts/build-demo.sh` and `scripts/build-shots.sh`.
 - Never run tests, formatters or installers unless the user asks. Scripts that download or
   need platform tools are user-run.
 - Verify headless where possible: render through the instrument and assert on samples.

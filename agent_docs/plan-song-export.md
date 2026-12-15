@@ -425,9 +425,9 @@ edits a note, and finds everything again after reopening the project.
   steps, no test bit. The reconstruction check in
   `undead-sid` measures `PatchSynth`, so the plugin is further from the tune than that
   check reports. `mapping.json` lists what was dropped per patch.
-- Notes whose patch has a fast attack and a slow release speak about 30 ms late (open item
-  in [plan.md](plan.md)). In a sequenced tune that is audible as loose timing; a hard
-  restart in `sid-instrument` would fix it and matters more here than for live playing.
+- Notes on a voice that still sounds mostly start about 33 ms late, as the tune's own did.
+  The projects and `--replay` have the plugin's TIGHT off for that reason: with it on,
+  `clean_room.sid` ran 30 ms ahead of the tune ([plan.md](plan.md), "Tight timing").
 - The plugin steps programs from its own sample count (50 times a second, times
   `Program::speed`), not from the tune's frames. A note starts on its sample, and its
   program then runs on a grid up to one step off the tune's.

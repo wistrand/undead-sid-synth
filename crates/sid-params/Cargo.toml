@@ -24,6 +24,10 @@ sid-player = { path = "../../../undead-sid/crates/sid-player", optional = true }
 sid-core = { path = "../../../undead-sid/crates/sid-core", optional = true }
 
 [[example]]
+name = "panel_shots"
+required-features = ["editor", "tune"]
+
+[[example]]
 name = "panel_export"
 required-features = ["editor", "tune"]
 

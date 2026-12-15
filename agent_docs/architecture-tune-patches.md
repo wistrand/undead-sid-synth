@@ -147,8 +147,22 @@ section. A section that is cut short, or of a format this build
 does not know, is taken as absent and the parameters still load. The byte layout is in
 the header of `crates/sid-params/src/program.rs`.
 
+The tune itself is not saved, on purpose (user's choice; reasons reviewed 2026-12-15):
+
+- The instance needs the loaded instrument to sound the same after a reload. It needs the
+  tune only for PLAY, EXPORT and choosing another instrument.
+- A `.sid` file is the whole work. One instrument is settings and a short table, with no
+  melody or arrangement. The difference is one of degree: a program is still derived from
+  the tune, so the notice stays.
+- People share projects without knowing what is inside. An export carries far more of the
+  tune, but the user asks for that file.
+
+An idea, not planned: a fingerprint of the file and the subsong number in a new section, so
+that a tune dropped again is recognized. Never save its path, which can hold a user's name.
+
 ## Rules
 
+- Never save a dropped tune's bytes or path in the state.
 - Never bundle or commit anything extracted from a tune: patch lists, program bytes,
   renders, projects that hold a `PROG` section from one. The two tunes in
   `undead-sid/docs/tunes` are original and are the ones to test with.
@@ -196,8 +210,10 @@ patches are from. It is not the patches playing.
   dropped in this session (the button only if it came from a disk): the file is not saved, so a reloaded project has no button until the tune is
   dropped again.
 - A program's first step lasts between one and two ticks, since the instrument's tick is
-  not restarted at the note-on (reported by the `undead-sid` session, 2026-12-14; a fix
-  belongs in `sid-instrument`).
+  not restarted at the note-on. Since `undead-sid` `0e6f2e9` (2026-12-15) all parts of a
+  program share that count. Before, the waveform ran one tick behind the pitch and a
+  drum's noise and tone swapped pitches. Saved projects with a program sound different
+  for it, mostly on drums.
 - With one instance per instrument nothing ends a note when the tune gave its voice to
   another instrument, and ring modulation and sync have no partner voice. `Program::cut`
   covers the note ends the tune wrote an envelope cut for. Where the tune wrote none and
@@ -205,13 +221,16 @@ patches are from. It is not the patches playing.
   bass two frames after its gate), the note rings out its full release in a host.
 - A patch holds one filter cutoff. A tune that moves the cutoff through each hit (the
   same snare: a step lower every frame) is played with the cutoff still.
-- The patch list is not saved: after a reload the sound is there with its name and the
-  tune's title, the list is not.
+- The patch list is not saved: after a reload the sound is there, the list is not. Its name
+  and the tune's title are there only if PROGRAM was on, since `NAME` follows a program. A
+  tune's patch saved as knob settings reloads with no name, title or notice.
 - Only the page can take a tune's patches out again (Remove tune, `Ui::forget_tune`: back
   to the factory list, the first factory patch if a tune patch was loaded, no program).
   The plugin and the standalone have no control for it; another drop replaces the list.
-- Notes of a patch whose attack is faster than its release speak about 30 ms late: the
-  chip's envelope counter has to wrap, and the instrument does no hard restart.
+- With TIGHT off, a note on a voice that still sounds mostly starts about 33 ms late: the
+  chip's envelope counter has to wrap. With it on, 12 ms at most ([plan.md](plan.md),
+  "Tight timing"). A tune that calls its player several times a frame can then lose a
+  program's first steps to the wait.
 - No lights on the keys for which voice plays.
 - Notes a tune tied are legato only with the LEGATO switch on, which covers ties within
   one instance only

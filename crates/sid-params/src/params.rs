@@ -28,6 +28,11 @@ pub const LEGATO: u32 = 22;
 pub const CHIPS: u32 = 23;
 /// How far the chips are spread over left and right, in percent. With one chip, nothing.
 pub const SPREAD: u32 = 24;
+/// Whether a note on a voice that still sounds starts on time
+/// ([sid_instrument::Instrument::set_tight]) or up to 33 ms late, as the chip's envelope
+/// has it. How notes are played, not part of a sound. On by default; a state from before
+/// it existed means off (`sid-vst3`'s `state::decode`), so old projects play as they did.
+pub const TIGHT: u32 = 25;
 pub const VIBRATO_RATE: u32 = 30;
 pub const VIBRATO_DEPTH: u32 = 31;
 pub const VIBRATO_DELAY: u32 = 32;
@@ -35,6 +40,10 @@ pub const SWEEP_RATE: u32 = 33;
 pub const SWEEP_DEPTH: u32 = 34;
 pub const ARP: u32 = 35;
 pub const ARP_SPEED: u32 = 36;
+/// Where the pitch of a voice with RING or SYNC starts, in semitones from its own, and how
+/// long it takes to get home. Not [SWEEP_RATE]'s sweep, which is the pulse width's.
+pub const PITCH_SWEEP: u32 = 37;
+pub const PITCH_SWEEP_TIME: u32 = 38;
 /// Voice parameters are `VOICE_BASE * (voice + 1) + offset`.
 pub const VOICE_BASE: u32 = 100;
 pub const V_WAVE: u32 = 0;
@@ -45,6 +54,10 @@ pub const V_DECAY: u32 = 4;
 pub const V_SUSTAIN: u32 = 5;
 pub const V_RELEASE: u32 = 6;
 pub const V_FILTER: u32 = 7;
+/// Ring modulation and hard sync by the voice before this one, which then plays no notes
+/// ([sid_instrument::Patch::is_source]).
+pub const V_RING: u32 = 8;
+pub const V_SYNC: u32 = 9;
 
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -77,6 +90,11 @@ const ATTACK_TIMES: &[&str] = &[
 const DECAY_TIMES: &[&str] = &[
     "6 ms", "24 ms", "48 ms", "72 ms", "114 ms", "168 ms", "204 ms", "240 ms", "300 ms", "750 ms", "1.5 s", "2.4 s", "3 s", "9 s", "15 s", "24 s",
 ];
+/// The sweep's times, and what each is in modulation ticks (50 a second).
+const SWEEP_TIMES: &[&str] = &[
+    "20 ms", "40 ms", "60 ms", "80 ms", "120 ms", "160 ms", "200 ms", "260 ms", "320 ms", "400 ms", "500 ms", "700 ms", "1 s", "1.5 s", "2 s", "3 s",
+];
+const SWEEP_TICKS: [u8; 16] = [1, 2, 3, 4, 6, 8, 10, 13, 16, 20, 25, 35, 50, 75, 100, 150];
 
 const fn number(id: u32, title: &'static str, short: &'static str, units: &'static str, min: i32, max: i32, default: i32) -> ParamDef {
     ParamDef { id, title, short, units, min, max, default, kind: Kind::Number }
@@ -119,12 +137,14 @@ macro_rules! voice {
                 default: 1,
                 kind: Kind::Toggle,
             },
+            toggle(VOICE_BASE * ($voice + 1) + V_RING, concat!("V", $n, " Ring Mod"), concat!("V", $n, " Ring")),
+            toggle(VOICE_BASE * ($voice + 1) + V_SYNC, concat!("V", $n, " Hard Sync"), concat!("V", $n, " Sync")),
         ]
     };
 }
 
-const GLOBAL_COUNT: usize = 19;
-const VOICE_COUNT: usize = 8;
+const GLOBAL_COUNT: usize = 22;
+const VOICE_COUNT: usize = 10;
 
 const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     ParamDef { id: MODEL, title: "Chip Model", short: "Model", units: "", min: 0, max: 1, default: 0, kind: Kind::Choice(MODELS) },
@@ -144,7 +164,10 @@ const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     number(SWEEP_DEPTH, "Pulse Sweep Depth", "PWM Depth", "", 0, 15, 0),
     ParamDef { id: ARP, title: "Arpeggio", short: "Arp", units: "", min: 0, max: 6, default: 0, kind: Kind::Choice(ARPS) },
     number(ARP_SPEED, "Arpeggio Speed", "Arp Speed", "ticks", 1, 16, 2),
+    number(PITCH_SWEEP, "Pitch Sweep", "Ptch Swp", "st", -24, 24, 0),
+    time(PITCH_SWEEP_TIME, "Pitch Sweep Time", "Swp Time", SWEEP_TIMES, 10),
     toggle(LEGATO, "Legato", "Legato"),
+    ParamDef { id: TIGHT, title: "Tight Timing", short: "Tight", units: "", min: 0, max: 1, default: 1, kind: Kind::Toggle },
     number(CHIPS, "Chips", "Chips", "", 1, 4, 1),
     number(SPREAD, "Chip Spread", "Spread", "%", 0, 100, 0),
 ];
@@ -231,6 +254,8 @@ pub struct Settings {
     pub bend: i32,
     /// Whether a note played over one held note is tied to it.
     pub legato: bool,
+    /// Whether a note on a sounding voice starts on time.
+    pub tight: bool,
     /// Chips playing, 1..=4.
     pub chips: usize,
     /// Their spread over left and right, 0 to 1.
@@ -244,7 +269,7 @@ impl Settings {
     }
 
     pub fn from_plain(plain: &[i32; COUNT]) -> Settings {
-        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0, legato: false, chips: 1, spread: 0.0 };
+        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0, legato: false, tight: true, chips: 1, spread: 0.0 };
         for (index, value) in plain.iter().enumerate() {
             settings.set_plain(index, *value);
         }
@@ -281,6 +306,7 @@ impl Settings {
             HIGH_PASS => self.patch.high_pass = plain != 0,
             BEND_RANGE => self.patch.bend_range = plain as u8,
             LEGATO => self.legato = plain != 0,
+            TIGHT => self.tight = plain != 0,
             CHIPS => self.chips = plain as usize,
             SPREAD => self.spread = plain as f32 / 100.0,
             PITCH_BEND => self.bend = plain,
@@ -301,6 +327,13 @@ impl Settings {
                 }
             }
             ARP_SPEED => self.patch.modulation.arp_speed = plain as u8,
+            PITCH_SWEEP | PITCH_SWEEP_TIME => {
+                let of = |id: u32| index_of(id).map_or(0, |index| self.plain[index]);
+                let (from, time) = (of(PITCH_SWEEP), of(PITCH_SWEEP_TIME));
+                self.patch.pitch_sweep = from as i8;
+                // With nowhere to come from the time means nothing.
+                self.patch.pitch_sweep_ticks = if from == 0 { 0 } else { SWEEP_TICKS[time as usize & 15] };
+            }
             id => {
                 let voice = &mut self.patch.voices[(id / VOICE_BASE - 1) as usize];
                 match id % VOICE_BASE {
@@ -318,7 +351,10 @@ impl Settings {
                     V_DECAY => voice.decay = plain as u8,
                     V_SUSTAIN => voice.sustain = plain as u8,
                     V_RELEASE => voice.release = plain as u8,
-                    _ => voice.filtered = plain != 0,
+                    V_FILTER => voice.filtered = plain != 0,
+                    V_RING => voice.ring = plain != 0,
+                    V_SYNC => voice.sync = plain != 0,
+                    _ => {}
                 }
             }
         }
@@ -354,6 +390,34 @@ mod tests {
         }
     }
 
+    /// docs/reference.html is written by hand. Every parameter has a row there with its
+    /// name in the DAW, its range and its default; the voices share V1's rows.
+    #[test]
+    fn the_reference_page_has_every_parameter() {
+        let page = include_str!("../../../docs/reference.html");
+        for index in 0..COUNT {
+            let def = def(index).unwrap();
+            let show = |plain: i32| def.display(def.to_normalized(plain));
+            let unit = if def.units.is_empty() { String::new() } else { format!(" {}", def.units) };
+            let range = match def.kind {
+                Kind::Toggle => "Off, On".to_string(),
+                Kind::Choice(names) => names.join(", "),
+                _ => format!("{} to {}{unit}", show(def.min), show(def.max)),
+            };
+            let name = def.title.replace("V2 ", "V1 ").replace("V3 ", "V1 ");
+            let row = format!("<td>{name}</td><td>{range}</td><td>{}{unit}</td>", show(def.default));
+            assert!(page.contains(&row), "docs/reference.html has no row with {row}");
+        }
+        let (front, readme) = (include_str!("../../../docs/index.html"), include_str!("../../../README.md"));
+        let patches = format!("{} factory patches", crate::patches::FACTORY.len());
+        for (name, text) in [("docs/reference.html", page), ("docs/index.html", front), ("README.md", readme)] {
+            assert!(text.contains(&patches), "{name} does not say {patches}");
+        }
+        for (name, text) in [("docs/reference.html", page), ("docs/index.html", front)] {
+            assert!(text.contains(&format!("All {COUNT} settings")), "{name} does not say {COUNT} settings");
+        }
+    }
+
     #[test]
     fn settings_follow_the_parameters() {
         let mut settings = Settings::new();
@@ -373,6 +437,16 @@ mod tests {
         assert!(!settings.patch.voices[0].filtered && settings.patch.voices[1].filtered);
         assert_eq!(settings.patch.modulation.arp, Arp::MinorOctave);
         assert_eq!(settings.bend, -8192);
+        // Ring and sync are their own switches: the filter's stays where it was.
+        settings.apply(VOICE_BASE * 2 + V_RING, 1.0);
+        settings.apply(VOICE_BASE * 3 + V_SYNC, 1.0);
+        let voices = &settings.patch.voices;
+        assert_eq!([0, 1, 2].map(|v| (voices[v].ring, voices[v].sync, voices[v].filtered)), [(false, false, false), (true, false, true), (false, true, true)]);
+        // The sweep is off without a depth, whatever its time.
+        settings.apply(PITCH_SWEEP_TIME, 1.0);
+        assert_eq!((settings.patch.pitch_sweep, settings.patch.pitch_sweep_ticks), (0, 0));
+        settings.apply(PITCH_SWEEP, 1.0);
+        assert_eq!((settings.patch.pitch_sweep, settings.patch.pitch_sweep_ticks), (24, 150));
         assert!(settings.apply(9999, 0.5).is_none());
         // Rebuilding from the plain values gives the same state.
         let rebuilt = Settings::from_plain(settings.plain());

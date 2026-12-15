@@ -244,6 +244,10 @@ pub struct VoiceMap {
     pub release: usize,
     /// Whether the voice goes through the filter.
     pub filter: usize,
+    /// Whether the voice before it modulates it, by ring or by sync. That voice then
+    /// plays no notes.
+    pub ring: usize,
+    pub sync: usize,
 }
 
 /// Which parameter index each control of the panel edits.
@@ -264,8 +268,13 @@ pub struct ParamMap {
     pub arp: usize,
     pub arp_speed: usize,
     pub bend_range: usize,
+    /// Where the pitch of a voice with ring or sync starts, and how long it sweeps.
+    pub pitch_sweep: usize,
+    pub pitch_sweep_time: usize,
     /// Whether a note played over one held note is tied to it.
     pub legato: usize,
+    /// Whether a note on a voice that still sounds starts on time.
+    pub tight: usize,
     /// How many chips play, and how far they are spread over left and right.
     pub chips: usize,
     pub spread: usize,

@@ -468,6 +468,12 @@ fn track_sound(song: &Song, model: i32, index: usize) -> ([i32; params::COUNT], 
     if let Some(at) = params::index_of(params::LEGATO) {
         plain[at] = (index < song.patches.len() && legato_track(song, index)) as i32;
     }
+    // The notes are timed where the tune raised the gate, and the tune's own sound was as
+    // late as the chip makes it. Starting them on time puts them ahead of it: 30 ms in
+    // `clean_room.sid`.
+    if let Some(at) = params::index_of(params::TIGHT) {
+        plain[at] = 0;
+    }
     (plain, program)
 }
 

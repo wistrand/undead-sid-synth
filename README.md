@@ -5,6 +5,8 @@ runs as a VST3 plugin in a DAW, as a program of its own on Linux, and in a web b
 
 Try it without installing anything: <https://wistrand.github.io/undead-sid-synth/>
 
+Every control explained: <https://wistrand.github.io/undead-sid-synth/reference.html>
+
 Status: early development. The plugin is tested in REAPER on Linux and in Ableton Live 12
 Beta on macOS. The Windows build compiles and has never been run.
 
@@ -27,9 +29,12 @@ No installer, no account, no sample packs, no internet connection.
 - Triangle, saw, pulse and noise per voice, with pulse width and ADSR
 - Low-pass, band-pass and high-pass filter with cutoff and resonance, per-voice routing
 - Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
+- Ring modulation and hard sync per voice, with a pitch sweep (after v0.1.0)
 - Pitch bend, and a legato switch that ties a note played over a held one
+- A tight switch that starts fast notes on time. Off, they can be up to 33 ms late, as on
+  the chip (after v0.1.0)
 - 6581 or 8580, selectable
-- Its own pixel-art interface with an oscilloscope, a keyboard and 24 factory patches, and
+- Its own pixel-art interface with an oscilloscope, a keyboard and 26 factory patches, and
   a plugin build without it for hosts that show their own controls
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
   can edit, or as the frame-by-frame register program the tune used. Step through the
@@ -42,7 +47,8 @@ No installer, no account, no sample packs, no internet connection.
 ## Tunes and saved projects
 
 UndeadSID includes no tunes and no patches made from tunes. Patches made by dropping a
-`.sid` file are derived from that tune and are saved with your DAW project. If the tune is
+`.sid` file are derived from that tune, and the one you have loaded is saved with your DAW
+project. The tune itself is not. If the tune is
 someone else's work, sharing the project shares data derived from it. The same goes for
 an archive exported from a tune. See "Tunes you drop on the panel" in
 [docs/INSTALL.md](docs/INSTALL.md).
@@ -57,6 +63,7 @@ cargo build --release -p sid-vst3        # the plugin
 cargo run --release -p sid-standalone    # the standalone program (Linux)
 scripts/build-web.sh                     # the web page's wasm, into docs/
 scripts/build-demo.sh                    # the web page's demo, into docs/demo/ (needs lame)
+scripts/build-shots.sh                   # the web page's pictures of the panel (needs ImageMagick)
 ```
 
 The web page is served from `docs/`. Its demo plays Clean Room, a tune written for the

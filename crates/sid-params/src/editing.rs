@@ -24,6 +24,8 @@ pub fn editor_params() -> EditorParams {
             sustain: index(base + params::V_SUSTAIN),
             release: index(base + params::V_RELEASE),
             filter: index(base + params::V_FILTER),
+            ring: index(base + params::V_RING),
+            sync: index(base + params::V_SYNC),
         }
     };
     let map = ParamMap {
@@ -42,7 +44,10 @@ pub fn editor_params() -> EditorParams {
         arp: index(params::ARP),
         arp_speed: index(params::ARP_SPEED),
         bend_range: index(params::BEND_RANGE),
+        pitch_sweep: index(params::PITCH_SWEEP),
+        pitch_sweep_time: index(params::PITCH_SWEEP_TIME),
         legato: index(params::LEGATO),
+        tight: index(params::TIGHT),
         chips: index(params::CHIPS),
         spread: index(params::SPREAD),
         voices: [voice(0), voice(1), voice(2)],

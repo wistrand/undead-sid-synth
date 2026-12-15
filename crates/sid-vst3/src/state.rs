@@ -117,6 +117,11 @@ pub fn decode(bytes: &[u8]) -> Result<[i32; COUNT], StateError> {
         return Err(StateError::Truncated);
     }
     let mut plain = params::default_plain();
+    // Not the default for a state without it: that project was made with notes as late as
+    // the chip has them, and plays as it did.
+    if let Some(index) = params::index_of(params::TIGHT) {
+        plain[index] = 0;
+    }
     for entry in entries.take(count) {
         let id = u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
         let value = i32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
@@ -295,6 +300,9 @@ mod tests {
         let mut expected = params::default_plain();
         expected[params::index_of(params::CUTOFF).unwrap()] = 300;
         expected[params::index_of(params::RESONANCE).unwrap()] = 15;
+        // Saved before the switch existed: off, though a new instance has it on.
+        assert_eq!(expected[params::index_of(params::TIGHT).unwrap()], 1);
+        expected[params::index_of(params::TIGHT).unwrap()] = 0;
         assert_eq!(plain, expected);
     }
 

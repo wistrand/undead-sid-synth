@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UndeadSID: a SID chip synth for your DAW and browser</title>
+<title>UndeadSID Synth: the SID chip in your DAW and browser</title>
 <meta name="description" content="A free synth that plays the Commodore 64 sound chips, MOS 6581 and 8580, as a VST3 plugin and in the browser. Up to four chips of three voices, vibrato, pulse sweeps and arpeggios, and the instruments of any .sid tune you drop on it. Free and open source.">
 <meta name="theme-color" content="#0e0d1a">
 <meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
@@ -11,8 +11,8 @@
 <link rel="canonical" href="https://wistrand.github.io/undead-sid-synth/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%23f0a04b'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%239a5a14' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="UndeadSID">
-<meta property="og:title" content="UndeadSID: a SID chip synth for your DAW and browser">
+<meta property="og:site_name" content="UndeadSID Synth">
+<meta property="og:title" content="UndeadSID Synth: the SID chip in your DAW and browser">
 <meta property="og:description" content="A free synth that plays the Commodore 64 sound chips, MOS 6581 and 8580, as a VST3 plugin and in the browser. Up to four chips of three voices, vibrato, pulse sweeps and arpeggios, and the instruments of any .sid tune you drop on it. Free and open source.">
 <meta property="og:url" content="https://wistrand.github.io/undead-sid-synth/">
 <meta property="og:image" content="https://wistrand.github.io/undead-sid-synth/screenshot.png">
@@ -20,21 +20,22 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=20261214zk">
+<link rel="stylesheet" href="style.css?v=20261215b">
 </head>
 <body>
 
 <nav>
   <div class="container">
-    <a class="brand" href="#top"><img src="logo.svg" alt="" width="24" height="24">UndeadSID</a>
+    <a class="brand" href="#top"><img src="logo.svg" alt="" width="24" height="24">UndeadSID Synth</a>
     <div class="links">
       <a href="#editor">Try it</a>
       <a href="#demo">Demo</a>
       <a href="#releases">Releases</a>
       <a href="#sound">Sound</a>
+      <a href="reference.html">Reference</a>
       <a href="#how">How it works</a>
       <a href="#build">Build</a>
-      <a href="https://wistrand.github.io/undead-sid/">undead-sid</a>
+      <a href="https://wistrand.github.io/undead-sid/">Chip model</a>
       <a href="https://github.com/wistrand/undead-sid-synth">GitHub</a>
     </div>
   </div>
@@ -42,13 +43,11 @@
 
 <header class="hero" id="top">
   <div class="container">
-    <h1 class="sr-only">UndeadSID</h1>
+    <h1 class="sr-only">UndeadSID Synth</h1>
     <p>
-      A free synth that plays the sound chips of the Commodore&nbsp;64, the MOS&nbsp;6581
-      and&nbsp;8580. It runs as a VST3 plugin in a DAW and here in the browser. Each chip has
-      three voices and one filter, and you can stack up to four. Drop a <code>.sid</code> tune
-      on it and play that tune's <a href="#sound">instruments</a> yourself, or export the tune
-      as MIDI to rework in a&nbsp;DAW. Free and open&nbsp;source.
+      A free, open source synth that plays the Commodore&nbsp;64's SID chip, as a VST3 plugin and in the
+      browser. Drop a <code>.sid</code> tune on it to play the tune's
+      <a href="#sound">instruments</a> yourself or export it as&nbsp;MIDI.
     </p>
   </div>
 </header>
@@ -132,7 +131,7 @@
       </div>
       <div class="node f-zip">
         <h3>The export</h3>
-        <p><a href="demo/clean_room-export.zip" download>clean_room-export.zip</a>, 202&nbsp;kB</p>
+        <p><a href="demo/clean_room-export.zip" download>clean_room-export.zip</a>, 205&nbsp;kB</p>
         <p class="holds">The notes as a MIDI file, the instruments, a REAPER project and an Ableton Live set.</p>
       </div>
       <div class="arrow across f-replay">
@@ -171,81 +170,48 @@
   <div class="container">
     <h2>What it plays</h2>
     <p>
-      A SID chip has three voices and one filter, and each row of the editor is one voice.
-      Set all three alike to play chords. Set them differently and each new note takes the next
-      sound. For more than three notes at once, the X1 to X4 buttons add chips, up to four,
-      each with three voices and a filter of its own.
+      UndeadSID works like the chip it models, with three voices that share one filter. Each row
+      in the editor controls one voice. For chords you normally give all three the same settings,
+      but you can also set them differently and get a new sound depending on which voice a note
+      lands on. If three notes are not enough, you can run up to four chips at once, which gives
+      you 12 voices.
     </p>
-    <div class="tablewrap">
-      <table>
-        <tr><th>Part</th><th>Controls</th></tr>
-        <tr><td>Chip</td><td>6581 or 8580, switchable while playing, and output level. One to four chips for 3 to 12 voices, and WIDE to spread the chips over left and right</td></tr>
-        <tr><td>Voice, three times</td><td>Triangle, saw, pulse or noise. Tuning in semitones, pulse width, attack, decay, sustain, release, and whether the voice goes through the filter</td></tr>
-        <tr><td>Filter</td><td>Cutoff, resonance, and low-pass, band-pass and high-pass outputs that can be combined</td></tr>
-        <tr><td>Modulation</td><td>Vibrato rate, depth and delay, pulse-width sweep rate and depth, and an arpeggio with six chord shapes. Stepped 50 times a second, as programs on the C64 did it</td></tr>
-        <tr><td>Playing</td><td>MIDI notes and pitch bend from the host, the on-screen keyboard, or the computer keyboard. With LEGATO on, a note played over one held note moves its pitch without a new attack</td></tr>
-        <tr><td>Patches</td><td>24 factory patches written for this project. None is taken from a tune</td></tr>
-        <tr><td>Tunes</td><td>Drop a <code>.sid</code> file on the panel to add its instruments as patches, each playable as knob settings or as the tune's own register program</td></tr>
-      </table>
-    </div>
     <p>
-      All 43 settings are host parameters, so they can be automated and are saved with the
-      project. When every voice is taken, a new note takes the one that has been held longest.
+      Each voice can play a triangle, saw, pulse or noise wave, and one voice can modulate another
+      with ring modulation or hard sync. Vibrato, pulse-width sweep and arpeggio are updated 50
+      times a second, the way music programs on the C64 usually did it.
+    </p>
+    <p>
+      There are 26 factory patches to start from, all written for this project. All 52 settings
+      can be automated from the DAW and are saved with the project. The <a
+      href="reference.html">reference page</a> describes each of them, and also how to play from
+      the <a href="reference.html#keys">computer keyboard</a>.
     </p>
     <h3>Instruments from a tune</h3>
     <p>
-      Drop a <code>.sid</code> file on the panel, in the plugin or on this page. The plugin
-      runs the tune's player for its first minute and records what it writes to the chip.
-      From that it picks out up to nine instruments, most used first, and adds them after the
-      factory patches. The tune's title stays on the panel. PLAY plays the tune itself, so
-      you hear which one you have. If the file holds several tunes, the arrows beside it step
-      through them.
+      If you drop a <code>.sid</code> file on the panel, the plugin runs the first minute of the
+      tune and works out which instruments it uses. Up to nine of them are added after the factory
+      patches, with the most used one first. You can play each one with the normal controls and
+      adjust it, or turn on <a href="reference.html#tune">PROGRAM</a> to repeat the exact steps
+      the tune used. This works on this page too.
     </p>
     <p>
-      Each instrument can be played two ways, chosen with the PROGRAM switch. With the switch
-      off you get ordinary knob settings, as close as the controls can come, and you can go
-      on editing them. With it on, the voice replays what the tune's player did, step by step,
-      usually 50 times a second. That covers what the knobs cannot do, such as a drum that
-      changes waveform in its first frames, a falling pitch, or an arpeggio in the tune's own
-      order. Envelope and filter stay on the knobs both ways. A program is saved with the
-      project but cannot be automated.
-    </p>
-    <p>
-      UndeadSID comes with no tunes and no patches made from tunes. Patches you make this way
-      are derived from the tune you dropped and are saved with your project. The panel says so
-      while one is loaded. If the tune is someone else's work, mind that before you share the
-      project.
+      UndeadSID does not include any tunes or patches made from tunes. The instruments you extract
+      are derived from the tune you dropped, and the one you use is saved in your project. The
+      panel shows a note about this while one is loaded. Keep it in mind before sharing a project
+      if the tune is someone else's work.
     </p>
     <h3>A tune as MIDI and instruments</h3>
     <p>
-      When a tune is on the panel above, an Export button appears under it. The plugin has
-      the same on its panel and writes the ZIP to the folder UndeadSID in your Documents. It
-      makes a ZIP with the notes of the first 1, 3 or 5 minutes as a MIDI file, one track per
-      instrument. The ZIP also
-      holds the instruments as a patch bank, and a text file that says which track plays which
-      instrument and what was lost on the way. In a DAW, import the MIDI file, put one UndeadSID
-      on each track, drop the bank on it and choose the track's instrument. Tick REAPER project
-      and the ZIP also has a project with all of that already done. It was made to match a
-      project saved by REAPER 7.86 on Linux and has not been tried anywhere else. Tick Live set
-      for the same as an Ableton Live set. That one was made to match a set saved by Live 12.4
-      beta on macOS, and it has no track for the samples file.
+      You can also export the first 1, 3 or 5 minutes of a tune and continue working on it in a
+      DAW. The export is a ZIP file with the notes as MIDI, one track per instrument, and a patch
+      bank with the instruments. It can include a REAPER project or an Ableton Live set where all
+      the tracks are already set up. The plugin saves the file in Documents/UndeadSID.
     </p>
     <p>
-      The export is something to work from, and it will not sound exactly like the tune. Each
-      track has a chip of its own, while the tune had three voices sharing one filter. Notes
-      keep the tune's timing in milliseconds and do not sit on a tempo grid. Filter movement is
-      left out. A note the tune tied to the one before gets a new attack unless LEGATO is on.
-      Sampled sound is in no instrument, so tick samples to get it as a sound file of its own.
-      Like the patches, the export is derived from the tune.
-    </p>
-    <h3>Computer keyboard</h3>
-    <p>
-      With the editor focused, two rows of keys play notes in the layout trackers use. The
-      bottom row starts at <kbd>Z</kbd> with <kbd>S</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>H</kbd>
-      <kbd>J</kbd> as the black keys. The top row starts an octave higher at <kbd>Q</kbd> with
-      <kbd>2</kbd> <kbd>3</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>7</kbd>. <kbd>-</kbd> and
-      <kbd>=</kbd> move both rows an octave. The bar under the on-screen keyboard shows the
-      range they cover. Other keys, and any key with Ctrl or Alt, go to the DAW.
+      The result will not sound identical to the tune, and the reference page explains <a
+      href="reference.html#export">what the differences are</a>. As with the instruments, the
+      exported files are derived from the tune.
     </p>
   </div>
 </section>
@@ -323,6 +289,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=20261214zk" defer></script>
+<script src="player.js?v=20261215b" defer></script>
 </body>
 </html>

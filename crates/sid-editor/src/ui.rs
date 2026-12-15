@@ -1016,6 +1016,7 @@ impl Ui {
         let current = self.shared.value(control.param);
         match control.kind {
             Kind::Radio(plain) => self.click(control.param, plain as f64 / info.steps.max(1) as f64),
+            Kind::Toggle if current < 0.5 && self.panel.would_silence(control.param, &|index| self.shared.value(index)) => self.say("ONE VOICE HAS TO PLAY".to_string()),
             Kind::Toggle => self.click(control.param, if current >= 0.5 { 0.0 } else { 1.0 }),
             Kind::Patch(_) => {}
             Kind::Knob => {

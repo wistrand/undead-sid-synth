@@ -56,7 +56,7 @@ h1, h2, h3, .mono, code, pre, th, kbd { font-family: var(--mono); }
 nav { border-bottom: 1px solid var(--border); padding: 14px 0; }
 nav .container { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 24px; }
 nav .brand { font-family: var(--mono); font-weight: 700; color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 10px; }
-nav .links { display: flex; gap: 6px 20px; font-size: 0.9rem; flex-wrap: wrap; }
+nav .links { display: flex; gap: 6px 16px; font-size: 0.9rem; flex-wrap: wrap; }
 nav .links a { text-decoration: none; color: var(--muted); }
 nav .links a:hover { color: var(--text); }
 
@@ -213,3 +213,64 @@ p code, li code, td code { background: var(--panel-2); padding: 1px 5px; border-
 kbd { font-size: 0.8em; background: var(--panel-2); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
 
 footer { border-top: 1px solid var(--border); padding: 24px 0 40px; color: var(--muted); font-size: 0.85rem; }
+
+/* The reference page (reference.html): a marked picture of the panel, drawn examples, and
+   one table per part. The figures' classes: a the curve, b a second one (dashed), g and d
+   guide lines, l1 to l3 a voice's line, n1 to n3 its notes, t a name on the panel. */
+section.first { border-top: 0; }
+section.first h1 { font-size: 1.5rem; margin-bottom: 10px; }
+h2 .num { display: inline-block; min-width: 1.6em; margin-right: 10px; border-radius: 1em; background: #ffd166; color: #0e0d1a; text-align: center; font-size: 0.9em; }
+.marked { position: relative; max-width: 720px; margin: 16px 0; }
+.marked img { display: block; width: 100%; height: auto; image-rendering: pixelated; border-radius: 4px; }
+.marked.part { max-width: 620px; }
+.marked.small { max-width: 320px; }
+.marks { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.marks rect { fill: #ffd166; fill-opacity: 0; stroke: #ffd166; stroke-width: 1.4; }
+.marks a:hover rect, .marks a:focus-visible rect { fill-opacity: 0.16; }
+.marks circle { fill: #ffd166; }
+.marks text { fill: #0e0d1a; font: 700 10px var(--mono); }
+.marks text.in { fill: #ffd166; font-size: 12px; }
+.legend { columns: 2; max-width: 560px; margin: 0 0 14px 24px; }
+.figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0 18px; }
+.figs.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.figs.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fig { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.fig.wide { grid-column: 1 / -1; max-width: 560px; }
+.fig svg { display: block; width: 100%; height: auto; }
+.fig figcaption { font-size: 0.85rem; line-height: 1.45; color: var(--muted); margin-top: 8px; }
+.fig figcaption b { color: var(--text); }
+.fig path, .fig circle { fill: none; stroke: var(--accent-2); stroke-width: 2; stroke-linejoin: round; }
+.fig .b { stroke-dasharray: 4 3; stroke-width: 1.5; opacity: 0.75; }
+.fig .g { stroke: var(--border); stroke-width: 1; }
+.fig .g2 { stroke: var(--muted); stroke-width: 1; }
+.fig .d { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 3; }
+.fig .l1 { stroke: var(--v1); } .fig .l2 { stroke: var(--v2); } .fig .l3 { stroke: var(--v3); }
+.fig .a.f { fill: var(--accent-2); }
+.fig .l1.f { fill: var(--v1); } .fig .l2.f { fill: var(--v2); } .fig .l3.f { fill: var(--v3); }
+.fig .q { opacity: 0.5; }
+.fig .w { stroke-width: 8; stroke-linejoin: miter; }
+.fig .n1, .fig .v1d { fill: var(--v1); stroke: none; } .fig .n2, .fig .v2d { fill: var(--v2); stroke: none; } .fig .n3, .fig .v3d { fill: var(--v3); stroke: none; }
+.fig .nl { fill: none; stroke: var(--v1); stroke-width: 1.5; }
+.fig .key { fill: var(--accent); }
+.fig .chip, .fig .bx { fill: var(--panel-2); stroke: var(--border); }
+.fig text { fill: var(--muted); font: 9px var(--sans); }
+.fig text.t { font: 700 9px var(--mono); fill: var(--text); }
+.fig text.k { font: 700 10px var(--mono); fill: var(--bg); }
+.fig text.c1 { fill: var(--v1); } .fig text.c2 { fill: var(--v2); } .fig text.c3 { fill: var(--v3); }
+.side { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 20px; align-items: center; margin: 14px 0; }
+.params td:nth-child(2), .params td:nth-child(4) { white-space: nowrap; }
+.params td:nth-child(1) { font-family: var(--mono); font-size: 0.85em; }
+.params td:nth-child(3) { min-width: 8em; }
+@media (max-width: 640px) {
+  .figs, .figs.two { grid-template-columns: minmax(0, 1fr); }
+  .figs.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .side { grid-template-columns: minmax(0, 1fr); }
+  .fig svg { max-width: 360px; margin: 0 auto; }
+  /* The description gets a line of its own under the other four. */
+  .params, .params tbody { display: block; }
+  .params tr { display: grid; grid-template-columns: 1.1fr 1.4fr 1.4fr 1fr; gap: 0 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .params th, .params td { border: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+  .params td:nth-child(n) { white-space: normal; min-width: 0; }
+  .params td:last-child { grid-column: 1 / -1; color: var(--muted); padding-top: 2px; }
+  .params th:last-child { display: none; }
+}
