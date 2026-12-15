@@ -19,7 +19,7 @@ factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` ban
 patches, each with a register program that the project saves with a label naming it; the tune itself is never saved. The panel steps through a
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
-The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. Not released yet: the back of the panel (a click on the logo turns it over and shows the chip's registers at work). It needs the sibling checkout at
+The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. The back of the panel (a click on the logo turns it over and shows the chip's registers at work) came after it; what the next release adds is in `.github/release-notes/next.md`. It needs the sibling checkout at
 `../undead-sid` to build, at `385756a` or later (`TuneStream::envelopes`, and a halting opcode in a tune is an error; temporary path dependency, see the
 plan).
 
@@ -52,7 +52,7 @@ a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a re
 
 ## Commands
 
-The packaging and listing scripts are user-run.
+The packaging, listing and release scripts are user-run.
 
 ```bash
 cargo build --release -p sid-vst3                        # with the editor (feature gui, default)
@@ -66,6 +66,7 @@ scripts/build-web.sh                                     # sid-web -> docs/undea
 scripts/build-demo.sh                                    # docs/demo/: clean_room.sid, its sound, the export's sound and the export; needs lame; rerun after an extractor, instrument or export change
 scripts/build-shots.sh                                   # the page's panel pictures, docs/screenshot.png and docs/panel-*.png; needs ImageMagick; rerun after a panel change
 scripts/dep-review.sh [--editor]                         # crates and licenses per target
+scripts/release.sh [--check]                             # a release: tests, version, notes, commit, tag, push; GitHub then builds the draft
 ```
 
 ## Docs
@@ -124,6 +125,16 @@ change to those contracts.
   Host behavior is verified in a real DAW and recorded with the versions tested.
 - Mark a platform experimental until its downloaded archive has been tested as a user
   would install it.
+
+## Releases
+
+- Always add a line to `.github/release-notes/next.md` with a change that users notice, one
+  line per item, starting with `- `. It is published as it stands: keep it minimal.
+- Never write a version number into `docs/index.html` or `docs/reference.html` for something
+  not released yet. Put the sentence between a `<!-- unreleased -->` line and a
+  `<!-- /unreleased -->` line: `scripts/release.sh` takes it out.
+- Never run `scripts/release.sh` as an agent: it commits, tags and pushes.
+- Never claim a host in the notes: the script asks the user where the build was tested.
 
 ## Documentation Style
 
