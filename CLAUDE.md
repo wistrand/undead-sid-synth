@@ -20,7 +20,7 @@ patches, each with a register program that the project saves with a label naming
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
 The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. Not released yet: the back of the panel (a click on the logo turns it over and shows the chip's registers at work). It needs the sibling checkout at
-`../undead-sid` to build, at `f2f0229` or later (`Instrument::registers`, `TuneStream::envelopes`; temporary path dependency, see the
+`../undead-sid` to build, at `385756a` or later (`TuneStream::envelopes`, and a halting opcode in a tune is an error; temporary path dependency, see the
 plan).
 
 ```
