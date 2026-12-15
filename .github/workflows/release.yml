@@ -3,7 +3,8 @@
 # Started by the tag scripts/release.sh pushes. The tag has to be the version in Cargo.toml
 # with a v before it.
 # The notes are .github/release-notes/vYYYY.M.N.md, followed by the revisions built.
-# Nothing is public until the draft is published by hand on the Releases page.
+# Nothing is public until the draft is published with scripts/release.sh --publish, after its
+# archives have been tried in a DAW.
 # First run 2026-12-14 for v0.1.0: all three built and attached, no extra packages needed
 # on the Linux runner.
 name: Release
@@ -12,6 +13,11 @@ on:
   push:
     tags:
       - "v*"
+
+# A tag made anew replaces the run for the old one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

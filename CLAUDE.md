@@ -46,13 +46,13 @@ a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a re
 | `crates/sid-editor/`     | the panel, its back (`panel/back.rs`), its input logic (`ui.rs`: drag, keys, file drop, program switch, the turn) and, behind feature `window`, its window                                                                                                                                                                                                                                                                                                                                                                              |
 | `crates/sid-web/`        | the `ui_*`, `synth_*` and `export_*` wasm exports for the web page                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `crates/sid-standalone/` | `undead-sid`: the editor as its own program (Linux, piped audio), the tune-patch check tool and `--export`                                                                                                                                                                                                                                                                                                                                                                                        |
-| `scripts/`               | user-run packaging per platform and the dependency listing; `.github/workflows/` runs the macOS and Windows ones on GitHub runners, started by hand, and `release.yml` builds all three into a draft release when a version tag is pushed                                                                                                                                                                                                                                                         |
+| `scripts/`               | user-run packaging per platform and the dependency listing; `.github/workflows/` runs the macOS and Windows ones on GitHub runners, started by hand, `tests.yml` runs the tests and the VST 3 validator on all three, and `release.yml` runs those and then builds all three into a draft release when a version tag is pushed                                                                                                                                                                                                                                                         |
 | `docs/INSTALL.md`        | the user install guide shipped in every archive                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `docs/` (the rest)       | the project web page with the live panel, and `reference.html`, every control explained (a test checks its parameter tables); `undead_sid.wasm` and `demo/` are committed build products                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ## Commands
 
-The packaging, listing and release scripts are user-run.
+The packaging, listing, validator and release scripts are user-run.
 
 ```bash
 cargo build --release -p sid-vst3                        # with the editor (feature gui, default)
@@ -66,7 +66,9 @@ scripts/build-web.sh                                     # sid-web -> docs/undea
 scripts/build-demo.sh                                    # docs/demo/: clean_room.sid, its sound, the export's sound and the export; needs lame; rerun after an extractor, instrument or export change
 scripts/build-shots.sh                                   # the page's panel pictures, docs/screenshot.png and docs/panel-*.png; needs ImageMagick; rerun after a panel change
 scripts/dep-review.sh [--editor]                         # crates and licenses per target
-scripts/release.sh [--check]                             # a release: tests, version, notes, commit, tag, push; GitHub then builds the draft
+scripts/validate.sh dist/linux/UndeadSID.vst3            # Steinberg's VST 3 validator on a packaged plugin; downloads and builds it the first time
+scripts/release.sh [--check]                             # a release: tests, version, notes, commit, tag, push; GitHub then tests and builds the draft
+scripts/release.sh --publish                             # after the draft's archives were tried: adds where, publishes
 ```
 
 ## Docs
@@ -133,8 +135,10 @@ change to those contracts.
 - Never write a version number into `docs/index.html` or `docs/reference.html` for something
   not released yet. Put the sentence between a `<!-- unreleased -->` line and a
   `<!-- /unreleased -->` line: `scripts/release.sh` takes it out.
-- Never run `scripts/release.sh` as an agent: it commits, tags and pushes.
-- Never claim a host in the notes: the script asks the user where the build was tested.
+- Never run `scripts/release.sh` as an agent: it commits, tags, pushes and publishes.
+- Never claim a host in the notes: `--publish` asks the user where the draft was tried.
+- Always try the draft's archives in a DAW before publishing. A version that was never
+  published is made again under the same number by running the script again.
 
 ## Documentation Style
 

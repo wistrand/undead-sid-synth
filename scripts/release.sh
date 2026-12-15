@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# Makes a release: checks, version, notes, commit, tag, push. User-run. The pushed tag
-# starts .github/workflows/release.yml, which builds the three archives into a draft
-# release. Nothing is public until the draft is published by hand.
+# Makes a release in two steps, with the trying out between them. User-run.
 #
-#   scripts/release.sh          asks before it changes anything
-#   scripts/release.sh --check  only the checks; commits, tags and pushes nothing
+#   scripts/release.sh            checks, version, notes, commit, tag, push. The tag starts
+#                                 .github/workflows/release.yml, which tests and builds the
+#                                 three archives into a draft that only you can see
+#   (download the archives from the draft and try them)
+#   scripts/release.sh --publish  asks where you tried it, adds that to the notes and
+#                                 publishes the draft
+#   scripts/release.sh --check    only the checks; commits, tags and pushes nothing
 #
-# The version is YYYY.M.N, one more than the highest tag of this month. The notes are
-# .github/release-notes/next.md plus the answer to "Tested in". In the two pages,
+# Something wrong with the draft, or no draft because a test failed: fix it, commit, push
+# and run scripts/release.sh again. A version that was never published is made anew under
+# the same number. Needs git and an authenticated gh.
+#
+# The version is YYYY.M.N, one more than the highest published one of this month. The notes
+# are .github/release-notes/next.md. In the two pages,
 # everything from a line with "<!-- unreleased -->" to one with "<!-- /unreleased -->" is
 # taken out. The page's wasm is rebuilt, since it carries the version.
 set -euo pipefail
@@ -18,13 +25,52 @@ notes=.github/release-notes
 pages="docs/index.html docs/reference.html"
 wasm=docs/undead_sid.wasm
 only_check=0
+publish=0
 case "${1:-}" in
   "") ;;
   --check) only_check=1 ;;
-  *) echo "usage: scripts/release.sh [--check]" >&2; exit 2 ;;
+  --publish) publish=1 ;;
+  *) echo "usage: scripts/release.sh [--check | --publish]" >&2; exit 2 ;;
 esac
 
 stop() { echo "release: $*" >&2; exit 1; }
+
+# What GitHub has for a tag: published, draft or none.
+state() {
+  local answer
+  if answer="$(gh release view "$1" --json isDraft -q .isDraft 2>&1)"; then
+    if [ "$answer" = true ]; then echo draft; else echo published; fi
+  elif [[ "$answer" == *"release not found"* ]]; then
+    echo none
+  else
+    stop "asking GitHub about $1 failed: $answer"
+  fi
+}
+
+if [ "$publish" = 1 ]; then
+  git fetch --quiet --tags origin
+  tag="$(git tag --list 'v[0-9]*' | sort -V | tail -1)"
+  now="$(state "$tag")"
+  [ "$now" = draft ] || stop "$tag has no draft to publish (GitHub: $now)"
+  # Three archives, each with its checksum. Fewer: still building, or a build failed.
+  files="$(gh release view "$tag" --json assets -q '.assets | length')"
+  [ "$files" = 6 ] || stop "the draft of $tag has $files of 6 files: see https://github.com/wistrand/undead-sid-synth/actions"
+  read -r -p "Where did you try $tag? (for example \"REAPER on Linux\"; empty stops): " tested
+  [ -n "$tested" ] || stop "stopped, nothing was changed"
+  text="$(mktemp)"
+  trap 'rm -f "$text"' EXIT
+  # Before the install line, and only once if an earlier try got this far.
+  gh release view "$tag" --json body -q .body | tr -d '\r' | grep -v '^Tested in ' |
+    awk -v line="Tested in ${tested%.}." '/^Install: / && !done { print line; print ""; done = 1 } { print } END { if (!done) print line }' |
+    cat -s > "$text"
+  echo
+  cat "$text"
+  echo
+  read -r -p "Publish $tag with these notes? [y/N] " answer
+  [ "$answer" = y ] || stop "stopped, nothing was changed"
+  gh release edit "$tag" --notes-file "$text" --draft=false
+  exit 0
+fi
 
 # The workflow builds what is on GitHub, in both repositories.
 for repo in . "$chip"; do
@@ -37,10 +83,27 @@ done
 
 month="$(date +%Y.%-m)"
 last="$(git tag --list "v$month.*" | sed "s/^v$month\\.//" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
-version="$month.$((${last:-0} + 1))"
+again=0
+if [ -n "$last" ]; then
+  now="$(state "v$month.$last")"
+  [ "$now" = published ] || again=1
+fi
+if [ "$again" = 1 ]; then version="$month.$last"; else version="$month.$((${last:-0} + 1))"; fi
 tag="v$version"
 
-grep -q '^- ' "$notes/next.md" || stop "$notes/next.md lists no changes"
+# The notes: next.md, or for a version made anew its notes with next.md's items added.
+compose() {
+  if [ "$again" = 1 ] && [ -f "$notes/$tag.md" ]; then
+    awk -v items="$(grep '^- ' "$notes/next.md" || true)" '
+      /^- / { listed = 1 }
+      listed && !/^- / && !added { if (items != "") print items; added = 1 }
+      { print }
+      END { if (!added && items != "") print items }' "$notes/$tag.md"
+  else
+    cat "$notes/next.md"
+  fi
+}
+compose | grep -q '^- ' || stop "$notes/next.md lists no changes"
 for page in $pages; do
   [ "$(grep -c '<!-- unreleased -->' "$page")" = "$(grep -c '<!-- /unreleased -->' "$page")" ] || stop "$page has an unreleased mark without its other half"
 done
@@ -53,31 +116,35 @@ cargo test --release --workspace --locked < /dev/null
 echo
 echo "$tag, from $(git rev-parse --short HEAD) and undead-sid $(git -C "$chip" rev-parse --short HEAD):"
 echo
-cat "$notes/next.md"
+compose
 echo
+[ "$again" = 0 ] || echo "$tag was never published (GitHub: $now). It is replaced."
 if [ "$only_check" = 1 ]; then
   echo "All checks passed. Nothing was changed."
   exit 0
 fi
 
-read -r -p 'Tested in (for example "REAPER on Linux"; empty stops): ' tested
-[ -n "$tested" ] || stop "stopped, nothing was changed"
 read -r -p "Commit, tag and push $tag? [y/N] " answer
 [ "$answer" = y ] || stop "stopped, nothing was changed"
 
 changed="Cargo.toml Cargo.lock $pages docs/player.js $wasm $notes/next.md"
 undo() {
   git restore --staged --worktree -- $changed
-  git rm -q --cached --ignore-unmatch -- "$notes/$tag.md"
-  rm -f "$notes/$tag.md"
+  if git cat-file -e "HEAD:$notes/$tag.md" 2> /dev/null; then
+    git restore --staged --worktree -- "$notes/$tag.md"
+  else
+    git rm -q --cached --ignore-unmatch -- "$notes/$tag.md"
+    rm -f "$notes/$tag.md"
+  fi
   echo "release: failed before the commit; the files are as they were" >&2
 }
 trap undo EXIT
 
 sed -i "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml
 cargo update --workspace --offline --quiet
-{ cat "$notes/next.md"; echo "Tested in ${tested%.}."; } > "$notes/$tag.md"
-grep -v '^- ' "$notes/$tag.md" | grep -v '^Tested in ' | cat -s > "$notes/next.md.new"
+compose > "$notes/$tag.md.new"
+mv "$notes/$tag.md.new" "$notes/$tag.md"
+grep -v '^- ' "$notes/next.md" | cat -s > "$notes/next.md.new"
 mv "$notes/next.md.new" "$notes/next.md"
 sed -i '/<!-- unreleased -->/,/<!-- \/unreleased -->/d' $pages
 # Browsers keep the old wasm and script until the address changes.
@@ -85,11 +152,19 @@ sed -i "s/?v=[0-9A-Za-z.]*/?v=$version/g" $pages
 sed -i "s/const VERSION = '[^']*'/const VERSION = '$version'/" docs/player.js
 scripts/build-web.sh
 git add -- $changed "$notes/$tag.md"
-git commit --quiet -m "Release $tag"
+# Nothing to commit when a version is made anew with only commits of its own in between.
+git diff --cached --quiet || git commit --quiet -m "$version"
 trap - EXIT
 
+if [ "$again" = 1 ]; then
+  # The workflow makes its own draft, and a moved tag is refused by the push.
+  [ "$now" = none ] || gh release delete "$tag" --yes
+  git tag --delete "$tag" > /dev/null
+  git push --quiet origin ":refs/tags/$tag"
+fi
 git tag "$tag"
 git push --atomic origin main "$tag" || stop "$tag is committed and tagged here but not pushed; try again: git push --atomic origin main $tag"
 echo
 echo "Building: https://github.com/wistrand/undead-sid-synth/actions"
-echo "The draft, to publish when the three archives are there: https://github.com/wistrand/undead-sid-synth/releases"
+echo "The draft, with the three archives to try: https://github.com/wistrand/undead-sid-synth/releases"
+echo "When they work: scripts/release.sh --publish"
