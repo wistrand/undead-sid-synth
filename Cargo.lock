@@ -578,11 +578,11 @@ version = "0.0.0"
 
 [[package]]
 name = "sid-draw"
-version = "2026.12.1"
+version = "2026.12.2"
 
 [[package]]
 name = "sid-editor"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "baseview",
  "keyboard-types",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "sid-params"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "sid-core",
  "sid-editor",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "sid-standalone"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "sid-core",
  "sid-editor",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "sid-vst3"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "sid-editor",
  "sid-instrument",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "sid-web"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "sid-editor",
  "sid-params",
