@@ -11,7 +11,8 @@
 #
 # Something wrong with the draft, or no draft because a test failed: fix it, commit, push
 # and run scripts/release.sh again. A version that was never published is made anew under
-# the same number. Needs git and an authenticated gh.
+# the same number. Needs git, and gh logged in as the repository's owner; that account does
+# not have to be the active one.
 #
 # The version is YYYY.M.N, one more than the highest published one of this month. The notes
 # are .github/release-notes/next.md. In the two pages,
@@ -34,6 +35,13 @@ case "${1:-}" in
 esac
 
 stop() { echo "release: $*" >&2; exit 1; }
+
+# gh as the repository's owner, whichever account is the active one: another account does
+# not see drafts, and one would look as if it were not there. Switches nothing globally.
+owner="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]([^/]+)/.*$#\1#')"
+token="$(command gh auth token --user "$owner")" || stop "gh has no login for $owner: run gh auth login"
+gh() { GH_TOKEN="$token" command gh "$@"; }
+[ "$(gh repo view --json viewerPermission -q .viewerPermission)" = ADMIN ] || stop "gh as $owner may not edit releases here"
 
 # What GitHub has for a tag: published, draft or none.
 state() {
