@@ -1,4 +1,5 @@
-# Builds the three archives for a version tag and attaches them to a draft release.
+# Tests a version tag on all three platforms (tests.yml), then builds the three archives and
+# attaches them to a draft release. If a test fails there is no draft.
 # Started by the tag scripts/release.sh pushes. The tag has to be the version in Cargo.toml
 # with a v before it.
 # The notes are .github/release-notes/vYYYY.M.N.md, followed by the revisions built.
@@ -20,10 +21,8 @@ env:
   TAG: ${{ github.ref_name }}
 
 jobs:
-  draft:
+  revisions:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     outputs:
       chip: ${{ steps.revisions.outputs.chip }}
     steps:
@@ -41,10 +40,26 @@ jobs:
             echo "tag $TAG, Cargo.toml $version" >&2
             exit 1
           fi
-      # Every archive is built from this one revision of the chip, named in the notes.
+      # The tests and every archive use this one revision of the chip, named in the notes.
       - name: Revisions
         id: revisions
         run: echo "chip=$(git -C undead-sid rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: revisions
+    uses: ./.github/workflows/tests.yml
+    with:
+      chip: ${{ needs.revisions.outputs.chip }}
+
+  draft:
+    needs: [revisions, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
       - name: Draft release
         working-directory: undead-sid-synth
         run: |
@@ -56,12 +71,12 @@ jobs:
             echo "Install: see INSTALL.md in each archive. The macOS build is not notarized."
             echo
             echo "Built from undead-sid-synth $(git rev-parse HEAD)"
-            echo "and undead-sid ${{ steps.revisions.outputs.chip }}."
+            echo "and undead-sid ${{ needs.revisions.outputs.chip }}."
           } > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --draft --prerelease --verify-tag --title "UndeadSID $TAG" --notes-file "$RUNNER_TEMP/notes.md"
 
   linux:
-    needs: draft
+    needs: [revisions, draft]
     # The oldest image offered, so the plugin loads on older distributions too.
     runs-on: ubuntu-22.04
     permissions:
@@ -73,7 +88,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: wistrand/undead-sid
-          ref: ${{ needs.draft.outputs.chip }}
+          ref: ${{ needs.revisions.outputs.chip }}
           path: undead-sid
       - name: Package
         working-directory: undead-sid-synth
@@ -83,7 +98,7 @@ jobs:
         run: gh release upload "$TAG" dist/UndeadSID-Linux-x64.tar.gz dist/UndeadSID-Linux-x64.tar.gz.sha256
 
   macos:
-    needs: draft
+    needs: [revisions, draft]
     runs-on: macos-latest
     permissions:
       contents: write
@@ -94,7 +109,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: wistrand/undead-sid
-          ref: ${{ needs.draft.outputs.chip }}
+          ref: ${{ needs.revisions.outputs.chip }}
           path: undead-sid
       - name: Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -106,7 +121,7 @@ jobs:
         run: gh release upload "$TAG" dist/UndeadSID-macOS-universal.zip dist/UndeadSID-macOS-universal.zip.sha256
 
   windows:
-    needs: draft
+    needs: [revisions, draft]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -120,7 +135,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: wistrand/undead-sid
-          ref: ${{ needs.draft.outputs.chip }}
+          ref: ${{ needs.revisions.outputs.chip }}
           path: undead-sid
       - name: Package
         working-directory: undead-sid-synth

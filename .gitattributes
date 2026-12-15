@@ -1,0 +1,3 @@
+# The same bytes in every checkout. Git on Windows would write CRLF, and the Live set's
+# templates and the tests read text files as they are.
+* text=auto eol=lf

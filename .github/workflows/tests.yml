@@ -1,0 +1,72 @@
+# The test suite on Linux, macOS and Windows, then the packaged plugin through Steinberg's
+# VST 3 validator (scripts/validate.sh). release.yml runs this before it builds anything.
+# It can also be started by hand: Actions tab, "Tests", "Run workflow".
+name: Tests
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      chip:
+        description: The undead-sid revision; its main branch if empty
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      # One platform's failure says nothing about the others: let them finish.
+      fail-fast: false
+      matrix:
+        include:
+          # sid-standalone and sid-web are left out on the other two: the standalone is for
+          # Linux, and the page's module is built there.
+          - name: Linux
+            runner: ubuntu-22.04
+            crates: --workspace
+            package: scripts/package-linux.sh
+            bundle: dist/linux/UndeadSID.vst3
+          - name: macOS
+            runner: macos-latest
+            crates: -p sid-draw -p sid-editor -p sid-params -p sid-vst3
+            package: rustup target add aarch64-apple-darwin x86_64-apple-darwin && scripts/package-macos.sh
+            bundle: dist/macos/UndeadSID.vst3
+          - name: Windows
+            runner: windows-latest
+            crates: -p sid-draw -p sid-editor -p sid-params -p sid-vst3
+            package: pwsh -File scripts/package-windows.ps1
+            bundle: dist/windows/UndeadSID.vst3
+    defaults:
+      run:
+        shell: bash
+        working-directory: undead-sid-synth
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
+      - uses: actions/checkout@v7
+        with:
+          repository: wistrand/undead-sid
+          ref: ${{ inputs.chip }}
+          path: undead-sid
+      - name: Record the revisions
+        run: |
+          rustc --version --verbose
+          git rev-parse HEAD
+          git -C ../undead-sid rev-parse HEAD
+      - name: Tests
+        run: cargo test --release --locked ${{ matrix.crates }}
+      - name: Package
+        run: ${{ matrix.package }}
+      - uses: actions/cache@v6
+        with:
+          path: undead-sid-synth/target/vst3-validator
+          key: vst3-validator-${{ matrix.runner }}-${{ hashFiles('undead-sid-synth/scripts/validate.sh') }}
+      - name: Validator
+        run: scripts/validate.sh ${{ matrix.bundle }}
