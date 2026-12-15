@@ -497,14 +497,15 @@ impl Ui {
                 let title: String = if tune.title.trim().is_empty() { name } else { tune.title }.chars().take(32).collect();
                 self.panel.params.patches.truncate(self.factory);
                 self.panel.params.patches.extend(tune.patches.iter().cloned());
+                // Before the patch is chosen: its label holds the title.
+                self.tune = Some(title.clone());
                 self.select_patch(self.factory);
                 self.say(format!("{count} FROM {title}"));
                 self.song = (tune.song, tune.songs.max(1));
-                self.shared.set_tune(crate::Tune { title: title.clone(), patches: tune.patches, songs: tune.songs, song: tune.song });
+                self.shared.set_tune(crate::Tune { title, patches: tune.patches, songs: tune.songs, song: tune.song });
                 // The export is of the tune now in the list, or of none.
                 self.shared.set_source(source);
                 self.export = None;
-                self.tune = Some(title);
             }
             Err(error) => self.say(error),
         }
@@ -541,7 +542,7 @@ impl Ui {
         let mut canvas = Canvas::new(&mut self.scratch, pw, ph, scale);
         let program = shared.program();
         // A reloaded project's sound from a tune is in no list: its saved label names it.
-        let label = if self.tune.is_none() && program.held.is_some() { shared.label() } else { String::new() };
+        let label = if self.tune.is_none() { shared.label() } else { String::new() };
         let kept = label.split_once('\n').filter(|(name, _)| !name.is_empty());
         let patch = if kept.is_some() { usize::MAX } else { patch };
         if let Some((name, title)) = kept {
@@ -570,7 +571,7 @@ impl Ui {
         if self.song.1 > 1 && self.tune.is_some() && source.is_some() {
             self.panel.draw_song(&mut canvas, self.reading_song.unwrap_or(self.song.0), self.over_song);
         }
-        if self.tune.is_some() || program.held.is_some() {
+        if self.tune.is_some() || program.held.is_some() || kept.is_some() {
             self.panel.draw_tune_notice(&mut canvas);
         }
         if let (Some(message), None) = (&self.message, active) {
@@ -934,8 +935,12 @@ impl Ui {
         // group, so it is part of the same action.
         let program = self.panel.params.patches[next].program;
         // What the project saves with a tune's sound: its name and the tune's title.
-        let label = match (&program, &self.tune) {
-            (Some(_), Some(title)) => format!("{}\n{title}", self.panel.params.patches[next].name),
+        let label = match &self.tune {
+            // Printable ASCII and short enough for the state, as `sid_params::program::label`.
+            Some(title) if next >= self.factory => {
+                let clean = |text: &str, most: usize| -> String { text.chars().take(most).map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect() };
+                format!("{}\n{}", clean(&self.panel.params.patches[next].name, 24), clean(title, 32))
+            }
             _ => String::new(),
         };
         self.shared.kept.set_label(&label);

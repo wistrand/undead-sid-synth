@@ -43,7 +43,7 @@ pub const BYTES: usize = 304;
 /// The most bytes a label takes in a saved state.
 pub const LABEL_BYTES: usize = 64;
 
-/// What a saved state says about where its program came from, for the editor to show
+/// What a saved state says about which tune its sound came from, with or without a program, for the editor to show
 /// when the project is opened again: the instrument's name and the tune's title, on two
 /// lines, in printable ASCII, cut to [LABEL_BYTES]. Not read by anything that plays.
 pub fn label(name: &str, title: &str) -> String {
@@ -205,7 +205,7 @@ pub struct Slot {
     /// Whether there is a program at all, then its bytes.
     present: AtomicU64,
     words: [AtomicU64; WORDS],
-    /// The program's [label]. Never touched by the audio thread.
+    /// The sound's [label]. Never touched by the audio thread.
     label: Mutex<String>,
 }
 

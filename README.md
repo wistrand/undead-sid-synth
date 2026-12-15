@@ -29,16 +29,16 @@ No installer, no account, no sample packs, no internet connection.
 - Triangle, saw, pulse and noise per voice, with pulse width and ADSR
 - Low-pass, band-pass and high-pass filter with cutoff and resonance, per-voice routing
 - Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
-- Ring modulation and hard sync per voice, with a pitch sweep (after v0.1.0)
+- Ring modulation and hard sync per voice, with a pitch sweep
 - Pitch bend, and a legato switch that ties a note played over a held one
 - A tight switch that starts fast notes on time. Off, they can be up to 33 ms late, as on
-  the chip (after v0.1.0)
+  the chip
 - 6581 or 8580, selectable
 - Its own pixel-art interface with an oscilloscope, a keyboard and 26 factory patches, and
   a plugin build without it for hosts that show their own controls
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
   can edit, or as the frame-by-frame register program the tune used. Step through the
-  file's subsongs and press PLAY to hear the tune itself (after v0.1.0)
+  file's subsongs and press PLAY to hear the tune itself
 - Export the first 1, 3 or 5 minutes of a tune as a MIDI file plus its instruments, from
   the plugin's panel, the web page or the standalone program, to open in a DAW with one
   UndeadSID per track. A REAPER project and an Ableton Live set with every track set up

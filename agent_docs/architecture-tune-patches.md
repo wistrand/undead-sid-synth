@@ -136,8 +136,9 @@ after the parameter entries. Format 2 (the same 304 bytes without gate ticks and
 written on 2026-12-14 until the evening) still loads: the gate follows the note and the
 patch's release runs. A section of 40 bytes in format 1, as builds before 2026-12-14 wrote
 it, still loads: speed one, no table. A state without the section has no
-program and clears the one in use. After it comes a `NAME` section when the program has a
-label: the instrument's name and the tune's title on two lines, printable ASCII, 64 bytes
+program and clears the one in use. After it comes a `NAME` section when the sound has a
+label, since 2026-12-15 also without a program (before, a tune's patch saved as knob
+settings lost its name, title and notice, and so did the first patch of a dropped tune): the instrument's name and the tune's title on two lines, printable ASCII, 64 bytes
 at most (`program::label`). Nothing that plays reads it. The editor shows it, in the
 footer and under TUNE, when a project is opened whose patch list is gone, so the user
 sees that the instance holds a tune's sound and which (user, 2026-12-14). The editor sets
@@ -221,9 +222,8 @@ patches are from. It is not the patches playing.
   bass two frames after its gate), the note rings out its full release in a host.
 - A patch holds one filter cutoff. A tune that moves the cutoff through each hit (the
   same snare: a step lower every frame) is played with the cutoff still.
-- The patch list is not saved: after a reload the sound is there, the list is not. Its name
-  and the tune's title are there only if PROGRAM was on, since `NAME` follows a program. A
-  tune's patch saved as knob settings reloads with no name, title or notice.
+- The patch list is not saved: after a reload the sound is there with its name and the
+  tune's title, the list is not.
 - Only the page can take a tune's patches out again (Remove tune, `Ui::forget_tune`: back
   to the factory list, the first factory patch if a tune patch was loaded, no program).
   The plugin and the standalone have no control for it; another drop replaces the list.

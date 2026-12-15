@@ -70,9 +70,9 @@ from the start. That archive is derived from the tune too.
 
 The instrument you have loaded is saved with your DAW project. The tune and its other
 instruments are not, so drop the file again to get them back. The knob settings are saved
-like any others. The register program, the instrument's name and the tune's title are saved
-while the PROGRAM switch is on; a dropped tune's patches start with it off, playing as knob
-settings. The panel says so while such a patch is loaded.
+like any others, with the instrument's name and the tune's title. The register program is
+saved while the PROGRAM switch is on; a dropped tune's patches start with it off, playing as
+knob settings. The panel says so while such a patch is loaded.
 
 If the tune is someone else's work, a project or preset you share carries data derived from
 that work. Whether you may share it is between you and the tune's rights holder; this note

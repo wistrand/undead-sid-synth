@@ -89,7 +89,7 @@ pub struct Kept {
     /// The file the tune was read from, for its other subsongs and the panel's export.
     /// Not saved with a project.
     source: Mutex<Option<Arc<TuneFile>>>,
-    /// Where the program in hand came from: the instrument's name and the tune's title
+    /// Where the sound in hand came from if it is a tune's: the instrument's name and the tune's title
     /// on two lines, or empty. Saved with the project, so the panel can say what a
     /// reloaded project holds when the patch list is gone.
     label: Mutex<String>,
@@ -155,7 +155,7 @@ impl Shared {
         self.set_source(None);
     }
 
-    /// The label of the program in hand: see [Kept].
+    /// The label of the sound in hand: see [Kept].
     pub fn label(&self) -> String {
         self.kept.label.lock().map(|label| label.clone()).unwrap_or_default()
     }

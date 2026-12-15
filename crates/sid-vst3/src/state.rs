@@ -66,7 +66,7 @@ const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES) + SE
 pub struct Loaded {
     pub plain: [i32; COUNT],
     pub program: Option<Program>,
-    /// The program's label ([program::label]); empty if the state has none.
+    /// The sound's label ([program::label]); empty if the state has none.
     pub label: String,
 }
 /// The most entries a state may declare. Room for future parameters, small enough to read
@@ -183,25 +183,27 @@ pub fn encode_all(plain: &[i32; COUNT], program: Option<&Program>) -> ([u8; MAX_
     encode_labelled(plain, program, "")
 }
 
-/// As [encode_all], with a `NAME` section after the program's if there is a program and
-/// a label for it. A build that does not know the section skips it.
+/// As [encode_all], with a `NAME` section last if there is a label: a tune's instrument
+/// has one with and without its program. A build that does not know the section skips it.
 pub fn encode_labelled(plain: &[i32; COUNT], program: Option<&Program>, label: &str) -> ([u8; MAX_WRITTEN], usize) {
     let mut out = [0u8; MAX_WRITTEN];
     out[..ENCODED_LEN].copy_from_slice(&encode(plain));
-    let Some(program) = program else {
-        return (out, ENCODED_LEN);
-    };
-    out[ENCODED_LEN..ENCODED_LEN + 4].copy_from_slice(&TAG_PROGRAM.to_le_bytes());
-    out[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&(program::BYTES as u32).to_le_bytes());
-    out[ENCODED_LEN + SECTION_HEADER..WITH_PROGRAM].copy_from_slice(&program::encode(program));
+    let mut length = ENCODED_LEN;
+    if let Some(program) = program {
+        out[ENCODED_LEN..ENCODED_LEN + 4].copy_from_slice(&TAG_PROGRAM.to_le_bytes());
+        out[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&(program::BYTES as u32).to_le_bytes());
+        out[ENCODED_LEN + SECTION_HEADER..WITH_PROGRAM].copy_from_slice(&program::encode(program));
+        length = WITH_PROGRAM;
+    }
     let label = &label.as_bytes()[..label.len().min(program::LABEL_BYTES)];
     if label.is_empty() {
-        return (out, WITH_PROGRAM);
+        return (out, length);
     }
-    out[WITH_PROGRAM..WITH_PROGRAM + 4].copy_from_slice(&TAG_NAME.to_le_bytes());
-    out[WITH_PROGRAM + 4..WITH_PROGRAM + 8].copy_from_slice(&(label.len() as u32).to_le_bytes());
-    out[WITH_PROGRAM + SECTION_HEADER..WITH_PROGRAM + SECTION_HEADER + label.len()].copy_from_slice(label);
-    (out, WITH_PROGRAM + SECTION_HEADER + label.len())
+    let text = length + SECTION_HEADER;
+    out[length..length + 4].copy_from_slice(&TAG_NAME.to_le_bytes());
+    out[length + 4..text].copy_from_slice(&(label.len() as u32).to_le_bytes());
+    out[text..text + label.len()].copy_from_slice(label);
+    (out, text + label.len())
 }
 
 /// Reads a state from a host stream. Not for the audio thread.
@@ -338,10 +340,16 @@ mod tests {
         assert_eq!(decode_label(&bytes[..length]), "lead\nA Tune's Title");
         assert_eq!(decode_program(&bytes[..length]), Some(program));
         assert_eq!(decode_label(&encode(&plain)), "");
-        // A label is cut to what a state holds, and is nothing without a program.
+        // A tune's instrument played as its knobs: a label and no program.
+        let (bytes, length) = encode_labelled(&plain, None, &label);
+        assert_eq!(sid_params::reaper::plugin_state_labelled(&plain, None, &label), &bytes[..length]);
+        assert_eq!(decode(&bytes[..length]), Ok(plain));
+        assert_eq!(decode_label(&bytes[..length]), "lead\nA Tune's Title");
+        assert_eq!(decode_program(&bytes[..length]), None);
+        // A label is cut to what a state holds.
         let long = program::label(&"n".repeat(80), &"t".repeat(80));
         assert!(long.len() <= program::LABEL_BYTES);
-        assert_eq!(encode_labelled(&plain, None, &label).1, ENCODED_LEN);
+        assert_eq!(encode_labelled(&plain, None, "").1, ENCODED_LEN);
     }
 
     #[test]

@@ -19,7 +19,7 @@ factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` ban
 patches, each with a register program that the project saves with a label naming it; the tune itself is never saved. The panel steps through a
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
-The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing came after v0.1.0 and are not released. It needs the sibling checkout at
+The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing came after v0.1.0 and are in v2026.12.1, prepared 2026-12-15 and not yet published. It needs the sibling checkout at
 `../undead-sid` to build, at `0e6f2e9` or later (`VoicePatch::ring` and `sync`, `Patch::pitch_sweep`, `Instrument::set_tight`; temporary path dependency, see the
 plan).
 
@@ -112,6 +112,8 @@ change to those contracts.
   2026-12-14). Never add another tune to it without the user.
 - Never change the meaning of a saved program format (`sid_params::program`) once a build
   has been published.
+- Always version releases by calendar: `YYYY.M.N`, N counting the releases of that month from 1, without leading
+  zeros. The version says nothing about compatibility; the saved state's own rules do.
 
 ## Conventions
 
