@@ -1,13 +1,13 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.2g';
+const VERSION = '2026.12.2p';
 const CLOCK = 985248;
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
 const COLORS = 8;           // instruments with a color of their own, the most used first
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, RESTARTS = 7;
+const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, RESTRUCK = 8;
 
 const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
@@ -797,7 +797,7 @@ function showNote() {
   const base = note[VOICE] * 7;
   // At the end of the call that starts it: some players set the frequency after the gate.
   const frame = frameAt(note[START]);
-  const frequency = note[TIED] ? registers[base] | registers[base + 1] << 8 : leftWord(frame, base);
+  const frequency = note[TIED] && !note[RESTRUCK] ? registers[base] | registers[base + 1] << 8 : leftWord(frame, base);
   const patch = score.patches[note[PATCH]];
   const pitch = patch ? pitchText(patch, root) : null;
   el.note.append(make('p', { className: 'big', textContent: root < 0 ? 'No MIDI note' : noteName(root) + ' · MIDI ' + root }));
@@ -810,7 +810,7 @@ function showNote() {
     ['Starts', clock(note[START]) + ', call ' + (frame + 1)],
     ['Lasts', milliseconds(note[END] - note[START])],
     ['Voice', String(note[VOICE] + 1)],
-    ['Tied', note[TIED] ? 'to the note before it: a new pitch without a new attack' : ''],
+    ['Tied', note[RESTRUCK] ? 'to the note before it: the waveform starts again without a new attack' : note[TIED] ? 'to the note before it: a new pitch without a new attack' : ''],
   ]));
   if (patch) el.note.append(...instrumentView(note[PATCH], root));
   else el.note.append(make('p', { className: 'muted', textContent: 'No instrument could be told for this note.' }));
@@ -1759,5 +1759,13 @@ el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.nam
 for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); el.lab.classList.add('drag'); });
 for (const type of ['dragleave', 'drop']) document.addEventListener(type, (event) => { event.preventDefault(); if (type === 'drop' || !event.relatedTarget) el.lab.classList.remove('drag'); });
 document.addEventListener('drop', (event) => openFile(event.dataTransfer.files[0]));
+
+// Waiting for approval from the HVSC team, so not public yet: the button needs a
+// parameter in the address.
+if (location.search.slice(1).split('&').some((part) => btoa(part) === 'aHZzYz0x')) {
+  import('./hvsc.js?v=' + VERSION)
+    .then((hvsc) => hvsc.start({ make, after: el.open, bar: $('tuneBar'), open }))
+    .catch((err) => say('The HVSC browser could not be loaded: ' + err.message, true));
+}
 
 recall();

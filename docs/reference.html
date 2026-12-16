@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=2026.12.2g">
+<link rel="stylesheet" href="style.css?v=2026.12.2p">
 </head>
 <body>
 
@@ -336,7 +336,12 @@
     <div class="tablewrap">
       <table>
         <tr><th>Control</th><th>What it does</th></tr>
-        <tr><td>PLAY</td><td>Plays the original tune, so you can check that it is the right one. It stops when you close the plugin window.</td></tr>
+        <tr><td>PLAY</td><td>Plays the original tune, so you can check that it is the right one. It stops when you close the plugin window.
+        Loading the file selects the chip the tune was made for, if the file says which. After that PLAY uses the chip you have selected and the volume set with LEVEL, and you can change both while it plays. A tune that only plays samples has no instruments, but you can still play it.
+        <!-- unreleased -->
+        The download does this from the next release.
+        <!-- /unreleased -->
+        </td></tr>
         <tr><td>Arrows</td><td>Select another tune, if the file contains more than one.</td></tr>
         <tr><td>PROGRAM</td><td>Switches between the two ways of playing an instrument, described below.</td></tr>
         <tr><td>EXPORT</td><td>Saves a ZIP with MIDI, the instruments, a REAPER project and an Ableton Live set in Documents/UndeadSID.</td></tr>
@@ -385,6 +390,9 @@
       original timing, so they will not line up with the DAW's grid. Samples can't be played by
       the instruments and are exported as a separate audio file, which the Live set does not
       include. As with the instruments, the exported files are derived from the tune.
+      <!-- unreleased -->
+      The rights to the tune stay with its original rights holders, and the exported files say so.
+      <!-- /unreleased -->
     </p>
   </div>
 </section>

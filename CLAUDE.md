@@ -20,7 +20,7 @@ patches, each with a register program that the project saves with a label naming
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
 The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. The back of the panel (a click on the logo turns it over and shows the chip's registers at work) is new in v2026.12.2; what the next release adds is in `.github/release-notes/next.md`. It needs the sibling checkout at
-`../undead-sid` to build, at `2e49827` or later (`PitchProgram::Swell`; temporary path dependency, see the
+`../undead-sid` to build, at `848f11c` or later (`SongNote::restruck`; temporary path dependency, see the
 plan).
 
 ```
@@ -123,7 +123,7 @@ change to those contracts.
 
 ## Conventions
 
-- Rust only, except the web pages' glue (`docs/player.js`, `docs/player-worklet.js`, `docs/lab*.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh`, `scripts/build-demo.sh` and `scripts/build-shots.sh`.
+- Rust only, except the web pages' glue (`docs/player.js`, `docs/player-worklet.js`, `docs/lab*.js`, `docs/hvsc.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh`, `scripts/build-demo.sh` and `scripts/build-shots.sh`.
 - Never run tests, formatters or installers unless the user asks. Scripts that download or
   need platform tools are user-run.
 - Verify headless where possible: render through the instrument and assert on samples.

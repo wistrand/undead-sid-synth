@@ -220,7 +220,7 @@ hand (as `undead-sid` writes the MIDI file by hand). The files in it are small.
 
 | File                        | Content                                                                                                          | Made by                                        |
 |-----------------------------|------------------------------------------------------------------------------------------------------------------|------------------------------------------------|
-| `song.mid`                  | the notes, layout as the `undead-sid` plan defines                                                               | `sid-player`                                   |
+| `song.mid`                  | the notes, layout as the `undead-sid` plan defines, and whose tune it is from as the copyright event             | `sid-player`, the copyright event here         |
 | `song.sidpatch`             | the bank: one patch per line, line N for track N, and a comment with the call rate if it is not once a frame     | this repository, lines by `Patch::to_line`     |
 | `mapping.json`              | what is in the package and how the parts belong together (below)                                                 | this repository                                |
 | `README.txt`                | how to use it, what is lost, and the tune notice                                                                 | this repository                                |

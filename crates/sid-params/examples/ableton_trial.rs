@@ -58,7 +58,7 @@ fn main() {
         lead[at] = 90;
     }
     let tracks = [SetTrack { name: "01 bass".to_string(), state: plugin_state(&bass, None), plain: bass }, SetTrack { name: "02 lead".to_string(), state: plugin_state(&lead, None), plain: lead }];
-    let Some(bytes) = set(&midi, 4.0, &tracks) else {
+    let Some(bytes) = set(&midi, 4.0, &tracks, "") else {
         eprintln!("the MIDI bytes were not taken");
         std::process::exit(1);
     };

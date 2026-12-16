@@ -313,7 +313,8 @@ pub struct EditorParams {
     pub display: fn(usize, f64) -> String,
 }
 
-/// What a dropped tune gave: its title and its instruments as patches.
+/// What a dropped tune gave: its title and its instruments as patches, of which a tune
+/// that only plays samples has none.
 #[derive(Clone)]
 pub struct Tune {
     pub title: String,
@@ -322,6 +323,9 @@ pub struct Tune {
     /// from, 0 the first.
     pub songs: u32,
     pub song: u32,
+    /// The chip the file asks for, as the chip model parameter's choice from 0, if it asks
+    /// for one.
+    pub chip: Option<usize>,
 }
 
 /// A `.sid` file as it was dropped: what it holds, for reading another of its subsongs,
@@ -342,8 +346,14 @@ pub trait PreviewJob: Send {
     fn envelopes(&self) -> Option<[u8; 3]> {
         None
     }
+    /// Goes on with the tune on another chip: the chip model parameter's choice, from 0.
+    fn set_model(&mut self, choice: usize);
     /// The chip model it plays on, as the panel writes it.
     fn model(&self) -> &'static str;
+    /// The one the tune's file asks for, if it asks for one.
+    fn made_for(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// Exporting a tune takes some seconds, so it is done a slice at a time as reading is.

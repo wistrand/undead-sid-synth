@@ -299,7 +299,7 @@ fn export(options: &Options, out: &str) -> ! {
         println!("reference.wav was scaled by {:.3} so that it does not clip", package.reference_gain);
     }
     println!("wrote {out} ({} bytes): {}", archive.len(), package.files.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "));
-    println!("It is derived from the tune. Mind whose tune it is before you share it.");
+    println!("It is derived from the tune, whose rights stay with its original rights holders: sharing it may need their permission.");
     std::process::exit(0);
 }
 

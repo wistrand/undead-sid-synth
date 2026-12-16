@@ -92,7 +92,7 @@ fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>,
     if bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") {
         let songs = crate::tune::songs(bytes);
         let song = subsong.min(songs - 1);
-        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song }));
+        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song, chip: chip_of(bytes) }));
     }
     match crate::tune::bank(bytes) {
         Some(found) => Ok(Box::new(BankReading { found })),
@@ -102,53 +102,60 @@ fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>,
 
 #[cfg(feature = "tune")]
 struct Previewing {
-    stream: sid_player::stream::TuneStream,
-    /// What the stream reported of calls of the tune's code that are not heard yet: it
-    /// runs the code a little ahead of the samples.
-    frames: Vec<sid_player::stream::Frame>,
-    registers: [u8; 25],
-    rendered: u64,
-    rate: u64,
-    model: &'static str,
+    player: crate::preview::TunePlayer,
+    made_for: Option<&'static str>,
 }
 
 #[cfg(feature = "tune")]
 impl sid_editor::PreviewJob for Previewing {
     fn render(&mut self, out: &mut [f32]) -> Result<(), String> {
-        self.stream.render(out, &mut self.frames)?;
-        self.rendered += out.len() as u64;
-        let now = self.rendered * sid_core::PAL_CLOCK_HZ as u64 / self.rate;
-        let heard = self.frames.iter().take_while(|frame| frame.cycle <= now).count();
-        if let Some(last) = self.frames.drain(..heard).last() {
-            self.registers = last.regs;
-        }
-        Ok(())
+        self.player.render(out)
     }
 
     fn registers(&self) -> [u8; 25] {
-        self.registers
+        self.player.registers()
     }
 
     fn envelopes(&self) -> Option<[u8; 3]> {
-        Some(self.stream.envelopes())
+        Some(self.player.envelopes())
+    }
+
+    fn set_model(&mut self, choice: usize) {
+        self.player.set_model(if choice == 0 { sid_core::ChipModel::Mos6581 } else { sid_core::ChipModel::Mos8580 });
     }
 
     fn model(&self) -> &'static str {
-        self.model
+        match self.player.model() {
+            sid_core::ChipModel::Mos6581 => "6581",
+            sid_core::ChipModel::Mos8580 => "8580",
+        }
+    }
+
+    fn made_for(&self) -> Option<&'static str> {
+        self.made_for
     }
 }
 
-/// The tune itself, as it sounds on the chip its header asks for (a 6581 if it names
-/// none): what the PLAY button plays.
+/// The chip a `.sid` file's header asks for, as the chip model parameter's choice; None if
+/// it names none or says that both will do.
+#[cfg(feature = "tune")]
+fn chip_of(bytes: &[u8]) -> Option<usize> {
+    // Header version 2 and up: bits 4 and 5 of the flags at 0x76.
+    let version = bytes.get(4..6).map_or(1, |field| u16::from_be_bytes([field[0], field[1]]));
+    match bytes.get(0x77).filter(|_| version >= 2).map(|flags| flags >> 4 & 3) {
+        Some(1) => Some(0),
+        Some(2) => Some(1),
+        _ => None,
+    }
+}
+
+/// The tune itself: what the PLAY button plays. On the chip the panel has, which the
+/// editor sets; the one the file's header asks for, if it asks for one, is told.
 #[cfg(feature = "tune")]
 fn play_tune(bytes: &[u8], subsong: u32, rate: u32) -> Result<Box<dyn sid_editor::PreviewJob>, String> {
-    // Header version 2 and up: bits 4 and 5 of the flags at 0x76 name the chip.
-    let version = bytes.get(4..6).map_or(1, |field| u16::from_be_bytes([field[0], field[1]]));
-    let wants_8580 = version >= 2 && bytes.get(0x77).is_some_and(|flags| flags >> 4 & 3 == 2);
-    let model = if wants_8580 { sid_core::ChipModel::Mos8580 } else { sid_core::ChipModel::Mos6581 };
-    let stream = sid_player::stream::TuneStream::new(bytes, Some(subsong), model, rate).map_err(|_| "CANNOT PLAY THIS TUNE".to_string())?;
-    let model = if wants_8580 { "8580" } else { "6581" };
-    Ok(Box::new(Previewing { stream, frames: Vec::with_capacity(64), registers: [0; 25], rendered: 0, rate: rate.max(1) as u64, model }))
+    let made_for = chip_of(bytes).map(|choice| if choice == 0 { "6581" } else { "8580" });
+    let player = crate::preview::TunePlayer::new(bytes, subsong, sid_core::ChipModel::Mos6581, rate).map_err(|_| "CANNOT PLAY THIS TUNE".to_string())?;
+    Ok(Box::new(Previewing { player, made_for }))
 }
 
 #[cfg(feature = "tune")]
@@ -200,7 +207,7 @@ impl sid_editor::TuneJob for BankReading {
 
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
         // No title: the editor shows the file's name.
-        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found), songs: 1, song: 0 })
+        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found), songs: 1, song: 0, chip: None })
     }
 }
 
@@ -210,6 +217,7 @@ struct TuneReading {
     title: String,
     songs: u32,
     song: u32,
+    chip: Option<usize>,
 }
 
 #[cfg(feature = "tune")]
@@ -219,9 +227,9 @@ impl sid_editor::TuneJob for TuneReading {
     }
 
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
-        let found = self.extraction.finish().map_err(|_| "NO INSTRUMENT FOUND".to_string())?;
-        let patches = patch_infos(&found);
-        Ok(sid_editor::Tune { title: self.title, patches, songs: self.songs, song: self.song })
+        // A tune that only plays samples has no instruments. It is a tune all the same.
+        let patches = self.extraction.finish().map_or_else(|_| Vec::new(), |found| patch_infos(&found));
+        Ok(sid_editor::Tune { title: self.title, patches, songs: self.songs, song: self.song, chip: self.chip })
     }
 }
 
@@ -264,6 +272,104 @@ mod tests {
             assert!(!ui.reading());
             assert!(ui.draw(&mut vec![0; 480 * 422]));
         }
+    }
+
+    /// A tune that only plays samples gives no instruments, and was refused for it up to
+    /// v2026.12.2: it could not be played either.
+    #[test]
+    fn a_tune_without_instruments_can_be_played_on_the_panels_chip_and_level() {
+        let mut tune = vec![0u8; 0x7C];
+        tune[..4].copy_from_slice(b"PSID");
+        for (at, word) in [(4, 2u16), (6, 0x7C), (8, 0x1000), (10, 0x1000), (12, 0x1001), (14, 1), (16, 1)] {
+            tune[at..at + 2].copy_from_slice(&word.to_be_bytes());
+        }
+        // Init: RTS. Play: the volume up and down 255 times (LDX #0; loop: TXA, AND #15,
+        // STA $D418, INX, BNE loop; RTS).
+        tune.extend([0x60, 0xA2, 0x00, 0x8A, 0x29, 0x0F, 0x8D, 0x18, 0xD4, 0xE8, 0xD0, 0xF7, 0x60]);
+        let params = editor_params();
+        let (model, level, factory) = (params.map.model, params.map.level, params.patches.len());
+        let values: Arc<[AtomicU64]> = params.infos.iter().map(|info| AtomicU64::new(info.default.to_bits())).collect();
+        let shared = Shared::new(values.clone(), Arc::new(AtomicUsize::new(factory + 3)), Arc::new(Kept::new(ProgramChoice::default())));
+        let monitor = Monitor::new();
+        let mut ui = Ui::new(shared.clone(), params, Some(monitor.clone()), 480, 422);
+        ui.drop_tune("samples.sid", &tune);
+        while ui.reading() {
+            ui.tick();
+        }
+        assert_eq!(shared.patch(), 0);
+        let loudest = |ui: &mut Ui| {
+            let (mut block, mut peak) = ([0.0f32; 800], 0.0f32);
+            for tick in 0..60 {
+                ui.tick();
+                let count = monitor.preview_take(&mut block);
+                // Past what was rendered before a change.
+                if tick > 30 {
+                    peak = block[..count].iter().fold(peak, |peak, sample| peak.max(sample.abs()));
+                }
+            }
+            peak
+        };
+        // PLAY.
+        ui.pointer_moved(286.0, 242.0, false);
+        ui.button(true, 0);
+        ui.button(false, 0);
+        assert!(ui.playing());
+        let full = loudest(&mut ui);
+        assert!(full > 0.01, "{full}");
+        values[level].store(0.35f64.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let half = loudest(&mut ui);
+        assert!((half / full - 0.5).abs() < 0.05, "{full} {half}");
+        // The volume register is far louder on a 6581 than on an 8580.
+        values[model].store(1f64.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let other = loudest(&mut ui);
+        assert!(ui.playing() && other < half * 0.8, "{half} {other}");
+    }
+
+    /// The chip is chosen when a file comes in, not by PLAY and not by another subsong.
+    #[test]
+    fn a_new_tune_sets_the_chip_it_was_made_for() {
+        let params = editor_params();
+        let model = params.map.model;
+        let values: Arc<[AtomicU64]> = params.infos.iter().map(|info| AtomicU64::new(info.default.to_bits())).collect();
+        let shared = Shared::new(values.clone(), Arc::new(AtomicUsize::new(0)), Arc::new(Kept::new(ProgramChoice::default())));
+        let mut ui = Ui::new(shared.clone(), params, Some(Monitor::new()), 480, 422);
+        let drop = |ui: &mut Ui, flags: u8| {
+            let mut tune = vec![0u8; 0x7C];
+            tune[..4].copy_from_slice(b"PSID");
+            for (at, word) in [(4, 2u16), (6, 0x7C), (8, 0x1000), (10, 0x1000), (12, 0x1001), (14, 2), (16, 1)] {
+                tune[at..at + 2].copy_from_slice(&word.to_be_bytes());
+            }
+            tune[0x77] = flags;
+            tune.extend([0x60, 0x60]);
+            ui.drop_tune("chip.sid", &tune);
+            while ui.reading() {
+                ui.tick();
+            }
+        };
+        let press = |ui: &mut Ui, x: f64| {
+            ui.pointer_moved(x, 242.0, false);
+            ui.button(true, 0);
+            ui.button(false, 0);
+        };
+        drop(&mut ui, 0x20);
+        assert_eq!(shared.value(model), 1.0);
+        // The user's choice stays through PLAY and through the next subsong.
+        values[model].store(0f64.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        press(&mut ui, 286.0);
+        assert!(ui.playing());
+        press(&mut ui, 462.0);
+        for _ in 0..2_000 {
+            ui.tick();
+        }
+        assert_eq!((ui.song(), shared.value(model)), (1, 0.0));
+        // Either chip, or none named: the panel's stays.
+        values[model].store(1f64.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        for flags in [0x00, 0x30] {
+            drop(&mut ui, flags);
+            assert_eq!(shared.value(model), 1.0);
+        }
+        drop(&mut ui, 0x10);
+        assert_eq!(shared.value(model), 0.0);
     }
 
     #[test]

@@ -54,6 +54,8 @@ pub const VOICES: usize = 12;
 /// Room for a tune's sound on its way to the audio thread: a third of a second at the
 /// highest rate a host runs at.
 pub const PREVIEW_RING: usize = 1 << 16;
+/// The share of the way to a new level that the tune goes at each sample.
+const PREVIEW_GLIDE: f32 = 0.005;
 
 pub struct Monitor {
     /// The other direction too: a tune the editor plays for the user to hear which one
@@ -69,6 +71,9 @@ pub struct Monitor {
     /// times one was started.
     preview_from: AtomicUsize,
     preview_starts: AtomicU32,
+    /// Editor: the level the tune is to have. Audio thread: the one it has got to.
+    preview_level: AtomicU32,
+    preview_gain: AtomicU32,
     rate: AtomicU32,
     ring: Box<[AtomicU32]>,
     /// Samples stored so far.
@@ -95,6 +100,8 @@ impl Monitor {
             preview_on: AtomicBool::new(false),
             preview_from: AtomicUsize::new(0),
             preview_starts: AtomicU32::new(0),
+            preview_level: AtomicU32::new(0.7f32.to_bits()),
+            preview_gain: AtomicU32::new(0.7f32.to_bits()),
             rate: AtomicU32::new(DISPLAY_RATE),
             ring: (0..RING).map(|_| AtomicU32::new(0)).collect(),
             written: AtomicUsize::new(0),
@@ -139,6 +146,12 @@ impl Monitor {
         self.preview_on.store(false, Ordering::Release);
     }
 
+    /// Editor: the tune's level, 0 to 1. It is applied as the samples are taken, so it is
+    /// heard at once and not after what already waits.
+    pub fn set_preview_level(&self, level: f32) {
+        self.preview_level.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+
     /// Editor: how many samples wait to be played.
     pub fn preview_waiting(&self) -> usize {
         self.preview_written.load(Ordering::Relaxed).wrapping_sub(self.preview_read.load(Ordering::Acquire)).min(PREVIEW_RING)
@@ -168,15 +181,21 @@ impl Monitor {
         if written.wrapping_sub(read) > written.wrapping_sub(from) {
             read = from;
         }
+        let level = f32::from_bits(self.preview_level.load(Ordering::Relaxed));
         if !self.preview_on.load(Ordering::Acquire) {
             // Stopped: what is left is dropped, so the next tune starts clean.
+            self.preview_gain.store(level.to_bits(), Ordering::Relaxed);
             self.preview_read.store(written, Ordering::Release);
             return 0;
         }
         let count = written.wrapping_sub(read).min(PREVIEW_RING).min(out.len());
+        // A step of the level is spread over some milliseconds.
+        let mut gain = f32::from_bits(self.preview_gain.load(Ordering::Relaxed));
         for (index, sample) in out[..count].iter_mut().enumerate() {
-            *sample = f32::from_bits(self.preview[read.wrapping_add(index) & (PREVIEW_RING - 1)].load(Ordering::Relaxed));
+            gain += (level - gain) * PREVIEW_GLIDE;
+            *sample = gain * f32::from_bits(self.preview[read.wrapping_add(index) & (PREVIEW_RING - 1)].load(Ordering::Relaxed));
         }
+        self.preview_gain.store(gain.to_bits(), Ordering::Relaxed);
         self.preview_read.store(read.wrapping_add(count), Ordering::Release);
         count
     }

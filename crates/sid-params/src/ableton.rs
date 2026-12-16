@@ -173,13 +173,14 @@ fn parameters(plain: &[i32; COUNT], first_number: u32, out: &mut String) {
 /// The set as Live reads it: gzip around the XML. Track N has the notes of the MIDI
 /// file's note track N (the file's first track being its tempo track) in one clip from
 /// the start, and the plugin with tracks[N]'s state. None if the MIDI bytes are not what
-/// the export writes: a tempo track and one note track per entry.
-pub fn set(midi: &[u8], seconds: f64, tracks: &[SetTrack]) -> Option<Vec<u8>> {
-    Some(crate::deflate::gzip(xml(midi, seconds, tracks)?.as_bytes()))
+/// the export writes: a tempo track and one note track per entry. `info` is the set's own
+/// info text.
+pub fn set(midi: &[u8], seconds: f64, tracks: &[SetTrack], info: &str) -> Option<Vec<u8>> {
+    Some(crate::deflate::gzip(xml(midi, seconds, tracks, info)?.as_bytes()))
 }
 
 /// The set's XML, before it is packed.
-pub fn xml(midi: &[u8], seconds: f64, tracks: &[SetTrack]) -> Option<String> {
+pub fn xml(midi: &[u8], seconds: f64, tracks: &[SetTrack], info: &str) -> Option<String> {
     let found = reaper::notes(midi)?;
     if found.tracks.len() != tracks.len() + 1 || tracks.is_empty() {
         return None;
@@ -226,10 +227,10 @@ pub fn xml(midi: &[u8], seconds: f64, tracks: &[SetTrack]) -> Option<String> {
             }
         });
     }
-    fill(TAIL, &mut out, |key, out| {
-        if key == "TEMPO" {
-            out.push_str(&tempo.to_string());
-        }
+    fill(TAIL, &mut out, |key, out| match key {
+        "TEMPO" => out.push_str(&tempo.to_string()),
+        "INFO" => out.push_str(&attribute(info)),
+        _ => {}
     });
     Some(out)
 }
@@ -260,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_set_has_the_notes_and_the_plugin_of_each_track() {
-        let text = xml(&file(), 3.0, &tracks()).unwrap();
+        let text = xml(&file(), 3.0, &tracks(), "From \"A & B\"").unwrap();
         for wanted in [
             "<EffectiveName Value=\"bass &lt;1&gt;\" />",
             "<MidiTrack Id=\"20\"",
@@ -273,6 +274,7 @@ mod tests {
             "<CurrentEnd Value=\"3\" />",
             "<Manual Value=\"60\" />",
             "<ParameterName Value=\"Chip Model\" />",
+            "<Annotation Value=\"From &quot;A &amp; B&quot;\" />",
         ] {
             assert!(text.contains(wanted), "{wanted} is missing");
         }
@@ -283,7 +285,7 @@ mod tests {
 
     #[test]
     fn no_number_occurs_twice_and_every_tag_closes() {
-        let text = xml(&file(), 3.0, &tracks()).unwrap();
+        let text = xml(&file(), 3.0, &tracks(), "From \"A & B\"").unwrap();
         let mut numbers = Vec::new();
         let mut open: Vec<&str> = Vec::new();
         for line in text.lines().skip(1) {
@@ -317,8 +319,8 @@ mod tests {
 
     #[test]
     fn what_is_not_the_exports_midi_gives_no_set() {
-        assert!(xml(b"hello", 1.0, &tracks()).is_none());
-        assert!(xml(&file(), 1.0, &tracks()[..1]).is_none());
-        assert!(xml(&file(), 1.0, &[]).is_none());
+        assert!(xml(b"hello", 1.0, &tracks(), "").is_none());
+        assert!(xml(&file(), 1.0, &tracks()[..1], "").is_none());
+        assert!(xml(&file(), 1.0, &[], "").is_none());
     }
 }

@@ -14,7 +14,7 @@
 use sid_instrument::ChipModel;
 use sid_player::extract::Extractor;
 use sid_player::midi::{self, Layout};
-use sid_player::song::Song;
+use sid_player::song::{Song, SongNote};
 use sid_player::stream::TuneStream;
 
 use crate::ableton::{self, SetTrack};
@@ -32,7 +32,7 @@ pub const MAX_SECONDS: f64 = 1800.0;
 /// Sample rate of the reference audio.
 pub const REFERENCE_RATE: u32 = 44_100;
 
-pub const NOTICE: &str = "Everything in this package is derived from the tune it was made from. If the tune is someone else's work, mind that before you share the package or a project made with it.";
+pub const NOTICE: &str = "Everything in this package is derived from the tune it was made from. The rights to the tune stay with its original rights holders, and sharing this package or a project made with it may need their permission.";
 
 /// Tune frames played by one [Export::step], as [crate::tune::Extraction] does it.
 const FRAMES_PER_STEP: u32 = 30;
@@ -424,13 +424,45 @@ fn model_name(model: ChipModel) -> &'static str {
     }
 }
 
+/// What a file says about itself when it is passed on without the rest of the package.
+fn label(source: &Source) -> String {
+    let title = if source.title.is_empty() { "a tune without a title" } else { source.title.as_str() };
+    let mut text = format!("Derived from the tune: {title}");
+    for (what, value) in [("by", &source.author), ("released", &source.released)] {
+        if !value.is_empty() {
+            text.push_str(&format!(", {what}: {value}"));
+        }
+    }
+    text.push_str(". The rights to the tune stay with its original rights holders.");
+    text
+}
+
+/// The MIDI file with `text` as its copyright notice, which the standard wants as the
+/// first event of the first track. A file that does not start as the writer's do is left
+/// as it is.
+fn with_copyright(mut midi: Vec<u8>, text: &str) -> Vec<u8> {
+    const TRACK: usize = 14;
+    const BODY: usize = TRACK + 8;
+    if midi.get(TRACK..TRACK + 4) != Some(b"MTrk".as_slice()) || midi.len() < BODY {
+        return midi;
+    }
+    let text = &text.as_bytes()[..text.len().min(0x3FFF)];
+    // No time passed, the event, and its length in two groups of seven bits.
+    let mut event = vec![0x00, 0xFF, 0x02, (text.len() >> 7) as u8 | 0x80, (text.len() & 0x7F) as u8];
+    event.extend_from_slice(text);
+    let length = u32::from_be_bytes([midi[TRACK + 4], midi[TRACK + 5], midi[TRACK + 6], midi[TRACK + 7]]) + event.len() as u32;
+    midi[TRACK + 4..BODY].copy_from_slice(&length.to_be_bytes());
+    midi.splice(BODY..BODY, event);
+    midi
+}
+
 /// The bank: one patch per line in the order of the MIDI file's tracks, in the format of
 /// `sid-player`'s patch.rs (and of its export_song example).
 fn bank(song: &Song, source: &Source) -> String {
     let name = if source.title.is_empty() { "a tune" } else { source.title.as_str() };
     // `#` starts a comment in the format, so it cannot be part of one.
     let mut text = format!("# sidpatch v0: the instruments of {} (subsong {}), in the track order of song.mid\n", name.replace('#', "?"), source.subsong);
-    text.push_str("# Derived from the tune. Mind whose tune it is before you share this file.\n");
+    text.push_str(&format!("# {}\n", label(source).replace('#', "?")));
     // The plugin reads this line to play the programs at the tune's speed.
     if song.frame_cycles as u64 != sid_player::PAL_FRAME_CYCLES {
         text.push_str(&bank_rate_comment(song.frame_cycles));
@@ -443,13 +475,19 @@ fn bank(song: &Song, source: &Source) -> String {
     text
 }
 
+/// Whether the MIDI file lets the note before `note` run on into it. One that starts a
+/// program of its own is an ordinary note there, which Legato does not tie.
+fn overlaps(note: &SongNote) -> bool {
+    note.tied && !note.restarts
+}
+
 /// Whether the notes of track `index` can be played with the plugin's legato on: some
 /// are tied, and no two sound together otherwise. Legato ties a note to the one note
 /// held, so a track that also plays chords would lose them to it.
 fn legato_track(song: &Song, index: usize) -> bool {
     let mut notes: Vec<_> = song.notes.iter().filter(|note| note.root.is_some() && note.patch == Some(index)).collect();
     notes.sort_by_key(|note| note.start_cycle);
-    notes.iter().any(|note| note.tied) && notes.windows(2).all(|pair| pair[1].tied || pair[1].start_cycle >= pair[0].end_cycle)
+    notes.iter().any(|note| overlaps(note)) && notes.windows(2).all(|pair| pair[1].tied || pair[1].start_cycle >= pair[0].end_cycle)
 }
 
 /// What a project holds for each track of the MIDI file: the track's name, the plugin's
@@ -523,7 +561,7 @@ fn project_tracks(song: &Song, source: &Source, midi: &midi::MidiFile) -> Vec<(S
 /// samples track.
 fn ableton_set(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: f64) -> Option<Vec<u8>> {
     let tracks: Vec<SetTrack> = project_tracks(song, source, midi).into_iter().map(|(name, plain, state)| SetTrack { name, state, plain }).collect();
-    ableton::set(&midi.bytes, seconds, &tracks)
+    ableton::set(&midi.bytes, seconds, &tracks, &label(source))
 }
 
 /// The REAPER project of an export: every track of the MIDI file with its notes and its
@@ -536,7 +574,8 @@ fn reaper_project(song: &Song, source: &Source, midi: &midi::MidiFile, seconds: 
 }
 
 fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Option<String>)>, samples: Option<SampledSound>, reaper: bool, ableton: bool, with_replay: bool) -> Package {
-    let midi = midi::to_midi(song, Layout::ByPatch);
+    let mut midi = midi::to_midi(song, Layout::ByPatch);
+    midi.bytes = with_copyright(midi.bytes, &label(source));
     let seconds = song.duration_cycles as f64 / song.clock_hz.max(1) as f64;
     let unclassified = song.notes.iter().filter(|note| note.root.is_some() && note.patch.is_none_or(|index| index >= song.patches.len())).count();
 
@@ -575,7 +614,7 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
         if let Some(patch) = patch {
             fields.push(format!("\"patch\": {}", quoted(&patch.to_line())));
             // Tied notes, and none that sound together: the plugin's Legato can play it.
-            fields.push(format!("\"tied_notes\": {}", notes.iter().filter(|note| note.tied).count()));
+            fields.push(format!("\"tied_notes\": {}", notes.iter().filter(|note| overlaps(note)).count()));
             fields.push(format!("\"legato\": {}", legato_track(song, index)));
             let lost = |items: Vec<String>| list(&items.iter().map(|item| quoted(item)).collect::<Vec<_>>());
             // As the plugin plays it: the program at the tune's own rate, the knobs once
@@ -802,6 +841,29 @@ mod tests {
         assert_eq!(quoted("plain"), "\"plain\"");
         assert_eq!(quoted("a\"b\\c"), "\"a\\\"b\\\\c\"");
         assert_eq!(quoted("tab\there"), format!("\"tab{}u0009here\"", '\\'));
+    }
+
+    #[test]
+    fn the_midi_file_says_whose_tune_it_is_from() {
+        // A header, a track with a tempo, and a track with one note.
+        let mut plain = b"MThd\0\0\0\x06\0\x01\0\x02\x03\xE8".to_vec();
+        for body in [&[0, 0xFF, 0x51, 3, 0x0F, 0x42, 0x40, 0, 0xFF, 0x2F, 0][..], &[0, 0x90, 60, 100, 10, 0x80, 60, 0, 0, 0xFF, 0x2F, 0][..]] {
+            plain.extend(b"MTrk");
+            plain.extend((body.len() as u32).to_be_bytes());
+            plain.extend(body);
+        }
+        let mut source = Source { title: "Title".to_string(), author: "Someone".to_string(), released: "1987 A Group".to_string(), kind: "PSID", songs: 1, subsong: 0, file_bytes: 0, model: ChipModel::Mos6581 };
+        let text = label(&source);
+        assert_eq!(text, "Derived from the tune: Title, by: Someone, released: 1987 A Group. The rights to the tune stay with its original rights holders.");
+        let labelled = with_copyright(plain.clone(), &text);
+        assert_eq!(labelled[22..27], [0, 0xFF, 0x02, 0x80 | (text.len() >> 7) as u8, (text.len() & 0x7F) as u8]);
+        assert_eq!(&labelled[27..27 + text.len()], text.as_bytes());
+        // Still the same notes and tempo to a reader.
+        let (before, after) = (reaper::notes(&plain).unwrap(), reaper::notes(&labelled).unwrap());
+        assert_eq!((before.tracks, before.micros_per_quarter), (after.tracks, after.micros_per_quarter));
+        assert_eq!(with_copyright(b"not MIDI".to_vec(), &text), b"not MIDI");
+        (source.title, source.author, source.released) = Default::default();
+        assert_eq!(label(&source), "Derived from the tune: a tune without a title. The rights to the tune stay with its original rights holders.");
     }
 
     #[test]

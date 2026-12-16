@@ -2544,7 +2544,7 @@
 <ScenesListWrapper LomId="0" />
 <CuePointsListWrapper LomId="0" />
 <SelectedDocumentViewInMainWindow Value="1" />
-<Annotation Value="" />
+<Annotation Value="@INFO@" />
 <SoloOrPflSavedValue Value="true" />
 <SoloInPlace Value="true" />
 <CrossfadeCurve Value="2" />

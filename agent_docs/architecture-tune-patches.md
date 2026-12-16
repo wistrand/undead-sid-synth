@@ -183,10 +183,10 @@ that a tune dropped again is recognized. Never save its path, which can hold a u
 ## Playing the tune itself
 
 The PLAY button, in the place of the TUNE label, plays the dropped tune's own code on the
-chip (`sid_player::stream::TuneStream`), so the user hears which tune and subsong the
+chip (`sid_params::preview::TunePlayer`), so the user hears which tune and subsong the
 patches are from. It is not the patches playing.
 
-- The editor renders it, never the audio thread: `TuneStream` allocates. `Ui::tick`
+- The editor renders it, never the audio thread: `TunePlayer` allocates. `Ui::tick`
   keeps a quarter of a second ahead in a ring in the `Monitor` (one writer, one reader,
   atomics), and the audio side adds what it finds to its output (`Monitor::preview_mix`
   in the processor and the standalone). A late tick is a gap in the sound.
@@ -200,8 +200,17 @@ patches are from. It is not the patches playing.
 - A step of the subsong stepper restarts a playing tune on that subsong at once. The
   instruments are read a third of a second after the last press (`SONG_WAIT_TICKS`), so
   quick presses go through the subsongs without each being read (user, 2026-12-14).
-- The chip is the one the file's header names, a 6581 if it names none. The level is 0.7
-  of the tune's, under the instrument, which plays on top.
+- The chip and the level are the panel's (user, 2026-12-16; before, the chip was the one
+  the file's header names and the level 0.7). A drop sets the
+  panel's chip to the one the header names, if it names one (user, 2026-12-16); a step to
+  another subsong does not, and PLAY never does. If the user has changed it since, the
+  footer says so when PLAY starts.
+- A chip change while a tune plays is heard after what is rendered ahead, a quarter of a
+  second. `TunePlayer` plays the last second of register writes silently on the new chip,
+  so its envelopes are where the tune has them, and fades over in 8 ms. That costs about
+  a tenth of a second, once. The level is applied as the audio side takes the samples.
+- A tune without instruments, one that only plays samples, is taken too: PLAY and the
+  stepper work, the list keeps only the factory patches. A patch bank without any is not.
 
 ## Known gaps
 

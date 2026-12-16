@@ -50,7 +50,7 @@ fn list<T>(items: impl IntoIterator<Item = T>, write: impl Fn(T) -> String) -> S
 /// it grows by a call, calls it grows for]), filter
 /// as [mode, cutoff, resonance] and cut as [calls after the note-off, envelope registers].
 /// `notes`: [start cycle, end cycle, voice, MIDI note or -1, cents off it, patch or -1, tied,
-/// starts a pitch movement of its own].
+/// starts a pitch movement of its own, starts all of its programs under the held gate].
 pub fn json(song: &Song) -> String {
     let mut out = format!("{{\"frame\":{},\"end\":{},\"patches\":[", song.frame_cycles, song.duration_cycles);
     let counts = song.note_counts();
@@ -95,7 +95,7 @@ pub fn json(song: &Song) -> String {
     for (index, note) in song.notes.iter().enumerate() {
         let _ = write!(
             out,
-            "{}[{},{},{},{},{},{},{},{}]",
+            "{}[{},{},{},{},{},{},{},{},{}]",
             if index > 0 { "," } else { "" },
             note.start_cycle,
             note.end_cycle,
@@ -105,6 +105,7 @@ pub fn json(song: &Song) -> String {
             note.patch.map_or(-1, |patch| patch as i32),
             note.tied as u8,
             note.restarts as u8,
+            note.restruck as u8,
         );
     }
     out + "]}"

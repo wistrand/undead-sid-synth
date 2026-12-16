@@ -50,6 +50,20 @@
 #match dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
 .lab button[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-2); }
 
+#tuneBar { position: relative; }
+#hvsc { position: absolute; z-index: 3; top: calc(100% + 6px); left: 0; width: min(100%, 1100px); box-shadow: 0 8px 30px rgb(0 0 0 / 0.35); }
+#hvsc input { flex: 0 1 320px; min-width: 0; min-height: 34px; padding: 4px 10px; font: inherit; font-size: 0.85rem; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; }
+#hvsc .trail { color: var(--muted); font-size: 0.85rem; }
+#hvsc .trail button { min-height: 28px; padding: 2px 6px; background: none; border-color: transparent; color: var(--accent-2); }
+#hvsc .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 2px 8px; max-height: min(50vh, 420px); overflow: auto; }
+#hvsc .rows button { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 30px; padding: 2px 8px; text-align: left; background: none; border-color: transparent; }
+#hvsc .rows span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hvsc .rows span:first-child { flex: 0 1 auto; }
+#hvsc .rows .muted { flex: 0 10 auto; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+#hvsc .rows button:hover { border-color: var(--accent); }
+#hvsc .rows button[aria-current] { background: var(--panel-2); border-color: var(--accent); }
+#hvsc .rows .folder span { font-weight: 600; }
+
 .empty { border: 2px dashed var(--border); border-radius: 10px; padding: 48px 24px; text-align: center; }
 .empty p { max-width: 60ch; margin: 0 auto 12px; }
 .empty .choice { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }

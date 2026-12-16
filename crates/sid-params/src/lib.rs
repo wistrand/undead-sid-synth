@@ -20,5 +20,7 @@ pub mod reaper;
 #[cfg(feature = "tune")]
 pub mod export;
 #[cfg(feature = "tune")]
+pub mod preview;
+#[cfg(feature = "tune")]
 pub mod tune;
 pub mod zip;

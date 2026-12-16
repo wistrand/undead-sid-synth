@@ -546,18 +546,37 @@ impl Ui {
             return;
         };
         match attempt(|| play(&source.bytes, song, monitor.sample_rate())).and_then(|started| started) {
-            Ok(job) => {
+            Ok(mut job) => {
+                let model = self.model_choice();
+                job.set_model(model);
+                monitor.set_preview_level(self.level());
                 monitor.preview_start();
                 self.preview_steps.clear();
                 self.preview_sent = 0;
                 self.preview_held = 0;
                 self.preview_chip = (Chip::SILENT, false);
+                // It plays on the chip the panel has. Say so if that is not the tune's.
+                let other = job.made_for().filter(|made_for| *made_for != job.model());
                 self.preview = Some(job);
                 self.revision += 1;
                 self.feed_preview();
+                if let Some(made_for) = other.filter(|_| self.preview.is_some()) {
+                    self.say(format!("THE TUNE IS FOR THE {made_for}"));
+                }
             }
             Err(error) => self.say(error),
         }
+    }
+
+    /// The chip model parameter's choice, from 0, and the output level from 0 to 1.
+    fn model_choice(&self) -> usize {
+        let param = self.panel.params.map.model;
+        let steps = self.panel.params.infos.get(param).map_or(0, |info| info.steps);
+        (self.shared.value(param) * steps as f64).round() as usize
+    }
+
+    fn level(&self) -> f32 {
+        self.shared.value(self.panel.params.map.level) as f32
     }
 
     /// Ends the tune's playing. What is on its way to the audio side is not played.
@@ -574,9 +593,11 @@ impl Ui {
     /// takes it from the monitor. Called at every tick; a tick that comes late is heard
     /// as a gap, nothing worse.
     fn feed_preview(&mut self) {
+        let (level, model) = (self.level(), self.model_choice());
         let (Some(job), Some(monitor)) = (self.preview.as_mut(), &self.monitor) else {
             return;
         };
+        monitor.set_preview_level(level);
         let ahead = (monitor.sample_rate() as usize / 4).min(crate::monitor::PREVIEW_RING / 2);
         let waiting = monitor.preview_waiting();
         if waiting >= ahead {
@@ -586,18 +607,16 @@ impl Ui {
         self.preview_block.resize(ahead - waiting, 0.0);
         // In slices, for the back to have the chip's state at each of them.
         let mut at = self.preview_sent;
-        let rendered = self.preview_block.chunks_mut(PREVIEW_SLICE).try_for_each(|slice| {
+        // The panel's chip, also when it changes under way.
+        let changed = attempt(|| job.set_model(model));
+        let rendered = changed.and_then(|()| self.preview_block.chunks_mut(PREVIEW_SLICE).try_for_each(|slice| {
             attempt(|| job.render(slice)).and_then(|rendered| rendered)?;
             at += slice.len();
             self.preview_steps.push_back((at, job.registers(), job.envelopes()));
             Ok::<(), String>(())
-        });
+        }));
         match rendered {
             Ok(()) => {
-                // Under the instrument's own level, which plays on top of it.
-                for sample in &mut self.preview_block {
-                    *sample *= 0.7;
-                }
                 self.preview_sent += monitor.preview_push(&self.preview_block);
             }
             Err(_) => {
@@ -698,20 +717,36 @@ impl Ui {
         let Some((name, job, source)) = self.job.take() else {
             return;
         };
-        self.reading_song = None;
+        // A new file, not another subsong of the one at hand.
+        let imported = self.reading_song.take().is_none();
         match attempt(|| job.finish()).and_then(|finished| finished) {
-            Ok(tune) if tune.patches.is_empty() => self.say("NO INSTRUMENT FOUND".to_string()),
+            Ok(tune) if tune.patches.is_empty() && source.is_none() => self.say("NO INSTRUMENT FOUND".to_string()),
             Ok(tune) => {
                 let count = tune.patches.len();
                 let title: String = if tune.title.trim().is_empty() { name } else { tune.title }.chars().take(32).collect();
                 self.panel.params.patches.truncate(self.factory);
                 self.panel.params.patches.extend(tune.patches.iter().cloned());
+                // The chip the tune was made for, once: after that the panel's is the user's.
+                if let Some(chip) = tune.chip.filter(|chip| imported && *chip != self.model_choice()) {
+                    let param = self.panel.params.map.model;
+                    let steps = self.panel.params.infos.get(param).map_or(1, |info| info.steps.max(1));
+                    self.click(param, chip as f64 / steps as f64);
+                }
                 // Before the patch is chosen: its label holds the title.
                 self.tune = Some(title.clone());
-                self.select_patch(self.factory);
-                self.say(format!("{count} FROM {title}"));
+                if count > 0 {
+                    self.select_patch(self.factory);
+                    self.say(format!("{count} FROM {title}"));
+                } else {
+                    // A tune that only plays samples: there is nothing for the list, but it
+                    // can be played. An instrument of the tune before is gone from the list.
+                    if self.shared.patch() >= self.factory {
+                        self.select_patch(0);
+                    }
+                    self.say(if self.panel.params.play_tune.is_some() { "NO INSTRUMENTS, TRY PLAY" } else { "NO INSTRUMENT FOUND" }.to_string());
+                }
                 self.song = (tune.song, tune.songs.max(1));
-                self.shared.set_tune(crate::Tune { title, patches: tune.patches, songs: tune.songs, song: tune.song });
+                self.shared.set_tune(crate::Tune { title, patches: tune.patches, songs: tune.songs, song: tune.song, chip: tune.chip });
                 // The export is of the tune now in the list, or of none.
                 self.shared.set_source(source);
                 self.export = None;
