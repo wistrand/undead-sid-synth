@@ -79,15 +79,16 @@ does not look into the bytes.
 `sid_instrument::Program` is fixed-size plain data: up to eight waveform steps (control
 bits and a tick count each), a pulse program (knob, fixed, one-way sweep, swing), a pitch
 program and a speed. The pitch program is steady, an arpeggio of up to eight notes, a
-falling drum pitch, a vibrato, or a table of up to 64 steps (an offset from the note or a
-fixed register value each) that then holds, loops or slides. It is a pure function of the
-ticks since the note began, so it keeps no state and needs no allocation.
+falling drum pitch, a vibrato, a vibrato that grows, or a table of up to 64 steps (an
+offset from the note or a fixed register value each) that then holds, loops or slides. It is a
+pure function of the ticks since the note began, so it keeps no state and needs no allocation.
 
 A tick is 1/50 s at speed 256 (`PROGRAM_SPEED_ONE`). A tune that called its player twice
 a frame gets 512, and while the patch has that program every tick of the instrument is
 that much shorter. The extractor writes every pitch movement as a table since 2026-12-14,
-so a tune patch's pitch program is steady or a table; the other kinds are still played
-and stored.
+except a vibrato that grows (`PitchProgram::Swell`, since 2026-12-16), so a tune patch's
+pitch program is steady, a table or that; the other kinds are still played and stored. As
+knobs a vibrato that grows is a steady one, as wide as the tune's is after half a second.
 
 With a program in the patch, every voice takes its waveform, its pulse width (unless the
 pulse program is `Knob`) and its pitch movement from the program. The waveform buttons,
@@ -131,7 +132,7 @@ Ui::select_patch or the PROGRAM switch
 | The dropped `.sid` file (path, bytes) | `Kept` (controller)          | closing the window, not a reload       |
 | On the page: the dropped tune's file  | the tab's session storage    | a reload of the tab, until Remove tune |
 
-The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 3,
+The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 3 (4 if its waveform steps repeat, its pulse width wraps or its vibrato grows),
 after the parameter entries. Format 2 (the same 304 bytes without gate ticks and cut,
 written on 2026-12-14 until the evening) still loads: the gate follows the note and the
 patch's release runs. A section of 40 bytes in format 1, as builds before 2026-12-14 wrote

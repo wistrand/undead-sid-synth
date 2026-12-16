@@ -599,6 +599,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sid-lab"
+version = "2026.12.2"
+dependencies = [
+ "sid-core",
+ "sid-player",
+]
+
+[[package]]
 name = "sid-params"
 version = "2026.12.2"
 dependencies = [

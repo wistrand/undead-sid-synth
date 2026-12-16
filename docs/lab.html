@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SID Lab: look inside a .sid tune</title>
+<meta name="description" content="A .sid tune on a timeline: its notes with their MIDI numbers, its instruments, and every write to the sound chip's registers.">
+<meta name="theme-color" content="#0e0d1a">
+<meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://undead-sid.org/lab.html">
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="style.css?v=2026.12.2g">
+<link rel="stylesheet" href="lab.css?v=2026.12.2g">
+</head>
+<body class="lab">
+
+<nav>
+  <div class="wide">
+    <a class="brand" href="index.html"><img src="logo.svg" alt="" width="24" height="24">SID Lab</a>
+    <div class="links">
+      <a href="index.html">UndeadSID Synth</a>
+      <a href="reference.html">Reference</a>
+      <a href="https://chip.undead-sid.org/">Chip model</a>
+      <a href="https://github.com/wistrand/undead-sid-synth">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main class="wide" id="lab">
+  <h1 class="sr-only">SID Lab</h1>
+
+  <div class="bar" id="tuneBar">
+    <button type="button" id="open">Open a .sid file</button>
+    <input type="file" id="file" class="sr-only" tabindex="-1" aria-hidden="true">
+    <span class="group">Demos
+      <button type="button" data-demo="clean_room.sid">Clean Room</button>
+      <button type="button" data-demo="kite_circuit.sid">Kite Circuit</button>
+    </span>
+    <div class="tune" aria-live="polite"><strong id="title">No tune open</strong> <span id="by" class="muted">Files stay in your browser.</span></div>
+    <span class="group" id="songs" hidden>
+      <button type="button" id="songBack" aria-label="Previous song">&lt;</button>
+      <span class="mono" id="song"></span>
+      <button type="button" id="songOn" aria-label="Next song">&gt;</button>
+    </span>
+    <label class="group">Length
+      <select id="length"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="600">10 min</option></select>
+    </label>
+    <button type="button" id="forget" hidden title="Takes the tune off this page and out of this tab's storage.">Remove tune</button>
+    <button type="button" id="exportOpen" aria-expanded="false" aria-controls="exportBar" disabled>Export</button>
+  </div>
+
+  <div class="bar export" id="exportBar" hidden>
+    <span>The notes as MIDI and the instruments, in one ZIP. Add:</span>
+    <label><input type="checkbox" id="withReaper"> REAPER project</label>
+    <label><input type="checkbox" id="withAbleton"> Ableton Live set</label>
+    <label><input type="checkbox" id="withSound"> the tune's sound</label>
+    <label title="Digitized sound that the tune plays through the volume register, alone."><input type="checkbox" id="withSamples"> its samples</label>
+    <button type="button" class="primary" id="exportRun">Download</button>
+    <span id="exportStatus" role="status"></span>
+    <p class="fine muted">Made in your browser from the song and length chosen above, nothing is uploaded. It is derived from the tune: mind whose tune it is before you share it.</p>
+  </div>
+
+  <div class="bar" id="transport">
+    <button type="button" class="primary" id="play" disabled>Play</button>
+    <span class="mono time" id="time">0:00.00</span>
+    <button type="button" id="loop" aria-pressed="false" disabled title="Repeats what is selected on the ruler, or what the timeline shows if nothing is. Key: L">Loop</button>
+    <span class="group segmented" role="group" aria-label="Chip">
+      <button type="button" id="chip0" aria-pressed="true">6581</button><button type="button" id="chip1" aria-pressed="false">8580</button>
+    </span>
+    <span class="group segmented" role="group" aria-label="What is played">
+      <button type="button" id="take0" aria-pressed="true" title="What the tune itself writes to the chip">Original</button><button type="button" id="take1" aria-pressed="false" disabled title="The analyzer's notes and instruments, played back on the same voices">Extracted</button>
+    </span>
+    <span class="group segmented" role="group" aria-label="Color notes by">
+      <button type="button" id="byInstrument" aria-pressed="true">Instruments</button><button type="button" id="byVoice" aria-pressed="false">Voices</button>
+    </span>
+    <span class="group">
+      <button type="button" id="zoomOut" aria-label="Zoom out" title="Zoom out. Key: -">&minus;</button>
+      <button type="button" id="zoomIn" aria-label="Zoom in" title="Zoom in. Key: +, or Ctrl and the mouse wheel">+</button>
+      <button type="button" id="zoomAll" title="Show the whole recording. Key: 0">All</button>
+      <button type="button" id="follow" aria-pressed="true" title="Keep the playback position in view">Follow</button>
+    </span>
+    <label class="group">Volume <input type="range" id="volume" min="0" max="100" value="70"></label>
+  </div>
+
+  <p class="status" id="status" role="status"></p>
+
+  <div class="empty" id="empty">
+    <p><strong>Drop a .sid tune here.</strong></p>
+    <p>
+      The lab runs the tune's own code and records everything it writes to the sound chip.
+      You can then jump to any point, zoom in to single register writes, and see which MIDI
+      note and which instrument each sound comes from.
+    </p>
+    <p>Or open one of the two tunes written for this project:</p>
+    <div class="choice">
+      <button type="button" class="primary" data-demo="clean_room.sid">Clean Room</button>
+      <button type="button" class="primary" data-demo="kite_circuit.sid">Kite Circuit</button>
+    </div>
+  </div>
+
+  <div class="bench" id="bench" hidden>
+    <aside class="card instruments">
+      <h2>Instruments</h2>
+      <div class="segmented" id="muteBar" role="group" aria-label="All instruments" hidden>
+        <button type="button" id="muteAll" title="Then turn on the ones you want to hear with their M">Mute all</button><button type="button" id="unmute" title="Voices too">Unmute all</button>
+      </div>
+      <div id="instruments"></div>
+    </aside>
+
+    <section class="card timeline" aria-label="Timeline">
+      <canvas id="overview" height="56" role="img" aria-label="The whole recording. Click to move the view."></canvas>
+      <canvas id="lanes" tabindex="0" role="img" aria-label="Notes, envelopes, pulse widths, filter cutoff, volume and register writes over time. Arrow keys move the position, plus and minus zoom, N and B go to the next and previous note."></canvas>
+      <div class="tip" id="tip" hidden></div>
+      <p class="legend" id="legend"></p>
+    </section>
+
+    <div class="side">
+    <section class="card match" aria-label="Extracted against original">
+      <h2>Extracted against original</h2>
+      <dl id="match"></dl>
+      <p class="muted fine" id="matchNote">Compared when the notes are found.</p>
+    </section>
+
+    <section class="card note" aria-label="Selected note">
+      <h2>Note</h2>
+      <div class="bar small">
+        <button type="button" id="noteBack" disabled title="Key: B">Previous</button>
+        <button type="button" id="noteOn" disabled title="Key: N">Next</button>
+        <button type="button" id="noteLoop" disabled>Loop note</button>
+      </div>
+      <div id="note" aria-live="polite"><p class="muted">Click a note on the timeline.</p></div>
+    </section>
+    </div>
+
+    <section class="card registers" aria-label="Registers at the position">
+      <h2>Registers at <span class="mono" id="regTime">0:00.00</span></h2>
+      <div id="registers"></div>
+      <p class="muted fine">Values the tune has written up to this point. Lit: written during the current call of the tune's player. The bar is the envelope level inside the chip. The filter's curve is for a quiet signal: on the 6581 a loud one moves the cutoff.</p>
+    </section>
+
+    <section class="card waveforms" aria-label="Waveforms at the position">
+      <h2>Waveforms</h2>
+      <div id="waveforms"></div>
+      <p class="muted fine">25 ms of each voice with its envelope, before the filter and the volume, and of what comes out of the filter. Muted voices are drawn faint.</p>
+    </section>
+  </div>
+</main>
+
+<footer><div class="wide">SID Lab <span id="build"></span></div></footer>
+
+<script src="lab.js?v=2026.12.2g" type="module"></script>
+</body>
+</html>

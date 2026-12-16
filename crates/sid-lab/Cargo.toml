@@ -1,0 +1,19 @@
+# The lab page's wasm: a tune as a recording of register writes that can be looked at and
+# played from any point, compiled to wasm32-unknown-unknown for docs/lab.html
+# (scripts/build-web.sh). Apart from sid-web, so the page does not load the editor.
+[package]
+name = "sid-lab"
+description = "wasm32 ABI for the SID lab page: a tune's register writes, its notes, and a chip to play them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Only sibling crates, path dependencies like those of the other crates here.
+[dependencies]
+sid-core = { path = "../../../undead-sid/crates/sid-core" }
+sid-player = { path = "../../../undead-sid/crates/sid-player" }

@@ -311,7 +311,7 @@ mod tests {
 
     fn a_program() -> Program {
         use sid_instrument::{PitchProgram, PulseProgram};
-        Program { wave: [(0x81, 1), (0x41, 2), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1)], wave_len: 2, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Arp { offsets: [0, 4, 7, 0, 0, 0, 0, 0], len: 3, ticks_per_step: 1 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None }
+        Program { wave: [(0x81, 1), (0x41, 2), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1)], wave_len: 2, wave_loop: None, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Arp { offsets: [0, 4, 7, 0, 0, 0, 0, 0], len: 3, ticks_per_step: 1 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None }
     }
 
     #[test]
@@ -374,9 +374,9 @@ mod tests {
         let mut endless = with_program;
         endless[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(decode_program(&endless[..length]), None);
-        // Format 3 is this build's; 4 is not known yet.
+        // Formats 3 and 4 are this build's; 5 is not known yet.
         let mut newer = with_program;
-        newer[ENCODED_LEN + SECTION_HEADER] = 4;
+        newer[ENCODED_LEN + SECTION_HEADER] = 5;
         assert_eq!(decode(&newer[..length]), Ok(plain));
         assert_eq!(decode_program(&newer[..length]), None);
         // What a build before format 2 saved: a 40-byte section, format 1.

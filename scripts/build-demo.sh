@@ -5,7 +5,8 @@
 # clean_room.sid changes. Needs lame and unzip. Takes about half a minute.
 #
 # This is the one place tune-derived files are committed: clean_room.sid was written for
-# the project (see undead-sid's CLAUDE.md). Never point it at another tune.
+# the project (see undead-sid's CLAUDE.md). Never point it at another tune. The lab page's
+# second demo, kite_circuit.sid, is copied along; nothing is made from it.
 set -eu
 cd "$(dirname "$0")/.."
 tune="${UNDEAD_SID:-../undead-sid}/docs/tunes/clean_room.sid"
@@ -24,6 +25,7 @@ unzip -q "$work/sound.zip" reference.wav replay.wav -d "$work"
 
 mkdir -p "$out"
 cp "$tune" "$out/clean_room.sid"
+cp "$(dirname "$tune")/kite_circuit.sid" "$out/kite_circuit.sid"
 cp "$work/clean_room-export.zip" "$out/clean_room-export.zip"
 lame --quiet -m m -b 96 "$work/reference.wav" "$out/clean_room-tune.mp3"
 lame --quiet -m m -b 96 "$work/replay.wav" "$out/clean_room-undeadsid.mp3"

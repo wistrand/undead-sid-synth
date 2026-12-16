@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '2026.12.2';
+  const VERSION = '2026.12.2g';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   // The demo's recordings: starting one stops the other, so they are heard in turn.
@@ -62,7 +62,13 @@
     const first = width === 0;
     width = w; height = h;
     canvas.width = w; canvas.height = h;
-    if (first) x.ui_init(w, h); else x.ui_resize(w, h);
+    if (first) {
+      x.ui_init(w, h);
+      // The back of the panel names it.
+      const at = x.ui_text(), text = new Uint8Array(x.memory.buffer, at, 32);
+      for (let i = 0; i < VERSION.length; i++) text[i] = VERSION.charCodeAt(i);
+      x.ui_build(VERSION.length);
+    } else x.ui_resize(w, h);
     force = true;
   };
   measure();

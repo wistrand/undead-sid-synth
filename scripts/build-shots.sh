@@ -9,6 +9,8 @@ tune="${UNDEAD_SID:-../undead-sid}/docs/tunes/clean_room.sid"
 [ -f "$tune" ] || { echo "no $tune" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Without the commit, which would make every picture a new one.
+export UNDEADSID_NO_COMMIT=1
 cargo run --release -p sid-params --features editor,tune --example panel_shots -- "$work" "$tune"
 # Few colors and no date, so the same picture is the same file.
 magick "$work/panel.ppm" -strip -define png:exclude-chunks=date,time PNG8:docs/screenshot.png

@@ -187,6 +187,17 @@ pub extern "C" fn ui_blur() {
     }
 }
 
+/// The page's build, for the back of the panel: the first `length` bytes at [ui_text].
+#[no_mangle]
+pub extern "C" fn ui_build(length: u32) {
+    let Some(editor) = editor() else {
+        return;
+    };
+    if let Some(build) = editor.text.get(..length as usize).and_then(|bytes| std::str::from_utf8(bytes).ok()) {
+        editor.ui.set_page_build(build);
+    }
+}
+
 /// Where the page writes a key's `KeyboardEvent.code` before calling [ui_key].
 #[no_mangle]
 pub extern "C" fn ui_text() -> *mut u8 {

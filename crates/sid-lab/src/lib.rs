@@ -1,0 +1,351 @@
+//! The lab page's C ABI. One wasm file, instantiated once per job: three kinds of worker
+//! and the audio thread each use their own part (docs/lab-worker.js, docs/lab-worklet.js).
+//!
+//! - `trace_*`: runs a tune's code and gives its register writes, each with its chip cycle.
+//! - `notes_*`: the analyzer's notes and instruments, as JSON. The same analysis as the
+//!   MIDI export's, so both name the same notes for the same song and length.
+//! - `replay_*`: those notes played back as register writes, compared with the tune's.
+//! - `state_*`: runs the chip over the writes and saves its state at fixed cycles, with the
+//!   envelope levels and the output's peaks in between for display.
+//! - `chip_*`: two chips to play with. One sounds while the other is brought from a saved
+//!   state to where a jump goes, so a jump, a loop and a change of chip have no gap.
+//! - `scope_*`, `filter_*`: the voices' waveforms at a point, and the filter's curve.
+//!
+//! Chip cycles cross the boundary as f64 (exact far past any tune's length).
+//! Single-threaded wasm, so the static singletons are sound.
+
+use core::ptr::addr_of_mut;
+
+pub mod notes;
+pub mod play;
+pub mod replay;
+pub mod scope;
+pub mod state;
+pub mod trace;
+
+/// Room for a .sid file, a batch of writes or a saved state.
+static mut INPUT: Vec<u8> = Vec::new();
+static mut TEXT: String = String::new();
+static mut TRACE: Option<trace::Recorder> = None;
+static mut NOTES: Option<notes::Search> = None;
+static mut SONG: Option<sid_player::song::Song> = None;
+static mut REPLAY: Option<replay::Replay> = None;
+static mut STATES: Option<state::States> = None;
+static mut CHIPS: Option<[play::Chip; 2]> = None;
+static mut SCOPE: Option<scope::Scope> = None;
+
+/// The largest input taken: more than any .sid file or batch of writes.
+const INPUT_MAX: u32 = 1 << 24;
+
+macro_rules! global {
+    ($name:ident) => {
+        unsafe { &mut *addr_of_mut!($name) }
+    };
+}
+
+fn input(length: u32) -> &'static [u8] {
+    let input: &'static mut Vec<u8> = global!(INPUT);
+    &input[..(length as usize).min(input.len())]
+}
+
+/// Puts a result or an error where the page reads it; returns 1 or 0.
+fn answer(result: Result<String, String>) -> i32 {
+    let ok = result.is_ok();
+    *global!(TEXT) = result.unwrap_or_else(|error| error);
+    ok as i32
+}
+
+/// Makes room for `length` bytes of input and returns where the page writes them, or null
+/// if that is too much.
+#[no_mangle]
+pub extern "C" fn lab_input(length: u32) -> *mut u8 {
+    let input: &'static mut Vec<u8> = global!(INPUT);
+    if length > INPUT_MAX {
+        return core::ptr::null_mut();
+    }
+    if input.len() < length as usize {
+        input.resize(length as usize, 0);
+    }
+    input.as_mut_ptr()
+}
+
+/// The last text: UTF-8, [lab_text_length] bytes.
+#[no_mangle]
+pub extern "C" fn lab_text() -> *const u8 {
+    global!(TEXT).as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn lab_text_length() -> u32 {
+    global!(TEXT).len() as u32
+}
+
+// ---- the recording ----------------------------------------------------------
+
+/// Loads the .sid file in the input and runs its init routine. Returns 1 with a JSON
+/// description in the text, or 0 with the reason.
+#[no_mangle]
+pub extern "C" fn trace_begin(length: u32, subsong: u32, seconds: f64) -> i32 {
+    let made = trace::Recorder::new(input(length), subsong, seconds);
+    answer(made.map(|(recorder, about)| {
+        *global!(TRACE) = Some(recorder);
+        about
+    }))
+}
+
+/// Runs up to `frames` more calls of the tune's player. Returns how far the recording has
+/// come, 0 to 1; at 1 it is over, and the text says why if the tune's code stopped early.
+/// What it recorded is at [trace_writes] and [trace_frames] until the next step.
+#[no_mangle]
+pub extern "C" fn trace_step(frames: u32) -> f64 {
+    let Some(recorder) = global!(TRACE) else { return 1.0 };
+    let progress = recorder.step(frames);
+    *global!(TEXT) = recorder.stopped.clone().unwrap_or_default();
+    progress
+}
+
+/// The step's register writes, two words each: the chip cycle, then the register in the
+/// low byte and the value in the next.
+#[no_mangle]
+pub extern "C" fn trace_writes() -> *const u32 {
+    global!(TRACE).as_ref().map_or(core::ptr::null(), |recorder| recorder.writes.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn trace_writes_length() -> u32 {
+    global!(TRACE).as_ref().map_or(0, |recorder| recorder.writes.len() as u32)
+}
+
+/// The step's calls of the player, [trace::FRAME_WORDS] words each.
+#[no_mangle]
+pub extern "C" fn trace_frames() -> *const u32 {
+    global!(TRACE).as_ref().map_or(core::ptr::null(), |recorder| recorder.frames.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn trace_frames_length() -> u32 {
+    global!(TRACE).as_ref().map_or(0, |recorder| recorder.frames.len() as u32)
+}
+
+/// The cycle the recording reaches to: every write before it has been given.
+#[no_mangle]
+pub extern "C" fn trace_end() -> f64 {
+    global!(TRACE).as_ref().map_or(0.0, |recorder| recorder.end() as f64)
+}
+
+// ---- the notes --------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn notes_begin(length: u32, subsong: u32, seconds: f64) -> i32 {
+    let made = notes::Search::new(input(length), subsong, seconds);
+    answer(made.map(|search| {
+        *global!(NOTES) = Some(search);
+        String::new()
+    }))
+}
+
+/// Listens to up to `frames` more calls of the player. Returns 0 to 1; at 1
+/// [notes_finish] is due.
+#[no_mangle]
+pub extern "C" fn notes_step(frames: u32) -> f64 {
+    global!(NOTES).as_mut().map_or(1.0, |search| search.step(frames))
+}
+
+/// Returns 1 with the notes and instruments as JSON in the text ([notes::json]), or 0
+/// with the reason there are none.
+#[no_mangle]
+pub extern "C" fn notes_finish() -> i32 {
+    match global!(NOTES).take() {
+        Some(search) => answer(search.finish().map(|song| {
+            let text = notes::json(&song);
+            *global!(SONG) = Some(song);
+            text
+        })),
+        None => answer(Err("nothing was analyzed".to_string())),
+    }
+}
+
+/// Plays the notes [notes_finish] found back, and compares them with the tune's `count`
+/// writes in the input, as [trace_writes] gives them. Returns 1 with the comparison as JSON
+/// in the text ([replay::make]); the writes and frames are at [replay_writes] and
+/// [replay_frames], in the form of the recording's.
+#[no_mangle]
+pub extern "C" fn replay_make(count: u32) -> i32 {
+    let Some(song) = global!(SONG) else { return answer(Err("nothing was analyzed".to_string())) };
+    let (made, text) = replay::make(song, input(count.saturating_mul(8)));
+    *global!(REPLAY) = Some(made);
+    answer(Ok(text))
+}
+
+#[no_mangle]
+pub extern "C" fn replay_writes() -> *const u32 {
+    global!(REPLAY).as_ref().map_or(core::ptr::null(), |replay| replay.writes.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn replay_writes_length() -> u32 {
+    global!(REPLAY).as_ref().map_or(0, |replay| replay.writes.len() as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn replay_frames() -> *const u32 {
+    global!(REPLAY).as_ref().map_or(core::ptr::null(), |replay| replay.frames.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn replay_frames_length() -> u32 {
+    global!(REPLAY).as_ref().map_or(0, |replay| replay.frames.len() as u32)
+}
+
+// ---- saved states -----------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn state_begin(mos8580: i32) {
+    *global!(STATES) = Some(state::States::new(play::model(mos8580)));
+}
+
+/// Takes `count` more writes from the input, as [trace_writes] gives them, and runs the
+/// chip to cycle `end`, before which no more may come. The states and points made on the way
+/// are at [state_blobs] and [state_points] until the next call.
+#[no_mangle]
+pub extern "C" fn state_run(count: u32, end: f64) {
+    if let Some(states) = global!(STATES) {
+        states.run(input(count.saturating_mul(8)), end as u64);
+    }
+}
+
+/// Saved states, [state_size] bytes each, one every [state_interval] cycles from 0.
+#[no_mangle]
+pub extern "C" fn state_blobs() -> *const u8 {
+    global!(STATES).as_ref().map_or(core::ptr::null(), |states| states.blobs.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn state_blobs_length() -> u32 {
+    global!(STATES).as_ref().map_or(0, |states| states.blobs.len() as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn state_size() -> u32 {
+    global!(STATES).as_ref().map_or(0, |states| states.size as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn state_interval() -> u32 {
+    state::INTERVAL as u32
+}
+
+/// Display points, one every [point_interval] cycles: the three envelope levels at its
+/// end, then the output's lowest and highest value in it (signed, 127 full scale).
+#[no_mangle]
+pub extern "C" fn state_points() -> *const u8 {
+    global!(STATES).as_ref().map_or(core::ptr::null(), |states| states.points.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn state_points_length() -> u32 {
+    global!(STATES).as_ref().map_or(0, |states| states.points.len() as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn point_interval() -> u32 {
+    state::POINT as u32
+}
+
+// ---- the two chips that play --------------------------------------------------
+
+fn chip(index: u32) -> Option<&'static mut play::Chip> {
+    global!(CHIPS).as_mut().and_then(|chips| chips.get_mut(index as usize))
+}
+
+/// Builds both chips. Allocates, as [lab_input] does: call both when the worklet is set
+/// up. No other `chip_*` call allocates.
+#[no_mangle]
+pub extern "C" fn chip_init(rate: f64) {
+    *global!(CHIPS) = Some([play::Chip::new(rate as u32), play::Chip::new(rate as u32)]);
+}
+
+/// Samples that must pass after [chip_restore] before the output is the chip's again.
+#[no_mangle]
+pub extern "C" fn chip_settle() -> u32 {
+    chip(0).map_or(0, |chip| chip.settle())
+}
+
+/// Continues from the saved state in the input. Returns 0 if it is not one.
+#[no_mangle]
+pub extern "C" fn chip_restore(index: u32, length: u32) -> i32 {
+    chip(index).map_or(0, |chip| chip.restore(input(length)) as i32)
+}
+
+/// Starts a chip that was just switched on, as if its cycle 0 were `cycle`.
+#[no_mangle]
+pub extern "C" fn chip_fresh(index: u32, mos8580: i32, cycle: f64) {
+    if let Some(chip) = chip(index) {
+        chip.fresh(play::model(mos8580), cycle as u64);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn chip_write(index: u32, cycle: f64, register: u32, value: u32) {
+    if let Some(chip) = chip(index) {
+        chip.write(cycle as u64, register as u8, value as u8);
+    }
+}
+
+/// Leaves voices out of the mix from a cycle on, bit 0 for voice 1. In order, and anew after
+/// [chip_restore] and [chip_fresh].
+#[no_mangle]
+pub extern "C" fn chip_mute(index: u32, cycle: f64, voices: u32) {
+    if let Some(chip) = chip(index) {
+        chip.mute(cycle as u64, voices as u8);
+    }
+}
+
+/// The cycle the chip has come to.
+#[no_mangle]
+pub extern "C" fn chip_cycle(index: u32) -> f64 {
+    chip(index).map_or(0.0, |chip| chip.cycle() as f64)
+}
+
+/// Renders `count` samples, at most [play::BLOCK], and returns where they are. `fade` 1 fades
+/// them in from silence, -1 out to it, 0 leaves them alone.
+#[no_mangle]
+pub extern "C" fn chip_render(index: u32, count: u32, fade: i32) -> *const f32 {
+    chip(index).map_or(core::ptr::null(), |chip| chip.render(count as usize, fade).as_ptr())
+}
+
+// ---- the chip's inside, for display --------------------------------------------
+
+fn scope_parts() -> &'static mut scope::Scope {
+    global!(SCOPE).get_or_insert_with(scope::Scope::new)
+}
+
+/// The input holds a saved state of `state` bytes, then `count` writes of eight bytes from
+/// its cycle on. Gives `points` points from cycle `from`, `step` cycles apart, of four levels
+/// each: the voices, then the filter's output ([scope::Scope::levels]). Null if it is no state.
+#[no_mangle]
+pub extern "C" fn scope_run(state: u32, count: u32, from: f64, step: u32, points: u32, muted: u32) -> *const f32 {
+    let all = input(state.saturating_add(count.saturating_mul(8)));
+    let (state, writes) = all.split_at((state as usize).min(all.len()));
+    let scope = scope_parts();
+    if scope.run(state, writes, from as u64, step as u64, points.min(1 << 16) as usize, muted as u8) {
+        scope.levels.as_ptr()
+    } else {
+        core::ptr::null()
+    }
+}
+
+/// The filter's gain in dB at `points` frequencies from 20 Hz to 20 kHz on a logarithmic
+/// scale. For a quiet signal: a loud one moves the 6581's cutoff.
+#[no_mangle]
+pub extern "C" fn filter_curve(mos8580: i32, cutoff: u32, resonance: u32, mode: u32, points: u32) -> *const f32 {
+    let scope = scope_parts();
+    scope.draw_curve(play::model(mos8580), cutoff as u16, resonance as u8, mode as u8, points.min(1 << 12) as usize);
+    scope.curve.as_ptr()
+}
+
+/// The cutoff in Hz at a value of the 11-bit cutoff register.
+#[no_mangle]
+pub extern "C" fn filter_cutoff(mos8580: i32, cutoff: u32) -> f64 {
+    scope::params(play::model(mos8580)).cutoff_hz(cutoff as u16)
+}

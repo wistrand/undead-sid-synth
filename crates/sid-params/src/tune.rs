@@ -11,7 +11,7 @@
 //! Not for the audio thread: extraction runs the tune's 6502 code and allocates.
 
 use sid_instrument::{PitchProgram, Program, PulseProgram, PROGRAM_ARP_STEPS, PROGRAM_PITCH_STEPS, PROGRAM_SPEED_ONE, PROGRAM_WAVE_STEPS};
-use sid_player::patch::{FilterProg, Patch, PitchProg, PitchStep, PulseProg, TableEnd};
+use sid_player::patch::{FilterProg, Patch, PitchProg, PitchStep, PulseProg, Swell, TableEnd};
 
 use crate::params::{self, COUNT};
 
@@ -149,12 +149,14 @@ pub fn at_frame_rate(patch: &Patch, frame_cycles: u32) -> Patch {
         }
     }
     if !wave.is_empty() {
-        out.wave = wave;
+        // Once round: the knobs, which this is for, keep only the last step.
+        (out.wave, out.wave_loop) = (wave, None);
     }
 
     let faster = |delta: i16| (delta as i32 * calls as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
     out.pulse = match patch.pulse {
         PulseProg::Sweep { start, delta } => PulseProg::Sweep { start, delta: faster(delta) },
+        PulseProg::Wrap { start, delta } => PulseProg::Wrap { start, delta: faster(delta) },
         PulseProg::Pwm { lo, hi, delta } => PulseProg::Pwm { lo, hi, delta: faster(delta) },
         ref other => other.clone(),
     };
@@ -169,6 +171,7 @@ pub fn at_frame_rate(patch: &Patch, frame_cycles: u32) -> Patch {
             retimed_table(&steps, TableEnd::Loop(0), calls)
         }
         PitchProg::Table { steps, end } => retimed_table(steps, *end, calls),
+        PitchProg::Swell(swell) => PitchProg::Swell(retimed_swell(swell, calls as f64)),
     };
     out
 }
@@ -193,11 +196,13 @@ fn at_ratio(patch: &Patch, ratio: f64) -> Patch {
         }
     }
     if !wave.is_empty() {
-        out.wave = wave;
+        // Once round: the knobs, which this is for, keep only the last step.
+        (out.wave, out.wave_loop) = (wave, None);
     }
     let faster = |delta: i16| (delta as f64 * ratio).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
     out.pulse = match patch.pulse {
         PulseProg::Sweep { start, delta } => PulseProg::Sweep { start, delta: faster(delta) },
+        PulseProg::Wrap { start, delta } => PulseProg::Wrap { start, delta: faster(delta) },
         PulseProg::Pwm { lo, hi, delta } => PulseProg::Pwm { lo, hi, delta: faster(delta) },
         ref other => other.clone(),
     };
@@ -210,8 +215,22 @@ fn at_ratio(patch: &Patch, ratio: f64) -> Patch {
             resampled_table(&steps, TableEnd::Loop(0), ratio)
         }
         PitchProg::Table { steps, end } => resampled_table(steps, *end, ratio),
+        PitchProg::Swell(swell) => PitchProg::Swell(retimed_swell(swell, ratio)),
     };
     out
+}
+
+/// A vibrato that grows, at `ratio` steps a frame. Its count moves by one a frame whatever
+/// the rate, so it gets fewer counts of a larger size: as wide, as fast and growing as much
+/// a second, to the nearest whole count.
+fn retimed_swell(swell: &Swell, ratio: f64) -> Swell {
+    let span = (swell.high as f64 - swell.low as f64).max(1.0);
+    let low = (swell.low as f64 / ratio).round().clamp(-128.0, 126.0);
+    let high = (low + (span / ratio).round().max(1.0)).min(127.0);
+    let larger = span / (high - low);
+    let frames = |steps: u8| (steps as f64 / ratio).ceil().min(255.0) as u8;
+    let size = |value: i16, by: f64| (value as f64 * by).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+    Swell { delay: frames(swell.delay), low: low as i8, high: high as i8, start: frames(swell.start), depth: size(swell.depth, larger), growth: size(swell.growth, larger * ratio), frames: frames(swell.frames) }
 }
 
 /// A pitch table sampled every `ratio` steps, `ratio` not being a whole number.
@@ -419,14 +438,15 @@ pub fn to_knobs(patch: &Patch) -> Knobs {
         lost.push("ring modulation or hard sync".to_string());
     }
     if patch.wave.len() > 1 {
-        lost.push(format!("waveform program of {} steps: only its last step is kept (the attack changes)", patch.wave.len()));
+        let what = if patch.wave_loop.is_some() { "only its last step is kept, held (the rhythm in it is lost)" } else { "only its last step is kept (the attack changes)" };
+        lost.push(format!("waveform program of {} steps: {what}", patch.wave.len()));
     }
 
     let (mut width, mut sweep_rate, mut sweep_depth) = (2048i32, 0i32, 0i32);
     match patch.pulse {
         PulseProg::None => {}
         PulseProg::Const(value) => width = value as i32,
-        PulseProg::Sweep { start, delta } => {
+        PulseProg::Sweep { start, delta } | PulseProg::Wrap { start, delta } => {
             // A one-way sweep becomes the rising first quarter of a slow swing with the
             // same slope: 102.4 register steps a second for each rate times depth step.
             width = start as i32;
@@ -442,7 +462,7 @@ pub fn to_knobs(patch: &Patch) -> Knobs {
         }
     }
 
-    let (mut vibrato_rate, mut vibrato_depth, mut arp, mut arp_speed) = (0, 0, 0, 2);
+    let (mut vibrato_rate, mut vibrato_depth, mut vibrato_delay, mut arp, mut arp_speed) = (0, 0, 0, 0, 2);
     match &patch.pitch {
         PitchProg::Steady => {}
         PitchProg::Vib { depth_st, period_frames } => {
@@ -453,7 +473,18 @@ pub fn to_knobs(patch: &Patch) -> Knobs {
         PitchProg::Drum { total_st, per_frame_st } => {
             lost.push(format!("drum pitch fall of {total_st} semitones at {per_frame_st} a frame: the note stays at pitch"));
         }
-        // The extractor writes every pitch movement as a table. One that is an arpeggio
+        PitchProg::Swell(swell) => {
+            // A steady vibrato as wide as this one is half a second into a middle C.
+            const MIDDLE_C: f64 = 4455.0;
+            let size = swell.depth as f64 / 100.0 + 12.0 * (1.0 + swell.grown_at(25) as f64 / MIDDLE_C).max(0.5).log2();
+            let either_side = size.abs() * (swell.high as f64 - swell.low as f64) / 2.0;
+            vibrato_rate = ((50.0 / swell.period() as f64 / 0.8).round() as i32).clamp(1, 15);
+            vibrato_depth = ((either_side * 256.0 / 8.0).round() as i32).clamp(1, 15);
+            // The knob counts in fours of a frame.
+            vibrato_delay = ((swell.delay as f64 / 4.0).round() as i32).min(15);
+            lost.push("vibrato that grows: a steady one is used".to_string());
+        }
+        // The extractor writes every other pitch movement as a table. One that is an arpeggio
         // is one for the knobs too; anything else has no knob.
         PitchProg::Table { steps, end } => match table_as_arp(steps, *end) {
             // One note is no arpeggio: a table that stays within a quarter tone of the
@@ -485,7 +516,7 @@ pub fn to_knobs(patch: &Patch) -> Knobs {
     set(params::SWEEP_DEPTH, sweep_depth);
     set(params::VIBRATO_RATE, vibrato_rate);
     set(params::VIBRATO_DEPTH, vibrato_depth);
-    set(params::VIBRATO_DELAY, 0);
+    set(params::VIBRATO_DELAY, vibrato_delay);
     set(params::ARP, arp);
     set(params::ARP_SPEED, arp_speed);
     let FilterProg { mode, fc, res } = patch.filter.clone().unwrap_or(FilterProg { mode: 0, fc: 1024, res: 0 });
@@ -580,6 +611,7 @@ pub fn to_program(patch: &Patch, frame_cycles: u32) -> (Program, Vec<String>) {
         PulseProg::None => PulseProgram::Knob,
         PulseProg::Const(width) => PulseProgram::Fixed(width),
         PulseProg::Sweep { start, delta } => PulseProgram::Sweep { start, delta },
+        PulseProg::Wrap { start, delta } => PulseProgram::Wrap { start, delta },
         PulseProg::Pwm { lo, hi, delta } => PulseProgram::Swing { low: lo, high: hi, delta: delta.unsigned_abs() },
     };
     let pitch = match &patch.pitch {
@@ -595,6 +627,10 @@ pub fn to_program(patch: &Patch, frame_cycles: u32) -> (Program, Vec<String>) {
         }
         PitchProg::Drum { total_st, per_frame_st } => PitchProgram::Fall { from: (total_st * 256.0).round() as i32, per_tick: (per_frame_st * 256.0).round() as i32 },
         PitchProg::Vib { depth_st, period_frames } => PitchProgram::Vibrato { depth: (depth_st * 256.0).round() as i32, period: (period_frames.round() as u32).max(1) },
+        PitchProg::Swell(Swell { delay, low, high, start, depth, growth, frames }) => {
+            let depth = (*depth as f64 * 2.56).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+            PitchProgram::Swell { delay: *delay, low: *low, high: *high, start: *start, depth, growth: *growth, ticks: *frames }
+        }
         PitchProg::Table { steps: table, end } => {
             let mut all = [sid_instrument::PitchStep::Offset(0); PROGRAM_PITCH_STEPS];
             let len = table.len().clamp(1, PROGRAM_PITCH_STEPS);
@@ -620,12 +656,40 @@ pub fn to_program(patch: &Patch, frame_cycles: u32) -> (Program, Vec<String>) {
     // ticks its gated steps last. The first step's count includes the note-on's tick.
     let gated: u32 = patch.wave.iter().take_while(|(control, _)| control & 1 == 1).map(|(_, frames)| (*frames).max(1) as u32).sum();
     let gate_ticks = if gated > 0 && patch.wave.iter().any(|(control, _)| control & 1 == 0) { gated.min(255) as u8 } else { 0 };
-    (Program { wave, wave_len: steps.max(1) as u8, pulse, pitch, speed: program_speed(frame_cycles), gate_ticks, cut: patch.cut }, lost)
+    // A loop is only one if all of it is there.
+    let wave_loop = patch.wave_loop.filter(|&from| patch.wave.len() <= PROGRAM_WAVE_STEPS && (from as usize) < steps);
+    (Program { wave, wave_len: steps.max(1) as u8, wave_loop, pulse, pitch, speed: program_speed(frame_cycles), gate_ticks, cut: patch.cut }, lost)
 }
 
 #[cfg(test)]
 mod retime_tests {
     use super::*;
+
+    #[test]
+    fn a_waveform_loop_and_a_wrapping_pulse_reach_the_program() {
+        let bass = patch("patch bass 0998 41,81,41x5@1 wrap:D00:40 steady -");
+        let (program, lost) = to_program(&bass, sid_player::PAL_FRAME_CYCLES as u32);
+        assert_eq!((program.wave_len, program.wave_loop, program.pulse), (3, Some(1), PulseProgram::Wrap { start: 0xD00, delta: 40 }));
+        assert!(lost.is_empty(), "{lost:?}");
+        // The knobs have neither, and say so; twice a frame the pulse moves twice as far.
+        assert_eq!(to_knobs(&bass).lost.len(), 2);
+        let slow = at_frame_rate(&bass, HALF);
+        assert_eq!((slow.wave_loop, slow.pulse), (None, PulseProg::Wrap { start: 0xD00, delta: 80 }));
+    }
+
+    #[test]
+    fn a_vibrato_that_grows_reaches_the_program_and_is_a_steady_one_on_the_knobs() {
+        let lead = patch("patch lead 00B9 41 - swell:12:-1:2:3:100:8.5:40 -");
+        let (program, lost) = to_program(&lead, HALF);
+        assert_eq!(program.pitch, PitchProgram::Swell { delay: 12, low: -1, high: 2, start: 3, depth: 256, growth: 136, ticks: 40 });
+        assert!(lost.is_empty(), "{lost:?}");
+        let knobs = to_knobs(&lead);
+        let knob = |id: u32| knobs.plain[params::index_of(id).unwrap()];
+        assert_eq!((knob(params::VIBRATO_RATE), knob(params::VIBRATO_DEPTH), knob(params::VIBRATO_DELAY), knobs.lost.len()), (10, 15, 3, 1));
+        // Four calls a frame: a quarter of the counts, each four times the size, in a quarter of the frames.
+        let PitchProg::Swell(slow) = at_frame_rate(&patch("patch lead 00B9 41 - swell:8:-4:4:4:10:2:40 -"), HALF / 2).pitch else { panic!() };
+        assert_eq!(slow, Swell { delay: 2, low: -1, high: 1, start: 1, depth: 40, growth: 512, frames: 10 });
+    }
 
     const HALF: u32 = sid_player::PAL_FRAME_CYCLES as u32 / 2;
 

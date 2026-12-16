@@ -20,7 +20,7 @@ patches, each with a register program that the project saves with a label naming
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
 The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. The back of the panel (a click on the logo turns it over and shows the chip's registers at work) is new in v2026.12.2; what the next release adds is in `.github/release-notes/next.md`. It needs the sibling checkout at
-`../undead-sid` to build, at `385756a` or later (`TuneStream::envelopes`, and a halting opcode in a tune is an error; temporary path dependency, see the
+`../undead-sid` to build, at `2e49827` or later (`PitchProgram::Swell`; temporary path dependency, see the
 plan).
 
 ```
@@ -30,6 +30,7 @@ DAW host -> sid-vst3 (events, automation, state) -> sid_params::chips (which chi
 sid-editor (window, input) -> sid-draw (pixels)        # optional, feature `gui`
 sid-standalone: the same editor and instrument without a host, audio piped to a player
 sid-web: the same again as wasm for the web page (docs/player.js, docs/player-worklet.js)
+sid-lab: wasm for the lab page (docs/lab.html), a tune as a recording to look into; over sid-core and sid-player alone
 sid-params: parameters, factory patches, tune patches and a host-free player, shared by all three
 a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a register program
   the program is not a parameter: editor -> program::Slot -> processor -> sid-instrument
@@ -45,6 +46,7 @@ a .sid file dropped on the panel -> sid-player (extractor) -> knob values + a re
 | `crates/sid-params/`     | parameter table, factory patches, `chips` (up to four chips played as one instrument, in stereo), `Player`, `tune` (a `.sid` file's or a `.sidpatch` bank's instruments as patches), `program` (program bytes and the slot to the audio thread), `zip` (an uncompressed archive writer), `deflate` (a small packer, for the Live set), `export` (a tune as MIDI, bank and description in one archive), `reaper` (that export as a REAPER project), `ableton` (that export as an Ableton Live set) |
 | `crates/sid-editor/`     | the panel, its back (`panel/back.rs`), its input logic (`ui.rs`: drag, keys, file drop, program switch, the turn) and, behind feature `window`, its window                                                                                                                                                                                                                                                                                                                                                                              |
 | `crates/sid-web/`        | the `ui_*`, `synth_*` and `export_*` wasm exports for the web page                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `crates/sid-lab/`        | the lab page's wasm: a tune's register writes (`trace`), its notes as JSON (`notes`), saved chip states (`state`) and two chips that play from any point (`play`)                                                                                                                                                                                                                                                                                                                                 |
 | `crates/sid-standalone/` | `undead-sid`: the editor as its own program (Linux, piped audio), the tune-patch check tool and `--export`                                                                                                                                                                                                                                                                                                                                                                                        |
 | `scripts/`               | user-run packaging per platform and the dependency listing; `.github/workflows/` runs the macOS and Windows ones on GitHub runners, started by hand, `tests.yml` runs the tests and the VST 3 validator on all three, and `release.yml` runs those and then builds all three into a draft release when a version tag is pushed                                                                                                                                                                                                                                                         |
 | `docs/INSTALL.md`        | the user install guide shipped in every archive                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -62,7 +64,7 @@ cargo run --release -p sid-standalone -- --export OUT.zip --sid TUNE.sid   # a t
 scripts/package-linux.sh                                 # dist/UndeadSID-Linux-x64.tar.gz
 scripts/package-macos.sh                                 # on macOS, universal, ad-hoc signed
 scripts/package-windows.ps1                              # on Windows x64
-scripts/build-web.sh                                     # sid-web -> docs/undead_sid.wasm; rerun after any panel, parameter, patch or chip change
+scripts/build-web.sh                                     # sid-web -> docs/undead_sid.wasm, sid-lab -> docs/sid_lab.wasm; rerun after any panel, parameter, patch, lab, extractor or chip change
 scripts/build-demo.sh                                    # docs/demo/: clean_room.sid, its sound, the export's sound and the export; needs lame; rerun after an extractor, instrument or export change
 scripts/build-shots.sh                                   # the page's panel pictures, docs/screenshot.png and docs/panel-*.png; needs ImageMagick; rerun after a panel change
 scripts/dep-review.sh [--editor]                         # crates and licenses per target
@@ -112,7 +114,8 @@ change to those contracts.
 - Never bundle tunes, recordings or tune-derived patches. Factory patches are written for
   this project. The one exception is the page's demo, `docs/demo/`, made by
   `scripts/build-demo.sh` from `clean_room.sid`, a tune written for `undead-sid` (user,
-  2026-12-14). Never add another tune to it without the user.
+  2026-12-14), and `kite_circuit.sid`, the other tune written for `undead-sid`, for the lab
+  page (user, 2026-12-16). Never add another tune to it without the user.
 - Never change the meaning of a saved program format (`sid_params::program`) once a build
   has been published.
 - Always version releases by calendar: `YYYY.M.N`, N counting the releases of that month from 1, without leading
@@ -120,7 +123,7 @@ change to those contracts.
 
 ## Conventions
 
-- Rust only, except the web page's glue (`docs/player.js`, `docs/player-worklet.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh`, `scripts/build-demo.sh` and `scripts/build-shots.sh`.
+- Rust only, except the web pages' glue (`docs/player.js`, `docs/player-worklet.js`, `docs/lab*.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh`, `scripts/build-demo.sh` and `scripts/build-shots.sh`.
 - Never run tests, formatters or installers unless the user asks. Scripts that download or
   need platform tools are user-run.
 - Verify headless where possible: render through the instrument and assert on samples.
@@ -132,7 +135,7 @@ change to those contracts.
 
 - Always add a line to `.github/release-notes/next.md` with a change that users notice, one
   line per item, starting with `- `. It is published as it stands: keep it minimal.
-- Never write a version number into `docs/index.html` or `docs/reference.html` for something
+- Never write a version number into `docs/index.html`, `docs/reference.html` or `docs/lab.html` for something
   not released yet. Put the sentence between a `<!-- unreleased -->` line and a
   `<!-- /unreleased -->` line: `scripts/release.sh` takes it out.
 - Never run `scripts/release.sh` as an agent: it commits, tags, pushes and publishes.

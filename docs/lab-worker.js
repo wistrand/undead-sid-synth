@@ -1,0 +1,90 @@
+// The lab page's background work, one job per worker: 'trace' records the tune's register
+// writes, 'notes' runs the analyzer, 'states' saves the chip's state along the recording:
+// crates/sid-lab/src/lib.rs. 'export' packs the tune for a DAW with the panel's own wasm
+// (export_* in crates/sid-web/src/lib.rs), so both pages make the same archive.
+let x = null;
+
+// The call may grow the memory, which replaces its buffer: so it comes first.
+const put = (bytes) => { const at = x.lab_input(bytes.length); new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes); };
+const text = () => new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.lab_text(), x.lab_text_length()).slice());
+const words = (at, length) => new Uint32Array(x.memory.buffer, at, length).slice();
+const bytes = (at, length) => new Uint8Array(x.memory.buffer, at, length).slice();
+
+function trace(m) {
+  put(m.tune);
+  if (!x.trace_begin(m.tune.length, m.song, m.seconds)) throw new Error(text());
+  postMessage({ type: 'about', about: JSON.parse(text()) });
+  let progress = 0;
+  while (progress < 1) {
+    progress = x.trace_step(100);
+    const writes = words(x.trace_writes(), x.trace_writes_length());
+    const frames = words(x.trace_frames(), x.trace_frames_length());
+    postMessage({ type: 'trace', writes, frames, end: x.trace_end(), progress, stopped: progress < 1 ? '' : text() }, [writes.buffer, frames.buffer]);
+  }
+}
+
+function notes(m) {
+  put(m.tune);
+  if (!x.notes_begin(m.tune.length, m.song, m.seconds)) throw new Error(text());
+  let progress = 0;
+  while (progress < 1) {
+    progress = x.notes_step(100);
+    postMessage({ type: 'progress', progress });
+  }
+  if (!x.notes_finish()) throw new Error(text());
+  postMessage({ type: 'notes', song: JSON.parse(text()) });
+}
+
+// After the notes, in the same worker: the analyzer's song is still here.
+function replay(m) {
+  put(new Uint8Array(m.original.buffer, m.original.byteOffset, m.original.byteLength));
+  if (!x.replay_make(m.original.length / 2)) throw new Error(text());
+  const writes = words(x.replay_writes(), x.replay_writes_length());
+  const frames = words(x.replay_frames(), x.replay_frames_length());
+  postMessage({ type: 'replay', writes, frames, match: JSON.parse(text()) }, [writes.buffer, frames.buffer]);
+}
+
+// Fed with the recording as it comes in; half a second of it at a time, so the page hears
+// often how far it is.
+function states(m) {
+  put(new Uint8Array(m.writes.buffer, m.writes.byteOffset, m.writes.byteLength));
+  x.state_run(m.writes.length / 2, m.end);
+  const blobs = bytes(x.state_blobs(), x.state_blobs_length());
+  const points = bytes(x.state_points(), x.state_points_length());
+  postMessage({ type: 'states', mos8580, blobs, points }, [blobs.buffer, points.buffer]);
+}
+
+function exportTune(m) {
+  const at = x.export_file(m.tune.length);
+  if (!at) throw new Error('the file is too large');
+  new Uint8Array(x.memory.buffer, at, m.tune.length).set(m.tune);
+  const message = () => new TextDecoder().decode(bytes(x.export_message(), x.export_message_length()));
+  if (!x.export_begin(m.song, m.seconds, m.extras)) throw new Error(message());
+  for (let done = 0, told = 0; done < 1;) {
+    done = x.export_step();
+    if (done - told >= 0.01) postMessage({ type: 'progress', progress: told = done });
+  }
+  const length = x.export_finish();
+  if (!length) throw new Error(message());
+  const archive = bytes(x.export_data(), length);
+  postMessage({ type: 'archive', archive, summary: message() }, [archive.buffer]);
+}
+
+let mos8580 = 0;
+onmessage = (e) => {
+  const m = e.data;
+  try {
+    if (m.module) x = new WebAssembly.Instance(m.module, {}).exports;
+    if (m.job === 'trace') trace(m);
+    else if (m.job === 'notes') notes(m);
+    else if (m.original) replay(m);
+    else if (m.job === 'export') exportTune(m);
+    else if (m.job === 'states') {
+      mos8580 = m.mos8580;
+      x.state_begin(mos8580);
+      postMessage({ type: 'sizes', size: x.state_size(), interval: x.state_interval(), point: x.point_interval() });
+    } else if (m.writes) states(m);
+  } catch (err) {
+    postMessage({ type: 'failed', text: String(err && err.message || err) });
+  }
+};

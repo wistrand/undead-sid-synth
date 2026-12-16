@@ -15,16 +15,17 @@
 # not have to be the active one.
 #
 # The version is YYYY.M.N, one more than the highest published one of this month. The notes
-# are .github/release-notes/next.md. In the two pages,
+# are .github/release-notes/next.md. In the pages,
 # everything from a line with "<!-- unreleased -->" to one with "<!-- /unreleased -->" is
-# taken out. The page's wasm is rebuilt, since it carries the version.
+# taken out. The pages' wasm is rebuilt, since it carries the version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 chip=../undead-sid
 notes=.github/release-notes
-pages="docs/index.html docs/reference.html"
-wasm=docs/undead_sid.wasm
+pages="docs/index.html docs/reference.html docs/lab.html"
+scripts="docs/player.js docs/lab.js"
+wasm="docs/undead_sid.wasm docs/sid_lab.wasm"
 only_check=0
 publish=0
 case "${1:-}" in
@@ -116,9 +117,9 @@ for page in $pages; do
   [ "$(grep -c '<!-- unreleased -->' "$page")" = "$(grep -c '<!-- /unreleased -->' "$page")" ] || stop "$page has an unreleased mark without its other half"
 done
 
-echo "Checking $tag: the page's wasm, then the tests."
+echo "Checking $tag: the pages' wasm, then the tests."
 scripts/build-web.sh
-git diff --quiet -- "$wasm" || stop "$wasm was out of date and is now rebuilt: raise the ?v= in the pages and VERSION in docs/player.js, look at the page, commit and push"
+git diff --quiet -- $wasm || stop "the pages' wasm was out of date and is now rebuilt: raise the ?v= in the pages and VERSION in $scripts, look at the pages, commit and push"
 cargo test --release --workspace --locked < /dev/null
 
 echo
@@ -135,7 +136,7 @@ fi
 read -r -p "Commit, tag and push $tag? [y/N] " answer
 [ "$answer" = y ] || stop "stopped, nothing was changed"
 
-changed="Cargo.toml Cargo.lock $pages docs/player.js $wasm $notes/next.md"
+changed="Cargo.toml Cargo.lock $pages $scripts $wasm $notes/next.md"
 undo() {
   git restore --staged --worktree -- $changed
   if git cat-file -e "HEAD:$notes/$tag.md" 2> /dev/null; then
@@ -157,7 +158,7 @@ mv "$notes/next.md.new" "$notes/next.md"
 sed -i '/<!-- unreleased -->/,/<!-- \/unreleased -->/d' $pages
 # Browsers keep the old wasm and script until the address changes.
 sed -i "s/?v=[0-9A-Za-z.]*/?v=$version/g" $pages
-sed -i "s/const VERSION = '[^']*'/const VERSION = '$version'/" docs/player.js
+sed -i "s/const VERSION = '[^']*'/const VERSION = '$version'/" $scripts
 scripts/build-web.sh
 git add -- $changed "$notes/$tag.md"
 # Nothing to commit when a version is made anew with only commits of its own in between.

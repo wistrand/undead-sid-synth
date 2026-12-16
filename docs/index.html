@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css?v=2026.12.2">
+<link rel="stylesheet" href="style.css?v=2026.12.2g">
 </head>
 <body>
 
@@ -28,15 +28,12 @@
   <div class="container">
     <a class="brand" href="#top"><img src="logo.svg" alt="" width="24" height="24">UndeadSID Synth</a>
     <div class="links">
-      <a href="#editor">Try it</a>
-      <a href="#demo">Demo</a>
-      <a href="#releases">Releases</a>
-      <a href="#sound">Sound</a>
-      <a href="reference.html">Reference</a>
-      <a href="#how">How it works</a>
-      <a href="#build">Build</a>
-      <a href="https://chip.undead-sid.org/">Chip model</a>
-      <a href="https://github.com/wistrand/undead-sid-synth">GitHub</a>
+      <a class="standout" href="lab.html" title="Look inside a .sid tune: its notes, instruments and register writes on a timeline.">SID Lab</a>
+      <a class="standout" href="#releases" title="Where to download the plugin, and which systems it runs on.">Releases</a>
+      <a href="reference.html" title="Every control of the synth explained.">Reference</a>
+      <a href="#build" title="How to build the plugin from source.">Build</a>
+      <a href="https://chip.undead-sid.org/" title="The SID chip model that the synth plays, on its own site.">Chip model</a>
+      <a href="https://github.com/wistrand/undead-sid-synth" title="The source code of the synth.">GitHub</a>
     </div>
   </div>
 </nav>
@@ -151,7 +148,7 @@
         <p class="holds">The notes as a MIDI file, the instruments, a REAPER project and an Ableton Live set.</p>
       </div>
       <div class="arrow across f-replay">
-        <span class="what">Twelve tracks, each with its notes and one plugin, mixed as a DAW mixes them.</span>
+        <span class="what">Ten tracks, each with its notes and one plugin, mixed as a DAW mixes them.</span>
         <span class="shaft"><i></i><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 0L10 5L0 10z" fill="currentColor"/></svg></span>
       </div>
       <div class="node f-replayed">
@@ -305,6 +302,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=2026.12.2" defer></script>
+<script src="player.js?v=2026.12.2g" defer></script>
 </body>
 </html>

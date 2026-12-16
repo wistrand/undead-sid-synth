@@ -5,17 +5,18 @@
 //! format once a build has been published; a new layout takes a new format number, and
 //! a reader that does not know a format plays the patch without its program.
 //!
-//! Format 3, [BYTES] long, little-endian:
+//! Formats 3 and 4, [BYTES] long, little-endian:
 //!
 //! | Bytes    | Field                                                                  |
 //! |----------|------------------------------------------------------------------------|
-//! | 0        | format, 3                                                              |
-//! | 1        | waveform steps in use, 1 to 8                                          |
+//! | 0        | format, 3 or 4                                                         |
+//! | 1        | waveform steps in use, 1 to 8; in format 4 the high four bits are one more than the step the waveform goes back to after the last, 0 if the last is held |
 //! | 2..18    | eight waveform steps: control bits, ticks                              |
-//! | 18       | pulse: 0 knob, 1 fixed, 2 sweep, 3 swing                               |
+//! | 18       | pulse: 0 knob, 1 fixed, 2 sweep, 3 swing, 4 wrap (format 4 only)       |
 //! | 19       | gate ticks: after so many the program clears the gate; 0, it follows the note |
 //! | 20..26   | pulse values, three u16: width or start or low; delta or high; delta   |
-//! | 26       | pitch: 0 steady, 1 arpeggio, 2 fall, 3 vibrato, 4 table                |
+//! | 26       | pitch: 0 steady, 1 arpeggio, 2 fall, 3 vibrato, 4 table, 5 swell (format 4 only) |
+//! | 27..36   | swell: delay, low (i8), high (i8), start, ticks; depth, growth (i16)   |
 //! | 27       | arpeggio notes in use, 1 to 8                                          |
 //! | 28..36   | arpeggio offsets (i8), or two i32: fall from, per tick; vibrato depth, period |
 //! | 36       | arpeggio ticks per step                                                |
@@ -29,6 +30,9 @@
 //! | 48..304  | 64 table steps of four bytes: kind (0 from the note in 1/256 semitone, 1 a frequency register value), zero, value (i16 or u16) |
 //!
 //! Bytes not named are zero. Bytes 40 to 45 and 48 and up mean something only for a table.
+//!
+//! Format 4 is written only for a program that needs it, one with a waveform loop, a wrap or a swell:
+//! a build that knows no format 4 still reads every other program.
 //!
 //! Format 2 is the same layout with format 2 and neither gate ticks nor cut: bytes 19, 37,
 //! 46 and 47 are not read. Format 1 is the first [FORMAT_1_BYTES] bytes of it with format
@@ -52,6 +56,8 @@ pub fn label(name: &str, title: &str) -> String {
 }
 pub const FORMAT_1_BYTES: usize = 40;
 const FORMAT: u8 = 3;
+/// The format of a program with a waveform loop, a pulse that wraps or a vibrato that grows.
+const FORMAT_LOOPS: u8 = 4;
 /// The longest wait a cut can have: byte 37 holds one more.
 const MAX_CUT_TICKS: u8 = 254;
 const TABLE_AT: usize = 48;
@@ -60,8 +66,12 @@ const _: () = assert!(TABLE_AT + 4 * PROGRAM_PITCH_STEPS == BYTES && BYTES % 8 =
 
 pub fn encode(program: &Program) -> [u8; BYTES] {
     let mut out = [0u8; BYTES];
-    out[0] = FORMAT;
-    out[1] = program.wave_len.clamp(1, PROGRAM_WAVE_STEPS as u8);
+    let steps = program.wave_len.clamp(1, PROGRAM_WAVE_STEPS as u8);
+    // A step there is none of is no loop: the instrument holds the last one.
+    let back = program.wave_loop.filter(|&step| step < steps).map_or(0, |step| step + 1);
+    let newer = back > 0 || matches!(program.pulse, PulseProgram::Wrap { .. }) || matches!(program.pitch, PitchProgram::Swell { .. });
+    out[0] = if newer { FORMAT_LOOPS } else { FORMAT };
+    out[1] = steps | back << 4;
     for (index, (bits, ticks)) in program.wave.iter().enumerate() {
         out[2 + 2 * index] = *bits;
         out[3 + 2 * index] = *ticks;
@@ -71,6 +81,7 @@ pub fn encode(program: &Program) -> [u8; BYTES] {
         PulseProgram::Fixed(width) => (1, [width, 0, 0]),
         PulseProgram::Sweep { start, delta } => (2, [start, delta as u16, 0]),
         PulseProgram::Swing { low, high, delta } => (3, [low, high, delta]),
+        PulseProgram::Wrap { start, delta } => (4, [start, delta as u16, 0]),
     };
     out[18] = kind;
     for (index, value) in values.iter().enumerate() {
@@ -125,6 +136,12 @@ pub fn encode(program: &Program) -> [u8; BYTES] {
                 out[at + 2..at + 4].copy_from_slice(&value.to_le_bytes());
             }
         }
+        PitchProgram::Swell { delay, low, high, start, depth, growth, ticks } => {
+            out[26] = 5;
+            out[27..32].copy_from_slice(&[delay, low as u8, high as u8, start, ticks]);
+            out[32..34].copy_from_slice(&depth.to_le_bytes());
+            out[34..36].copy_from_slice(&growth.to_le_bytes());
+        }
     }
     out
 }
@@ -136,10 +153,11 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
     let format = *bytes.first()?;
     let bytes = match format {
         1 => bytes.get(..FORMAT_1_BYTES)?,
-        2 | 3 => bytes.get(..BYTES)?,
+        2 | 3 | FORMAT_LOOPS => bytes.get(..BYTES)?,
         _ => return None,
     };
-    if !(1..=PROGRAM_WAVE_STEPS as u8).contains(&bytes[1]) {
+    let (wave_len, back) = if format >= FORMAT_LOOPS { (bytes[1] & 0x0F, bytes[1] >> 4) } else { (bytes[1], 0) };
+    if !(1..=PROGRAM_WAVE_STEPS as u8).contains(&wave_len) || back > wave_len {
         return None;
     }
     let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
@@ -149,6 +167,7 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
         1 => PulseProgram::Fixed(u16_at(20)),
         2 => PulseProgram::Sweep { start: u16_at(20), delta: u16_at(22) as i16 },
         3 => PulseProgram::Swing { low: u16_at(20), high: u16_at(22), delta: u16_at(24) },
+        4 if format >= FORMAT_LOOPS => PulseProgram::Wrap { start: u16_at(20), delta: u16_at(22) as i16 },
         _ => return None,
     };
     let pitch = match bytes[26] {
@@ -178,6 +197,7 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
             }
             PitchProgram::Table { steps, len, end }
         }
+        5 if format >= FORMAT_LOOPS => PitchProgram::Swell { delay: bytes[27], low: bytes[28] as i8, high: bytes[29] as i8, start: bytes[30], depth: u16_at(32) as i16, growth: u16_at(34) as i16, ticks: bytes[31] },
         _ => return None,
     };
     // Formats before 3 had neither: the gate follows the note and the patch's release runs.
@@ -190,7 +210,7 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
         (1, _) | (_, 0) => PROGRAM_SPEED_ONE,
         (_, speed) => speed,
     };
-    Some(Program { wave: std::array::from_fn(|index| (bytes[2 + 2 * index], bytes[3 + 2 * index])), wave_len: bytes[1], pulse, pitch, speed, gate_ticks, cut })
+    Some(Program { wave: std::array::from_fn(|index| (bytes[2 + 2 * index], bytes[3 + 2 * index])), wave_len, wave_loop: back.checked_sub(1), pulse, pitch, speed, gate_ticks, cut })
 }
 
 const WORDS: usize = BYTES / 8;
@@ -293,16 +313,16 @@ mod tests {
     fn samples() -> Vec<Program> {
         let wave = [(0x81, 1), (0x41, 2), (0x40, 3), (0x11, 4), (0x21, 5), (0x15, 6), (0x43, 7), (0x80, 255)];
         vec![
-            Program { wave, wave_len: 8, pulse: PulseProgram::Knob, pitch: PitchProgram::Steady, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 1, pulse: PulseProgram::Fixed(0x0FFF), pitch: PitchProgram::Arp { offsets: [0, 4, 7, 12, -12, -1, 127, -128], len: 5, ticks_per_step: 3 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 3, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Fall { from: 42 * 256, per_tick: 973 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 2, pulse: PulseProgram::Swing { low: 0x200, high: 0xE00, delta: 40 }, pitch: PitchProgram::Vibrato { depth: -51, period: 16 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 2, pulse: PulseProgram::Knob, pitch: table(&[PitchStep::Offset(0), PitchStep::Offset(-3072), PitchStep::Register(0xFFFF), PitchStep::Offset(i16::MAX)], TableEnd::Loop(1)), speed: 512, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 4, pulse: PulseProgram::Fixed(0x800), pitch: table(&[PitchStep::Register(0x1234)], TableEnd::Hold), speed: 16, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 1, pulse: PulseProgram::Knob, pitch: table(&[PitchStep::Offset(i16::MIN); PROGRAM_PITCH_STEPS], TableEnd::Slide { step: -300, ticks: 0 }), speed: 4096, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 1, pulse: PulseProgram::Knob, pitch: table(&[PitchStep::Offset(1), PitchStep::Offset(2)], TableEnd::Slide { step: i16::MAX, ticks: u16::MAX }), speed: 300, gate_ticks: 0, cut: None },
-            Program { wave, wave_len: 3, pulse: PulseProgram::Knob, pitch: PitchProgram::Steady, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 1, cut: Some((0, 0)) },
-            Program { wave, wave_len: 2, pulse: PulseProgram::Fixed(0x400), pitch: table(&[PitchStep::Register(0x2000), PitchStep::Offset(0)], TableEnd::Hold), speed: 512, gate_ticks: 255, cut: Some((254, 0xA9F8)) },
+            Program { wave, wave_len: 8, wave_loop: None, pulse: PulseProgram::Knob, pitch: PitchProgram::Steady, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 1, wave_loop: None, pulse: PulseProgram::Fixed(0x0FFF), pitch: PitchProgram::Arp { offsets: [0, 4, 7, 12, -12, -1, 127, -128], len: 5, ticks_per_step: 3 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 3, wave_loop: None, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Fall { from: 42 * 256, per_tick: 973 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 2, wave_loop: None, pulse: PulseProgram::Swing { low: 0x200, high: 0xE00, delta: 40 }, pitch: PitchProgram::Vibrato { depth: -51, period: 16 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 2, wave_loop: None, pulse: PulseProgram::Knob, pitch: table(&[PitchStep::Offset(0), PitchStep::Offset(-3072), PitchStep::Register(0xFFFF), PitchStep::Offset(i16::MAX)], TableEnd::Loop(1)), speed: 512, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 4, wave_loop: None, pulse: PulseProgram::Fixed(0x800), pitch: table(&[PitchStep::Register(0x1234)], TableEnd::Hold), speed: 16, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 1, wave_loop: None, pulse: PulseProgram::Knob, pitch: table(&[PitchStep::Offset(i16::MIN); PROGRAM_PITCH_STEPS], TableEnd::Slide { step: -300, ticks: 0 }), speed: 4096, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 1, wave_loop: None, pulse: PulseProgram::Knob, pitch: table(&[PitchStep::Offset(1), PitchStep::Offset(2)], TableEnd::Slide { step: i16::MAX, ticks: u16::MAX }), speed: 300, gate_ticks: 0, cut: None },
+            Program { wave, wave_len: 3, wave_loop: None, pulse: PulseProgram::Knob, pitch: PitchProgram::Steady, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 1, cut: Some((0, 0)) },
+            Program { wave, wave_len: 2, wave_loop: None, pulse: PulseProgram::Fixed(0x400), pitch: table(&[PitchStep::Register(0x2000), PitchStep::Offset(0)], TableEnd::Hold), speed: 512, gate_ticks: 255, cut: Some((254, 0xA9F8)) },
         ]
     }
 
@@ -320,7 +340,7 @@ mod tests {
             assert_eq!(decode(&bytes[..len]), None, "length {len}");
         }
         // Byte 26 = 4 is a table, which these bytes have no steps for (byte 40 is 0).
-        for (at, value) in [(0, 4u8), (0, 0), (1, 0), (1, 9), (18, 4), (26, 4), (26, 5)] {
+        for (at, value) in [(0, 5u8), (0, 0), (1, 0), (1, 9), (18, 4), (26, 4), (26, 5)] {
             let mut changed = bytes;
             changed[at] = value;
             assert_eq!(decode(&changed), None, "byte {at} = {value}");
@@ -367,6 +387,30 @@ mod tests {
         zero[38] = 0;
         zero[39] = 0;
         assert_eq!(decode(&zero).map(|program| program.speed), Some(PROGRAM_SPEED_ONE));
+    }
+
+    #[test]
+    fn only_a_program_that_loops_wraps_or_swells_takes_format_4() {
+        assert!(samples().iter().all(|program| encode(program)[0] == 3));
+        let looped = Program { wave_len: 3, wave_loop: Some(1), ..samples()[0] };
+        let first = Program { wave_len: 8, wave_loop: Some(0), ..samples()[0] };
+        let last = Program { wave_len: 8, wave_loop: Some(7), ..samples()[0] };
+        let wrapped = Program { pulse: PulseProgram::Wrap { start: 0x0D00, delta: -40 }, ..samples()[0] };
+        let swell = Program { pitch: PitchProgram::Swell { delay: 12, low: -128, high: 127, start: 255, depth: -300, growth: i16::MAX, ticks: 200 }, ..samples()[0] };
+        for program in [looped, first, last, wrapped, Program { pulse: wrapped.pulse, ..looped }, swell, Program { pitch: swell.pitch, ..looped }] {
+            let bytes = encode(&program);
+            assert_eq!((bytes[0], decode(&bytes)), (4, Some(program)));
+            // What format 3 could not say is not read as format 3.
+            let mut old = bytes;
+            old[0] = 3;
+            assert_eq!(decode(&old), None);
+        }
+        // A loop to a step there is none of is the last one held, in the older format.
+        let past = Program { wave_len: 3, wave_loop: Some(3), ..samples()[0] };
+        assert_eq!((encode(&past)[0], decode(&encode(&past))), (3, Some(Program { wave_loop: None, ..past })));
+        let mut wrong = encode(&looped);
+        wrong[1] = 3 | 5 << 4;
+        assert_eq!(decode(&wrong), None);
     }
 
     #[test]

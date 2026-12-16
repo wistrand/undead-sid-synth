@@ -115,6 +115,8 @@ pub struct Ui {
     /// The pointer is on the logo, or on one of the back's chip choosers.
     over_logo: bool,
     over_chip: Option<usize>,
+    /// The web page's build, for the back: [Ui::set_page_build].
+    page_build: String,
     /// A digest of what the last frame showed, to redraw only on change.
     drawn: Option<u64>,
     /// How many of the panel's patches are the factory's; a dropped tune's follow them.
@@ -245,6 +247,12 @@ fn factor(width: u32, height: u32) -> f64 {
 }
 
 impl Ui {
+    /// The build the back names in place of the crate's version: the web page's own number,
+    /// which is raised with every change to the page and not only with a release.
+    pub fn set_page_build(&mut self, build: &str) {
+        self.page_build = build.chars().filter(char::is_ascii_graphic).take(16).collect();
+    }
+
     /// `width` and `height` are the window's size in device pixels. Without a `monitor`
     /// the scope stays empty and the keyboards play nothing.
     pub fn new(shared: Arc<Shared>, params: EditorParams, monitor: Option<Arc<Monitor>>, width: u32, height: u32) -> Ui {
@@ -258,6 +266,7 @@ impl Ui {
         }
         Ui {
             factory,
+            page_build: String::new(),
             message: None,
             over_program: false,
             job: None,
@@ -769,6 +778,7 @@ impl Ui {
                 marks: &self.marks,
                 flow: self.flow / FLOW_MS,
                 over: self.over_chip,
+                page: &self.page_build,
             };
             self.panel.draw_back(&mut canvas, &inside, self.frame.as_ref());
             self.panel.draw_foot(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base));

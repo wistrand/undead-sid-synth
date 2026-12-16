@@ -1,0 +1,1763 @@
+// The lab page: a tune as a recording that can be looked at and played from any point.
+// Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
+// This file holds what they found and draws it. Times are chip cycles throughout.
+const VERSION = '2026.12.2g';
+const CLOCK = 985248;
+const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
+const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
+const COLORS = 8;           // instruments with a color of their own, the most used first
+const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, RESTARTS = 7;
+
+const $ = (id) => document.getElementById(id);
+// Which build of the page this is: the script's own, so an old copy kept by the browser shows.
+$('build').textContent = VERSION;
+const el = Object.fromEntries(['lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+const make = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+
+// ---- words for numbers ----
+
+const hex = (value, digits = 2) => '$' + value.toString(16).toUpperCase().padStart(digits, '0');
+const noteName = (midi) => NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+const registerHz = (register) => register * CLOCK / 16777216;
+const registerMidi = (register) => 69 + 12 * Math.log2(registerHz(register) / 440);
+const signed = (value) => (value < 0 ? '−' : '+') + Math.abs(value);
+const seconds = (cycles) => cycles / CLOCK;
+const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
+function clock(cycles) {
+  const s = Math.max(0, seconds(cycles));
+  return Math.floor(s / 60) + ':' + (Math.floor(s % 60 * 100) / 100).toFixed(2).padStart(5, '0');
+}
+const milliseconds = (cycles) => {
+  const ms = seconds(cycles) * 1000;
+  return ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : ms.toFixed(Math.abs(ms) < 10 ? 2 : 0) + ' ms';
+};
+// The envelope times of the data sheet, for a 1 MHz clock. Decay and release take three
+// times as long as the attack of the same number.
+const ATTACK = [2, 8, 16, 24, 38, 56, 68, 80, 100, 250, 500, 800, 1000, 3000, 5000, 8000];
+const span = (ms) => ms >= 1000 ? ms / 1000 + ' s' : ms + ' ms';
+const envelopeText = (ad, sr) => 'attack ' + span(ATTACK[ad >> 4]) + ', decay ' + span(ATTACK[ad & 15] * 3) + ', sustain ' + (sr >> 4) + '/15, release ' + span(ATTACK[sr & 15] * 3);
+function waveText(control) {
+  const waves = [[0x10, 'triangle'], [0x20, 'saw'], [0x40, 'pulse'], [0x80, 'noise']].filter(([bit]) => control & bit).map(([, name]) => name);
+  const extra = [[0x04, 'ring'], [0x02, 'sync'], [0x08, 'test']].filter(([bit]) => control & bit).map(([, name]) => name);
+  return [waves.join('+') || 'no waveform', ...extra].join(', ');
+}
+const modeText = (mode) => [[0x10, 'low-pass'], [0x20, 'band-pass'], [0x40, 'high-pass']].filter(([bit]) => mode & bit).map(([, name]) => name).join(' + ') || 'no output';
+
+// ---- the recording ----
+
+// There are two: the tune's own, and the analyzer's notes played back. These variables
+// hold the one that is heard and drawn; 'takes' has both, as objects of the same names.
+let tune = null;          // {bytes, name}
+let about = null;
+let song = 0;
+let writes, writeCount, frames, frameCount, end, complete;
+let points, pointCount, states, stateSize, ready;   // by chip, 6581 and 8580
+let interval = 98280, point = 4914;
+let score = null;         // the analyzer's answer
+let noise = [];           // per note, whether it is played with noise
+let takes = [];
+let workersStarted = 0;   // for this tune
+let take = 0;
+let match = null;         // how far the second is the first, and when its notes start
+let workers = [];
+let mos8580 = 0;
+let progress = {};
+
+function clearRecording() {
+  for (const worker of workers) worker.terminate();
+  workers = [];
+  about = null; score = null; noise = [];
+  writes = new Uint32Array(1 << 16); writeCount = 0;
+  frames = new Uint32Array(1 << 14); frameCount = 0;
+  end = 0; complete = false;
+  points = [new Uint8Array(1 << 14), new Uint8Array(1 << 14)]; pointCount = [0, 0];
+  states = [[], []]; stateSize = 0; ready = [0, 0];
+  take = 0; match = null;
+  takes = [{ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready, asked: [false, false] }];
+  workersStarted = 0;
+  progress = { trace: 0, notes: 0 };
+}
+clearRecording();
+
+function keepOriginal() { Object.assign(takes[0], { writes, writeCount, frames, frameCount, end, complete }); }
+
+function setTake(which) {
+  if (which === take || !takes[which]) return;
+  take = which;
+  ({ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready } = takes[take]);
+  mutesChanged();
+  showNote();
+  updateButtons();
+  overviewDirty = dirty = true;
+  tell();
+}
+
+function appended(array, count, more) {
+  if (count + more.length > array.length) {
+    const larger = new array.constructor(Math.max(array.length * 2, count + more.length));
+    larger.set(array.subarray(0, count));
+    array = larger;
+  }
+  array.set(more, count);
+  return array;
+}
+
+// The first index in 0..count whose cycle is past the one given.
+function after(count, cycleAt, cycle) {
+  let low = 0, high = count;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (cycleAt(middle) <= cycle) low = middle + 1; else high = middle;
+  }
+  return low;
+}
+const frameCycle = (index) => frames[index * FRAME_WORDS];
+const frameAt = (cycle) => Math.max(0, after(frameCount, frameCycle, cycle) - 1);
+const writeAfter = (cycle) => after(writeCount, (index) => writes[index * 2], cycle);
+// A byte the player's call left in a register. 25 to 27: the volume's changes, low and high.
+const left = (frame, register) => frames[frame * FRAME_WORDS + 2 + (register >> 2)] >>> ((register & 3) * 8) & 255;
+const leftWord = (frame, register) => left(frame, register) | left(frame, register + 1) << 8;
+
+// The registers at a cycle, and which of them this call of the player has written.
+function registersAt(cycle) {
+  const registers = new Uint8Array(25), lit = new Uint8Array(25);
+  if (!frameCount) return { registers, lit };
+  const frame = frameAt(cycle);
+  if (frame > 0) for (let i = 0; i < 25; i++) registers[i] = left(frame - 1, i);
+  for (let i = frames[frame * FRAME_WORDS + 1]; i < writeCount && writes[i * 2] <= cycle; i++) {
+    const register = writes[i * 2 + 1] & 255;
+    if (register < 25) { registers[register] = writes[i * 2 + 1] >> 8; lit[register] = 1; }
+  }
+  return { registers, lit };
+}
+
+function envelopeAt(voice, cycle) {
+  const chip = pointCount[mos8580] ? mos8580 : 1 - mos8580;   // the same on both
+  const index = Math.floor(cycle / point);
+  return index < pointCount[chip] ? points[chip][index * POINT_BYTES + voice] : -1;
+}
+
+// ---- opening a tune ----
+
+let module = null;
+let scope = null;         // the same program again, for the waveforms and the curve
+let moduleBytes = null;
+async function wasm() {
+  if (!module) {
+    const answer = await fetch('sid_lab.wasm?v=' + VERSION);
+    if (!answer.ok) throw new Error('sid_lab.wasm: ' + answer.status);
+    moduleBytes = await answer.arrayBuffer();
+    module = await WebAssembly.compile(moduleBytes);
+  }
+  return module;
+}
+
+let opening = 0;
+async function open(bytes, name, wanted) {
+  const mine = ++opening;
+  const magic = String.fromCharCode(...bytes.subarray(0, 4));
+  if (bytes.length < 0x76 || bytes.length > 131072 || !/^[PR]SID$/.test(magic)) return say(name + ' is not a .sid tune.', true);
+  const first = (bytes[16] << 8 | bytes[17]) - 1;
+  try { await wasm(); } catch (err) { return say('The page could not load its program: ' + err.message, true); }
+  if (mine !== opening) return;
+  scope ??= (await WebAssembly.instantiate(module)).exports;
+  if (mine !== opening) return;
+  pause();
+  clearRecording();
+  tune = { bytes, name };
+  song = wanted ?? Math.max(0, first);
+  cursor = 0; loop = null; selected = -1; instrument = -1; following = true;
+  muted.clear(); mutedVoices = 0;
+  mutesChanged();
+  view = [0, 10 * CLOCK];
+  if (!exporting) exportSay('');
+  say('Running the tune.');
+  const job = { module, tune: bytes, song, seconds: Number(el.length.value) };
+  worker({ ...job, job: 'trace' }, onTrace);
+  worker({ ...job, job: 'notes' }, onNotes);
+  show();
+}
+
+// A tune needs six: its recording, its notes, and the states of two recordings on two
+// chips. More would be a mistake in this page, and one that starts them without end can
+// stop the whole browser, so there is a limit.
+const WORKERS = 8;
+const PATIENCE = 30000;   // how long one may be silent in the middle of its work, in ms
+
+function worker(first, handler) {
+  if (++workersStarted > WORKERS) throw new Error('too many workers for one tune');
+  const it = new Worker('lab-worker.js?v=' + VERSION);
+  workers.push(it);
+  it.heard = performance.now();
+  it.busy = first.job !== 'states';
+  it.handler = handler;
+  it.onmessage = (e) => {
+    it.heard = performance.now();
+    if (workers.includes(it)) handler(e.data, it);
+  };
+  it.onerror = (e) => { if (workers.includes(it)) handler({ type: 'failed', text: e.message || 'a worker could not start' }, it); };
+  it.postMessage(first);
+  return it;
+}
+
+// One chip's states are made after the other's: the one that is heard first.
+function stateWorker(chip, which = 0) {
+  if (takes[which].asked[chip]) return;
+  takes[which].asked[chip] = true;
+  const it = worker({ module, job: 'states', mos8580: chip }, onStates);
+  it.take = which;
+  it.chip = chip;
+  it.fed = 0;
+  feedStates();
+}
+
+// The tune's code and the analyzer have limits of their own; this is for what they miss.
+setInterval(() => {
+  for (const it of [...workers]) {
+    if (!it.busy || performance.now() - it.heard < PATIENCE) continue;
+    it.terminate();
+    workers = workers.filter((other) => other !== it);
+    it.handler({ type: 'failed', text: 'it took too long' }, it);
+  }
+}, 2000);
+
+function feedStates() {
+  for (const it of workers) {
+    if (it.take === undefined) continue;
+    const { writes, writeCount, end } = takes[it.take];
+    // In pieces, so that the page hears how far it has come.
+    for (let from = it.end ?? -1; from < end; from = it.end) {
+      const to = Math.min(end, Math.max(0, from) + CLOCK * 2);
+      const until = to === end ? writeCount : after(writeCount, (i) => writes[i * 2], to - 1);
+      const part = writes.slice(it.fed * 2, until * 2);
+      it.postMessage({ writes: part, end: to }, [part.buffer]);
+      it.fed = until;
+      it.end = to;
+    }
+  }
+}
+
+function cannotPlay(text) {
+  clearRecording();
+  tune = null;
+  remember(null);
+  el.bench.hidden = true;
+  el.empty.hidden = false;
+  updateButtons();
+  say('This tune cannot be played: ' + text, true);
+}
+
+function onTrace(m, it) {
+  if (m.type === 'failed') return cannotPlay(m.text);
+  if (m.type === 'about') {
+    about = m.about;
+    if (!chipChosen && about.mos8580 !== Boolean(mos8580)) setChip(about.mos8580 ? 1 : 0);
+    stateWorker(mos8580);
+    return show();
+  }
+  writes = appended(writes, writeCount * 2, m.writes); writeCount += m.writes.length / 2;
+  frames = appended(frames, frameCount * FRAME_WORDS, m.frames); frameCount += m.frames.length / FRAME_WORDS;
+  const early = end === 0;
+  end = m.end;
+  complete = m.progress >= 1;
+  keepOriginal();
+  if (complete) {
+    it.busy = false;
+    if (end < CLOCK / 10 || !writeCount) return cannotPlay(m.stopped || 'it writes nothing to the chip');
+    const mine = opening;
+    setTimeout(() => { if (mine === opening) remember(tune); }, 2000);
+  }
+  progress.trace = m.progress;
+  if (node) node.port.postMessage({ type: 'trace', take: 0, writes: m.writes, end, complete });
+  if (complete && m.stopped) progress.stopped = m.stopped;
+  if (early) { updateButtons(); }
+  feedStates();
+  if (score && complete) { findNoise(); findUses(); showInstruments(); }
+  askReplay();
+  tell();
+  dirty = true;
+}
+
+// The notes' worker plays them back once the whole tune is there to compare them with.
+function askReplay() {
+  const it = workers.find((other) => other.song);
+  if (!it || !complete) return;
+  it.song = false;
+  it.busy = true;
+  it.heard = performance.now();
+  const original = takes[0].writes.slice(0, takes[0].writeCount * 2);
+  it.postMessage({ original }, [original.buffer]);
+}
+
+function onReplay(m) {
+  match = m.match;
+  takes[1] = { writes: m.writes, writeCount: m.writes.length / 2, frames: m.frames, frameCount: m.frames.length / FRAME_WORDS, end: takes[0].end, complete: true, points: [new Uint8Array(1 << 14), new Uint8Array(1 << 14)], pointCount: [0, 0], states: [[], []], ready: [0, 0], asked: [false, false] };
+  if (node) node.port.postMessage({ type: 'trace', take: 1, writes: m.writes, end: takes[1].end, complete: true });
+  stateWorker(mos8580, 1);
+  showMatch();
+  updateButtons();
+}
+
+function showMatch() {
+  el.matchNote.textContent = match ? 'The registers are compared fifty times a second; the sound is not. Extracted plays the notes and instruments of the export on one chip, without any samples that the tune plays through the volume register.'
+    : progress.noNotes || progress.noReplay ? 'There is nothing to compare.' : 'Compared when the notes are found.';
+  if (!match) return el.match.replaceChildren();
+  const share = (value) => value === null ? null : (value * 100).toFixed(value > 0.9995 || value < 0.1 ? 0 : 1) + ' %';
+  const off = (value) => 'off ' + (value * 100).toFixed(1) + ' %';
+  el.match.replaceChildren(...[
+    ['Notes played', match.played + ' of ' + match.notes, 'Notes that have a MIDI number and an instrument. The others are left out.'],
+    ['Gate', share(match.gate), 'How often both have the note on, or both off.'],
+    ['Waveform', share(match.waveform), 'While both hold a note: the same waveforms.'],
+    ['Ring and sync', share(match.ring), 'While both hold a note: the same two switches.'],
+    ['Pitch', share(match.pitch), 'While both hold a pitched note: within 50 cents. Half of the time the difference is below ' + match.cents.toFixed(1) + ' cents.'],
+    ['After the note', share(match.after), 'In the first eight fiftieths of a second after the tune ends a note, while neither has one on: the same waveforms and switches.'],
+    ['Pulse width', off(match.pulse), 'The average difference, as a share of the whole range.'],
+    ['Filter routing', share(match.routing), 'The same voices go through the filter.'],
+    ['Filter mode', share(match.mode), 'While both use the filter: the same outputs.'],
+    ['Cutoff', match.mode === null ? null : off(match.cutoff), 'While both use the filter: the average difference, as a share of the whole range.'],
+  ].filter(([, value]) => value !== null).map(([name, value, title]) => make('div', { title }, make('dt', { textContent: name }), make('dd', { textContent: value }))));
+}
+
+function onNotes(m, it) {
+  if (m.type !== 'progress') it.busy = false;
+  if (m.type === 'replay') return onReplay(m);
+  if (m.type === 'failed' && score) { progress.noReplay = m.text; showMatch(); return tell(); }
+  if (m.type === 'progress') progress.notes = m.progress;
+  else if (m.type === 'failed') { progress.notes = 1; progress.noNotes = m.text; showMatch(); }
+  else if (m.type === 'notes') {
+    score = m.song;
+    score.unnamed = score.notes.filter((note) => note[ROOT] < 0).length;
+    score.longest = score.notes.reduce((most, note) => Math.max(most, note[END] - note[START]), 0);
+    progress.notes = 1;
+    mutesChanged();
+    findNoise();
+    showInstruments();
+    showNote();
+    updateButtons();
+    it.song = true;
+    askReplay();
+  }
+  tell();
+  dirty = true;
+}
+
+function onStates(m, it) {
+  if (m.type === 'sizes') { stateSize = m.size; interval = m.interval; point = m.point; return; }
+  if (m.type === 'failed') { progress.states = m.text; return tell(); }
+  const chip = it.chip, { states, points, pointCount, ready, end, complete } = takes[it.take];
+  if (m.blobs.length) {
+    states[chip].push(m.blobs);
+    if (node) node.port.postMessage({ type: 'states', take: it.take, mos8580: chip, blobs: m.blobs, size: stateSize });
+  }
+  points[chip] = appended(points[chip], pointCount[chip] * POINT_BYTES, m.points);
+  pointCount[chip] += m.points.length / POINT_BYTES;
+  ready[chip] = pointCount[chip] * point;
+  if (complete && ready[chip] > end - 2 * point) {
+    it.terminate();
+    workers = workers.filter((other) => other !== it);
+    stateWorker(1 - chip, it.take);
+  }
+  overviewDirty = true;
+  tell();
+  dirty = true;
+}
+
+// A noise note has a frequency, so it has a MIDI number, but nobody hears that pitch.
+function findNoise() {
+  noise = score.notes.map((note) => {
+    let calls = 0, noisy = 0;
+    const last = Math.min(frameCount - 1, frameAt(note[END] - 1));
+    for (let f = frameAt(note[START]); f <= last; f++) {
+      calls++;
+      if ((left(f, note[VOICE] * 7 + 4) & 0xF0) === 0x80) noisy++;
+    }
+    return noisy * 2 > calls;
+  });
+}
+
+// ---- sound ----
+
+let context = null, node = null, gain = null, starting = null;
+let playing = false;
+let heard = { cycle: 0, time: 0 };
+let cursor = 0;
+let loop = null;
+let chipChosen = false;
+
+function audio() {
+  starting ??= (async () => {
+    context = new AudioContext({ latencyHint: 'playback' });
+    await Promise.all([wasm(), context.audioWorklet.addModule('lab-worklet.js?v=' + VERSION)]);
+    const made = new AudioWorkletNode(context, 'sid-lab', { numberOfInputs: 0, outputChannelCount: [2] });
+    gain = context.createGain();
+    gain.gain.value = el.volume.value / 100;
+    made.connect(gain).connect(context.destination);
+    await new Promise((resolve, reject) => {
+      made.port.onmessage = (e) => e.data.type === 'ready' ? resolve() : reject(new Error(e.data.text));
+      made.port.postMessage({ type: 'wasm', bytes: moduleBytes });
+    });
+    made.port.onmessage = (e) => onSound(e.data);
+    node = made;
+    sendRecording();
+  })();
+  starting.catch(() => { starting = null; });
+  return starting;
+}
+
+function sendRecording() {
+  node.port.postMessage({ type: 'reset', mos8580 });
+  takes.forEach((it, take) => {
+    node.port.postMessage({ type: 'trace', take, writes: it.writes.slice(0, it.writeCount * 2), end: it.end, complete: it.complete });
+    it.states.forEach((list, chip) => list.forEach((blobs) => node.port.postMessage({ type: 'states', take, mos8580: chip, blobs, size: stateSize })));
+  });
+  node.port.postMessage({ type: 'loop', loop });
+  node.port.postMessage({ type: 'mutes', mutes, take });
+}
+
+// ---- muting ----
+
+// The chip can only leave out a voice, so an instrument is muted by leaving out the voice
+// it plays on from the start of each of its notes to the start of that voice's next one:
+// its release is silent too. What it does to the filter and the volume stays.
+const muted = new Set();      // instruments, and -1 for what belongs to none
+let mutedVoices = 0;          // voices, a bit each
+let mutes = [0, 0];           // what that comes to: [cycle, voices left out from there, ...]
+
+function mutesChanged() {
+  if (muted.size === 1) muted.delete(-1);   // every instrument is back on
+  let bits = muted.has(-1) ? 7 : mutedVoices;
+  mutes = [0, bits];
+  if (score && muted.size) {
+    for (const note of score.notes) {
+      const bit = 1 << note[VOICE], next = mutedVoices & bit || muted.has(note[PATCH]) ? bits | bit : bits & ~bit;
+      if (next === bits) continue;
+      bits = next;
+      // The extracted notes are played on a fixed grid of frames.
+      const start = take ? Math.floor(note[START] / match.frame) * match.frame + match.shift : note[START];
+      if (mutes[mutes.length - 2] === start) mutes[mutes.length - 1] = bits; else mutes.push(start, bits);
+    }
+  }
+  if (node) node.port.postMessage({ type: 'mutes', mutes, take });
+  for (const button of document.querySelectorAll('button.mute')) {
+    const on = button.voice === undefined ? muted.has(button.patch) : Boolean(mutedVoices >> button.voice & 1);
+    button.setAttribute('aria-pressed', String(on));
+    if (button.voice === undefined) button.parentNode.classList.toggle('muted', on);
+  }
+  el.muteBar.hidden = !score || !score.patches.length;
+  el.muteAll.disabled = Boolean(score) && score.patches.every((patch, index) => muted.has(index));
+  el.unmute.disabled = !muted.size && !mutedVoices;
+  dirty = true;
+}
+function muteInstrument(index) {
+  if (!muted.delete(index)) muted.add(index);
+  mutesChanged();
+}
+const mutedAt = (cycle) => mutes[after(mutes.length / 2, (index) => mutes[index * 2], cycle) * 2 - 1];
+el.muteAll.addEventListener('click', () => { muted.add(-1); score.patches.forEach((patch, index) => muted.add(index)); mutesChanged(); });
+el.unmute.addEventListener('click', () => { muted.clear(); mutedVoices = 0; mutesChanged(); });
+
+function onSound(m) {
+  if (m.type === 'at') heard = { cycle: m.cycle, time: m.time };
+  else if (m.type === 'started') { progress.approximate = !m.exact; tell(); }
+  else if (m.type === 'ended') { pause(); cursor = end; dirty = true; }
+  else if (m.type === 'stopped') { pause(); say('The sound stopped: ' + m.text + '. Reload the page to start it again.', true); }
+}
+
+async function play() {
+  if (playing || !end) return;
+  if (cursor >= end - CLOCK / 50 && complete) cursor = loop ? loop[0] : 0;
+  const fresh = !node;
+  playing = true;
+  updateButtons();
+  try { await audio(); await context.resume(); } catch (err) {
+    playing = false;
+    updateButtons();
+    return say('The sound could not start: ' + err.message, true);
+  }
+  if (!playing) return;
+  if (!fresh && node.recording !== opening) sendRecording();
+  node.recording = opening;
+  heard = { cycle: cursor, time: context.currentTime };
+  node.port.postMessage({ type: 'play', at: cursor });
+  dirty = true;
+}
+
+function pause() {
+  if (!playing) return;
+  cursor = position();
+  playing = false;
+  if (node) node.port.postMessage({ type: 'pause' });
+  updateButtons();
+  dirty = true;
+}
+
+// How long the sound takes from the worklet to the speakers, in seconds. Firefox is never
+// asked: reading outputLatency waits for its audio thread, which can be waiting for this
+// one, and then the page hangs for good (Firefox 161). Others are asked now and then, and
+// for every frame at first: Chrome starts at 0 and takes most of a second to the real value.
+const ASSUMED_LATENCY = 0.04;
+const FIREFOX = CSS.supports('-moz-appearance', 'none');
+let latency = ASSUMED_LATENCY, latencyRead = -Infinity;
+function outputDelay() {
+  if (!FIREFOX && (context.currentTime < 2 || performance.now() - latencyRead > 1000)) {
+    latencyRead = performance.now();
+    latency = (context.baseLatency || 0) + (context.outputLatency || 0);
+  }
+  return latency;
+}
+
+// What is heard now.
+function position() {
+  if (!playing || !context) return cursor;
+  let at = heard.cycle + (context.currentTime - heard.time - outputDelay()) * CLOCK;
+  if (loop && heard.cycle >= loop[0] && at < loop[0]) at += loop[1] - loop[0];
+  return Math.max(0, Math.min(at, end));
+}
+
+function jump(cycle, keepView) {
+  cursor = Math.max(0, Math.min(cycle, end));
+  heard = { cycle: cursor, time: context ? context.currentTime : 0 };
+  if (node && playing) node.port.postMessage({ type: 'jump', at: cursor });
+  if (!keepView) reveal(cursor);
+  dirty = true;
+}
+
+function setLoop(range) {
+  loop = range && range[1] - range[0] > CLOCK / 10 ? range.map(Math.round) : null;
+  if (node) node.port.postMessage({ type: 'loop', loop });
+  if (loop && playing && (position() < loop[0] || position() > loop[1])) jump(loop[0], true);
+  updateButtons();
+  dirty = true;
+}
+
+function setChip(chip) {
+  mos8580 = chip;
+  if (node) node.port.postMessage({ type: 'model', mos8580 });
+  updateButtons();
+  overviewDirty = dirty = true;
+  tell();
+}
+
+// ---- words around the timeline ----
+
+function say(text, bad) {
+  el.status.textContent = text || '';
+  el.status.classList.toggle('bad', Boolean(bad));
+}
+
+function tell() {
+  const parts = [];
+  if (progress.trace < 1) parts.push('Recording the tune: ' + Math.round(progress.trace * 100) + ' %');
+  if (progress.notes < 1) parts.push('Finding the notes: ' + Math.round(progress.notes * 100) + ' %');
+  else if (progress.noNotes) parts.push('No notes were found: ' + progress.noNotes);
+  else if (score) {
+    const unnamed = score.unnamed;
+    parts.push(plural(score.notes.length, 'note') + ' by ' + plural(score.patches.length, 'instrument') + (unnamed ? ', ' + unnamed + ' without a MIDI note' : ''));
+  }
+  if (progress.stopped) parts.push('The recording ends at ' + clock(end) + ': ' + progress.stopped);
+  if (progress.states) parts.push('Exact jumps are not available: ' + progress.states);
+  if (progress.noReplay) parts.push('The extracted notes cannot be played: ' + progress.noReplay);
+  if (complete && !progress.states && ready[mos8580] < end - 2 * point) parts.push('Exact jumps up to ' + clock(ready[mos8580]));
+  if (playing && progress.approximate) parts.push('This is ahead of the exact part, so envelopes and filter may differ a little from what they are when played from the start');
+  say(parts.join('. ') + (parts.length ? '.' : ''), progress.stopped || progress.noNotes);
+}
+
+function updateButtons() {
+  const has = end > 0;
+  el.play.disabled = !has;
+  el.play.textContent = playing ? 'Pause' : 'Play';
+  el.loop.disabled = !has;
+  el.loop.setAttribute('aria-pressed', String(Boolean(loop)));
+  el.chip0.setAttribute('aria-pressed', String(!mos8580));
+  el.chip1.setAttribute('aria-pressed', String(Boolean(mos8580)));
+  el.take0.setAttribute('aria-pressed', String(!take));
+  el.take1.setAttribute('aria-pressed', String(Boolean(take)));
+  el.take1.disabled = !takes[1];
+  el.byInstrument.setAttribute('aria-pressed', String(!byVoice));
+  el.byVoice.setAttribute('aria-pressed', String(byVoice));
+  el.follow.setAttribute('aria-pressed', String(following));
+  el.noteBack.disabled = el.noteOn.disabled = !score;
+  el.noteLoop.disabled = selected < 0;
+  el.exportOpen.disabled = !has;
+  el.forget.hidden = !tune;
+  el.exportRun.disabled = !has || exporting;
+}
+
+function show() {
+  el.empty.hidden = true;
+  el.bench.hidden = false;
+  el.title.textContent = about ? about.title || tune.name : tune.name;
+  el.by.textContent = about ? [about.author, about.released, about.host + ' at ' + about.rate.toFixed(0) + ' calls a second', 'made for the ' + (about.mos8580 ? '8580' : '6581')].filter(Boolean).join(' · ') : '';
+  el.songs.hidden = !about || about.songs < 2;
+  if (about) el.song.textContent = 'Song ' + (song + 1) + ' of ' + about.songs;
+  el.songBack.disabled = song <= 0;
+  el.songOn.disabled = !about || song >= about.songs - 1;
+  showInstruments();
+  showMatch();
+  showNote();
+  updateButtons();
+  overviewDirty = dirty = true;
+}
+
+const colorName = (patch) => patch >= 0 && patch < COLORS ? '--i' + (patch + 1) : '--i-other';
+
+// Where in the recording each instrument plays, as the list shows it: a path for each, one
+// step wide for even the shortest note.
+const USE_STEPS = 150;
+function findUses() {
+  const total = overviewLength();
+  score.voices = [[], [], []];
+  score.uses = score.patches.map(() => ({ steps: new Uint8Array(USE_STEPS), first: Infinity, last: 0 }));
+  for (const note of score.notes) {
+    score.voices[note[VOICE]].push(note);
+    const use = score.uses[note[PATCH]];
+    if (!use) continue;
+    use.first = Math.min(use.first, note[START]); use.last = Math.max(use.last, note[END]);
+    const from = Math.min(USE_STEPS - 1, Math.floor(note[START] / total * USE_STEPS));
+    use.steps.fill(1, from, Math.max(from + 1, Math.min(USE_STEPS, Math.ceil(note[END] / total * USE_STEPS))));
+  }
+  for (const use of score.uses) {
+    use.path = '';
+    for (let from = 0; from < USE_STEPS; from++) {
+      if (!use.steps[from]) continue;
+      let to = from;
+      while (use.steps[to]) to++;
+      use.path += 'M' + from + ' 0H' + to + 'V1H' + from + 'Z';
+      from = to;
+    }
+  }
+}
+
+function useStrip(use) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
+  svg.setAttribute('viewBox', '0 0 ' + USE_STEPS + ' 1');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  path.setAttribute('d', use.path);
+  svg.append(path);
+  const strip = make('span', { className: 'use' }, svg);
+  strip.setAttribute('aria-hidden', 'true');
+  return strip;
+}
+
+// The instruments with a note held at the position are lit, and a line shows the position in
+// the strips. While playing, a note that came and went since the last time counts too.
+let items = [], lit = new Set(), litAt = 0, litStep = -1;
+function drawInstruments(now) {
+  if (!score || !items.length) return;
+  const since = playing && now > litAt && now - litAt < CLOCK / 4 ? litAt : now;
+  litAt = now;
+  const on = new Set();
+  for (const notes of score.voices) {
+    for (let i = after(notes.length, (index) => notes[index][START], now) - 1; i >= 0; i--) {
+      if (notes[i][END] > now || notes[i][START] > since) on.add(notes[i][PATCH]);
+      if (notes[i][START] <= since) break;
+    }
+  }
+  for (const index of lit) if (!on.has(index)) items[index]?.classList.remove('on');
+  for (const index of on) if (!lit.has(index)) items[index]?.classList.add('on');
+  lit = on;
+  const step = Math.round(Math.min(1, now / overviewLength()) * 2 * USE_STEPS);
+  if (step !== litStep) el.instruments.style.setProperty('--at', (litStep = step) / (2 * USE_STEPS) * 100 + '%');
+}
+
+function showInstruments() {
+  el.instruments.replaceChildren();
+  items = []; lit = new Set(); dirty = true;
+  if (!score) return void el.instruments.append(make('p', { className: 'muted', textContent: 'Listed when the notes are found.' }));
+  if (!score.uses) findUses();
+  score.patches.forEach((patch, index) => {
+    const use = score.uses[index];
+    const swatch = make('i', { className: 'swatch' });
+    const title = plural(patch.count, 'note') + (use.path ? ', from ' + clock(use.first) + ' to ' + clock(use.last) : '');
+    const button = make('button', { type: 'button', className: 'name', title }, swatch, patch.name, make('span', { className: 'count', textContent: patch.count }), useStrip(use));
+    button.setAttribute('aria-pressed', String(index === instrument));
+    button.addEventListener('click', () => {
+      instrument = instrument === index ? -1 : index;
+      if (selected >= 0 && score.notes[selected][PATCH] !== instrument) selected = -1;
+      showInstruments();
+      showNote();
+      updateButtons();
+      dirty = true;
+    });
+    const mute = make('button', { type: 'button', className: 'mute', textContent: 'M', title: 'Mute ' + patch.name + '. Key: M, for the selected instrument', patch: index });
+    mute.setAttribute('aria-label', 'Mute ' + patch.name);
+    mute.setAttribute('aria-pressed', String(muted.has(index)));
+    mute.addEventListener('click', () => muteInstrument(index));
+    const item = make('div', { className: 'item' + (muted.has(index) ? ' muted' : '') }, button, mute);
+    item.style.setProperty('--color', 'var(' + colorName(index) + ')');
+    items.push(item);
+    el.instruments.append(item);
+  });
+  if (score.patches.length > COLORS) el.instruments.append(make('p', { className: 'muted fine', textContent: 'The eight most used have a color of their own.' }));
+  showLegend();
+}
+
+function showLegend() {
+  const entry = (color, text) => { const i = make('i'); i.style.background = 'var(' + color + ')'; return make('span', {}, i, text); };
+  el.legend.replaceChildren(entry('--v1', 'voice 1'), entry('--v2', 'voice 2'), entry('--v3', 'voice 3'),
+    make('span', { textContent: 'Box: the MIDI note. Line: the pitch in the registers. Striped: noise, whose MIDI number is not a pitch one hears.' }));
+}
+
+// What an instrument's pitch table does, in words, and the MIDI notes it passes through.
+function pitchText(patch, root) {
+  const steps = patch.steps;
+  if (patch.end[0] === 'swell') {
+    const [, delay, low, high, , cents, growth, calls] = patch.end;
+    return { text: 'a vibrato that grows' + (delay ? ', after ' + plural(delay, 'call') : '') + ': one swing takes ' + plural(2 * (high - low), 'call') + ', between ' + signed(low) + ' and ' + signed(high) +
+      ' times a size of ' + plural(cents, 'cent') + ' at first, which grows by ' + growth + ' in the frequency register every call' + (calls ? ' for ' + plural(calls, 'call') : ''), keys: [] };
+  }
+  if (!steps.length) return { text: 'steady', keys: [] };
+  const show = steps.slice(0, 16).map(([fixed, value]) => fixed ? hex(value, 4) : value === 0 ? '0' : signed(value / 100));
+  let text = show.join(' ') + (steps.length > 16 ? ' … (' + steps.length + ' steps)' : '');
+  const [kind, a, b] = patch.end;
+  if (kind === 'loop') text += a ? ', then repeats from step ' + (a + 1) : ', repeated';
+  else if (kind === 'slide') text += ', then slides ' + signed(a) + ' a call' + (b ? ' for ' + plural(b, 'call') : '');
+  else if (steps.length > 1) text += ', then stays';
+  const relative = steps.slice(kind === 'loop' ? a : 0).filter(([fixed]) => !fixed).map(([, cents]) => cents);
+  const whole = relative.length > 0 && relative.every((cents) => Math.abs(cents - Math.round(cents / 100) * 100) <= 15);
+  const keys = whole && kind === 'loop' && root >= 0 ? [...new Set(relative.map((cents) => root + Math.round(cents / 100)))].sort((x, y) => x - y) : [];
+  return { text, keys: keys.length > 1 ? keys : [] };
+}
+
+function pulseText([kind, a, b, c]) {
+  const width = (value) => (value / 40.95).toFixed(0) + ' %';
+  if (kind === 'fixed') return width(a);
+  if (kind === 'sweep') return 'from ' + width(a) + ', ' + signed(b) + ' a call';
+  if (kind === 'wrap') return 'from ' + width(a) + ', ' + signed(b) + ' a call, round past the end';
+  if (kind === 'swing') return width(a) + ' to ' + width(b) + ' and back, ' + c + ' a call';
+  return 'not used';
+}
+
+const facts = (list) => make('dl', { className: 'facts' }, ...list.filter(([, value]) => value).flatMap(([name, value]) => [make('dt', { textContent: name }), make('dd', { textContent: value })]));
+
+function instrumentView(index, root) {
+  const patch = score.patches[index];
+  const pitch = pitchText(patch, root);
+  const keys = new Map();
+  for (const note of score.notes) if (note[PATCH] === index && note[ROOT] >= 0) keys.set(note[ROOT], (keys.get(note[ROOT]) || 0) + 1);
+  const played = [...keys].sort((a, b) => a[0] - b[0]);
+  const heading = make('h3', { textContent: 'Instrument ' + patch.name });
+  return [heading, facts([
+    ['Plays', plural(patch.count, 'note') + (played.length ? ', ' + noteName(played[0][0]) + ' to ' + noteName(played[played.length - 1][0]) : '')],
+    ['MIDI notes', played.map(([key, count]) => noteName(key) + ' (' + key + ') ×' + count).join(', ')],
+    ['In the export', 'MIDI track "' + patch.name + '", number ' + (index + 1)],
+    ['Envelope', envelopeText(patch.adsr >> 8, patch.adsr & 255)],
+    ['Waveform', patch.wave.map(([control, calls], i) => waveText(control) + (i < patch.wave.length - 1 ? ' for ' + plural(calls, 'call') : '')).join(', then ')],
+    ['Pulse width', patch.wave.some(([control]) => control & 0x40) ? pulseText(patch.pulse) : ''],
+    ['Pitch, semitones', pitch.text],
+    ['Filter', patch.filter ? modeText(patch.filter[0]) + ', cutoff ' + patch.filter[1] + '/2047, resonance ' + patch.filter[2] + '/15' : 'not used'],
+    ['After the note', patch.cut ? 'envelope set to ' + hex(patch.cut[1], 4) + ' after ' + plural(patch.cut[0], 'call') : ''],
+  ])];
+}
+
+const REGISTER = ['frequency low', 'frequency high', 'pulse width low', 'pulse width high', 'control', 'attack, decay', 'sustain, release'];
+function meaning(register, value) {
+  if (register < 21) {
+    const kind = register % 7;
+    if (kind === 4) return waveText(value) + (value & 1 ? ', gate on' : ', gate off');
+    if (kind === 5) return 'attack ' + span(ATTACK[value >> 4]) + ', decay ' + span(ATTACK[value & 15] * 3);
+    if (kind === 6) return 'sustain ' + (value >> 4) + '/15, release ' + span(ATTACK[value & 15] * 3);
+    return REGISTER[kind];
+  }
+  if (register === 23) return 'resonance ' + (value >> 4) + ', filters ' + ([1, 2, 3].filter((v) => value & 1 << v - 1).map((v) => 'voice ' + v).join(', ') || 'no voice');
+  if (register === 24) return modeText(value) + ', volume ' + (value & 15);
+  return register < 23 ? 'cutoff ' + (register === 21 ? 'low' : 'high') : 'not a register of the chip';
+}
+
+const SHOWN_WRITES = 300;
+function writesTable(note) {
+  const from = frameCycle(frameAt(note[START])), base = note[VOICE] * 7;
+  const body = make('tbody');
+  let shown = 0, more = 0;
+  for (let i = writeAfter(from - 1); i < writeCount && writes[i * 2] <= note[END]; i++) {
+    const register = writes[i * 2 + 1] & 255, value = writes[i * 2 + 1] >> 8;
+    if (register < base || register > base + 6) continue;
+    if (shown++ >= SHOWN_WRITES) { more++; continue; }
+    body.append(make('tr', {}, make('td', { textContent: milliseconds(writes[i * 2] - note[START]) }), make('td', { textContent: hex(0xD400 + register, 4) + ' = ' + hex(value) }), make('td', { textContent: meaning(register, value) })));
+  }
+  const table = make('table', {}, make('thead', {}, make('tr', {}, ...['From the start', 'Write', 'What it sets'].map((textContent) => make('th', { textContent, scope: 'col' })))), body);
+  return [make('h3', { textContent: 'Writes to voice ' + (note[VOICE] + 1) }), make('div', { className: 'scroll', tabIndex: 0 }, table), ...(more ? [make('p', { className: 'muted fine', textContent: 'And ' + plural(more, 'more write') + '.' })] : [])];
+}
+
+function showNote() {
+  el.note.replaceChildren();
+  if (!score || (selected < 0 && instrument < 0)) {
+    el.note.append(make('p', { className: 'muted', textContent: score ? 'Click a note on the timeline, or an instrument in the list. Double-click a note to move to its start.' : 'Notes can be selected once they are found.' }));
+    return;
+  }
+  if (selected < 0) return void el.note.append(...instrumentView(instrument, -1));
+  const note = score.notes[selected], root = note[ROOT];
+  // The register the MIDI note stands for: where the line meets the box.
+  const registers = registersAt(Math.min(note[START] + 1, end)).registers;
+  const base = note[VOICE] * 7;
+  // At the end of the call that starts it: some players set the frequency after the gate.
+  const frame = frameAt(note[START]);
+  const frequency = note[TIED] ? registers[base] | registers[base + 1] << 8 : leftWord(frame, base);
+  const patch = score.patches[note[PATCH]];
+  const pitch = patch ? pitchText(patch, root) : null;
+  el.note.append(make('p', { className: 'big', textContent: root < 0 ? 'No MIDI note' : noteName(root) + ' · MIDI ' + root }));
+  if (root < 0) el.note.append(make('p', { className: 'muted fine', textContent: frequency ? 'Its pitch is outside the range MIDI has numbers for.' : 'The voice has no frequency set.' }));
+  else if (noise[selected]) el.note.append(make('p', { className: 'muted fine', textContent: 'Played with noise: the number comes from the frequency register, it is not a pitch one hears.' }));
+  el.note.append(facts([
+    ['Tuning', root < 0 ? '' : note[CENTS] ? signed(note[CENTS]) + ' cents from A = 440 Hz' : 'exact at A = 440 Hz'],
+    ['Frequency', hex(frequency, 4) + ', ' + registerHz(frequency).toFixed(1) + ' Hz as it starts'],
+    ['Arpeggio', pitch && pitch.keys.length ? pitch.keys.map((key) => key >= 0 && key < 128 ? noteName(key) + ' (' + key + ')' : '?').join(', ') + ': one note in the export, the steps are in the instrument' : ''],
+    ['Starts', clock(note[START]) + ', call ' + (frame + 1)],
+    ['Lasts', milliseconds(note[END] - note[START])],
+    ['Voice', String(note[VOICE] + 1)],
+    ['Tied', note[TIED] ? 'to the note before it: a new pitch without a new attack' : ''],
+  ]));
+  if (patch) el.note.append(...instrumentView(note[PATCH], root));
+  else el.note.append(make('p', { className: 'muted', textContent: 'No instrument could be told for this note.' }));
+  el.note.append(...writesTable(note));
+}
+
+// ---- the registers ----
+
+const rows = [];
+let envelopeBars = [];
+const scopes = [];        // the voices' canvases, then the filter's
+let curve = null;
+function buildRegisters() {
+  // 'shown' is the part of the value the row is about, as hex.
+  const row = (where, registers, draw, title, shown) => {
+    const it = { registers, draw, shown, hex: make('span', { className: 'hex' }), what: make('span') , last: -1 };
+    it.node = make('div', { className: 'row', title }, make('span', { className: 'where', textContent: where }), it.hex, it.what);
+    rows.push(it);
+    return it.node;
+  };
+  const bits = (names) => {
+    let cells = null;
+    return (it, value) => {
+      if (!cells) {
+        cells = names.map(([, name, title]) => make('span', { textContent: name, title }));
+        it.what.className = 'bits';
+        it.what.replaceChildren(...cells);
+      }
+      names.forEach(([bit], i) => cells[i].classList.toggle('on', Boolean(value & bit)));
+    };
+  };
+  const text = (words) => (it, value) => { it.what.textContent = words(value); };
+  for (let v = 0; v < 3; v++) {
+    const at = v * 7, address = (register) => hex(0xD400 + at + register, 4);
+    const swatch = make('i', { className: 'swatch' });
+    swatch.style.background = 'var(--v' + (v + 1) + ')';
+    const meter = make('div', { className: 'meter' }, make('i'));
+    meter.firstChild.style.background = 'var(--v' + (v + 1) + ')';
+    envelopeBars.push(meter.firstChild);
+    const mute = make('button', { type: 'button', className: 'mute', textContent: 'Mute', title: 'Leaves voice ' + (v + 1) + ' out of the sound. It still syncs and modulates the next voice.', voice: v });
+    mute.setAttribute('aria-label', 'Mute voice ' + (v + 1));
+    mute.setAttribute('aria-pressed', 'false');
+    mute.addEventListener('click', () => { mutedVoices ^= 1 << v; mutesChanged(); });
+    el.registers.append(make('div', {}, make('h3', {}, swatch, 'Voice ' + (v + 1), mute),
+      row(address(0) + '/' + (at + 1).toString(16).toUpperCase().padStart(2, '0'), [at, at + 1], text((value) => {
+        if (value < 137) return value ? registerHz(value).toFixed(1) + ' Hz' : 'no frequency';
+        const midi = registerMidi(value), near = Math.round(midi);
+        return noteName(near) + ' (' + near + ') ' + signed(Math.round((midi - near) * 100)) + ' c, ' + registerHz(value).toFixed(1) + ' Hz';
+      }), 'Frequency, 16 bits: the pitch. In brackets the MIDI note, then how many cents it is off.'),
+      row(address(2) + '/' + (at + 3).toString(16).toUpperCase().padStart(2, '0'), [at + 2, at + 3], text((value) => 'pulse width ' + ((value & 0xFFF) / 40.95).toFixed(0) + ' %'), 'Pulse width, 12 bits. Heard with the pulse waveform only.'),
+      row(address(4), [at + 4], bits([[0x80, 'noise', 'Noise waveform'], [0x40, 'pulse', 'Pulse waveform'], [0x20, 'saw', 'Sawtooth waveform'], [0x10, 'tri', 'Triangle waveform'], [0x08, 'test', 'Holds the oscillator still'], [0x04, 'ring', 'Ring modulation by voice ' + [3, 1, 2][v] + ', heard on the triangle'], [0x02, 'sync', 'Restarted by voice ' + [3, 1, 2][v] + ' (hard sync)'], [0x01, 'gate', 'On: attack, decay and sustain. Off: release']]), 'Control: eight switches.'),
+      row(address(5), [at + 5], text((value) => 'attack ' + span(ATTACK[value >> 4]) + ', decay ' + span(ATTACK[value & 15] * 3)), 'Attack in the high digit, decay in the low.'),
+      row(address(6), [at + 6], text((value) => 'sustain ' + (value >> 4) + '/15, release ' + span(ATTACK[value & 15] * 3)), 'Sustain level in the high digit, release in the low.'),
+      make('div', { className: 'row', title: 'The level of the envelope inside the chip.' }, make('span', { className: 'where', textContent: 'envelope' }), make('span', { className: 'hex envelope' }), meter)));
+  }
+  curve = make('canvas', { className: 'curve' });
+  curve.setAttribute('role', 'img');
+  el.registers.append(make('div', {}, make('h3', { textContent: 'Filter and volume' }), curve,
+    row('$D415/16', [21, 22], text((value) => 'cutoff ' + ((value & 7) | (value >> 8) << 3) + ' of 2047'), 'Cutoff, 11 bits: the low three in $D415, the rest in $D416.', (value) => hex((value & 7) | (value >> 8) << 3, 3).slice(1)),
+    row('$D417', [23], bits([[0x01, 'voice 1', 'Voice 1 goes through the filter'], [0x02, 'voice 2', 'Voice 2 goes through the filter'], [0x04, 'voice 3', 'Voice 3 goes through the filter'], [0x08, 'ext', 'The external input goes through the filter']]), 'Which voices go through the filter; the high digit is the resonance.'),
+    row('resonance', [23], text((value) => (value >> 4) + ' of 15'), 'The high digit of $D417.', (value) => (value >> 4).toString(16).toUpperCase()),
+    row('$D418', [24], bits([[0x10, 'low', 'Low-pass output'], [0x20, 'band', 'Band-pass output'], [0x40, 'high', 'High-pass output'], [0x80, '3 off', 'Voice 3 is silent unless it goes through the filter']]), 'Filter outputs in the high digit, volume in the low.'),
+    row('volume', [24], text((value) => (value & 15) + ' of 15'), 'The low digit of $D418.', (value) => (value & 15).toString(16).toUpperCase())));
+  ['Voice 1', 'Voice 2', 'Voice 3', 'Filter output'].forEach((name, trace) => {
+    const canvas = make('canvas'), swatch = make('i', { className: 'swatch' });
+    swatch.style.background = 'var(' + (trace < 3 ? '--v' + (trace + 1) : '--accent-2') + ')';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Waveform: ' + name);
+    scopes.push(canvas);
+    el.waveforms.append(make('div', {}, make('h3', {}, swatch, name), canvas));
+  });
+}
+buildRegisters();
+
+function drawRegisters(cycle) {
+  const { registers, lit } = registersAt(cycle);
+  el.regTime.textContent = clock(cycle);
+  for (const it of rows) {
+    const [low, high] = it.registers;
+    const value = high === undefined ? registers[low] : registers[low] | registers[high] << 8;
+    if (value !== it.last) {
+      it.last = value;
+      it.hex.textContent = it.shown ? it.shown(value) : hex(value, high === undefined ? 2 : 4).slice(1);
+      it.draw(it, value);
+    }
+    it.node.classList.toggle('lit', Boolean(lit[low] || (high !== undefined && lit[high])));
+  }
+  envelopeBars.forEach((bar, voice) => {
+    const level = envelopeAt(voice, cycle);
+    bar.style.transform = 'scaleX(' + Math.max(0, level) / 255 + ')';
+    bar.parentNode.previousSibling.textContent = level < 0 ? '' : String(level);
+  });
+}
+
+// ---- the waveforms and the filter's curve ----
+
+const SCOPE_STEP = 16;                       // cycles from one point to the next
+const SCOPE_POINTS = Math.round(CLOCK * 0.025 / SCOPE_STEP);
+const SCOPE_SLACK = Math.round(CLOCK * 0.012 / SCOPE_STEP);   // to find where a wave starts
+const TRACES = 4;
+
+// A saved state by its number, from the pieces the worker sent.
+function stateAt(chip, index) {
+  for (const blobs of states[chip]) {
+    const count = blobs.length / stateSize;
+    if (index < count) return blobs.subarray(index * stateSize, (index + 1) * stateSize);
+    index -= count;
+  }
+  return null;
+}
+
+// The chip again, from the last saved state before the position: what it sounds like there.
+function scopeLevels(now) {
+  const points = SCOPE_POINTS + SCOPE_SLACK, length = points * SCOPE_STEP;
+  const from = Math.floor(Math.max(0, Math.min(now, end - length)));
+  if (!scope || !stateSize || end < length) return null;
+  const index = Math.floor(from / interval), state = stateAt(mos8580, index);
+  if (!state) return null;
+  const a = writeAfter(index * interval - 1), b = writeAfter(from + length);
+  const at = scope.lab_input(stateSize + (b - a) * 8);
+  const bytes = new Uint8Array(scope.memory.buffer, at, stateSize + (b - a) * 8);
+  bytes.set(state);
+  bytes.set(new Uint8Array(writes.buffer, writes.byteOffset + a * 8, (b - a) * 8), stateSize);
+  const levels = scope.scope_run(stateSize, b - a, from, SCOPE_STEP, points, mutedAt(from));
+  return levels ? new Float32Array(scope.memory.buffer, levels, points * TRACES) : null;
+}
+
+// What is scrolled out of the window is not drawn, and the chip not run for it.
+const inView = new Set();
+const watch = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) if (isIntersecting) inView.add(target); else inView.delete(target);
+  dirty = true;
+});
+watch.observe(el.waveforms);
+watch.observe(curve);
+
+let scopesDrawn = 0;
+function drawScopes(now) {
+  if (!inView.has(el.waveforms)) return;
+  // Thirty times a second is enough for the eye, and this runs the chip for a tenth of one.
+  if (playing && performance.now() - scopesDrawn < 30) return;
+  scopesDrawn = performance.now();
+  const levels = scopeLevels(now), silent = mutedAt(now);
+  scopes.forEach((canvas, trace) => {
+    const [g, w, h] = surface(canvas);
+    g.fillStyle = style['--border'];
+    g.fillRect(0, Math.round(h / 2), w, 1);
+    if (!levels) {
+      g.fillStyle = style['--muted'];
+      return void g.fillText('not known yet', 6, 12);
+    }
+    const level = (point) => levels[point * TRACES + trace];
+    // While it plays, from where the wave rises through the middle, so that it stands still.
+    let first = 0;
+    if (playing) {
+      for (let i = 1; i < SCOPE_SLACK; i++) if (level(i - 1) < 0 && level(i) >= 0) { first = i; break; }
+    }
+    let most = 1;
+    if (trace === 3) for (let i = 0; i < SCOPE_POINTS; i++) most = Math.max(most, Math.abs(level(first + i)));
+    g.strokeStyle = style[trace < 3 ? '--v' + (trace + 1) : '--accent-2'];
+    g.globalAlpha = trace < 3 && silent >> trace & 1 ? 0.35 : 1;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    for (let i = 0; i < SCOPE_POINTS; i++) g.lineTo(i / (SCOPE_POINTS - 1) * w, h / 2 - level(first + i) / most * (h / 2 - 4));
+    g.stroke();
+    g.globalAlpha = 1;
+  });
+}
+
+function drawCurve(registers) {
+  const cutoff = registers[22] << 3 | registers[21] & 7, resonance = registers[23] >> 4, mode = registers[24] & 0x70;
+  const [g, w, h] = surface(curve);
+  const TOP = 24, BOTTOM = -48, LOW = 20, HIGH = 20000;
+  const x = (hz) => Math.log(hz / LOW) / Math.log(HIGH / LOW) * w, y = (db) => (TOP - db) / (TOP - BOTTOM) * h;
+  g.fillStyle = style['--grid'];
+  for (const hz of [100, 1000, 10000]) g.fillRect(Math.round(x(hz)), 0, 1, h);
+  g.fillStyle = style['--border'];
+  g.fillRect(0, Math.round(y(0)), w, 1);
+  g.fillStyle = style['--muted'];
+  for (const [hz, name] of [[100, '100'], [1000, '1k'], [10000, '10k']]) g.fillText(name, x(hz) + 3, h - 7);
+  g.fillText('0 dB', 3, y(0) - 7);
+  if (!scope) return;
+  const hz = scope.filter_cutoff(mos8580, cutoff);
+  const routed = [1, 2, 3].filter((voice) => registers[23] & 1 << voice - 1);
+  const words = !mode ? 'no output chosen' : modeText(mode) + ', ' + (hz < 1000 ? hz.toFixed(0) + ' Hz' : (hz / 1000).toFixed(1) + ' kHz') + (routed.length ? '' : ', no voice goes through');
+  curve.setAttribute('aria-label', "The filter's curve: " + words);
+  g.globalAlpha = mode && routed.length ? 1 : 0.4;
+  if (mode) {
+    const count = Math.max(2, Math.min(Math.round(w), 1000));
+    const at = scope.filter_curve(mos8580, cutoff, resonance, mode, count);   // first: it may grow the memory
+    const gains = new Float32Array(scope.memory.buffer, at, count);
+    g.strokeStyle = style['--accent-2'];
+    g.lineWidth = 2;
+    g.beginPath();
+    gains.forEach((gain, i) => g.lineTo(i / (count - 1) * w, y(gain)));
+    g.stroke();
+    g.setLineDash([3, 3]); g.lineWidth = 1; g.strokeStyle = style['--text'];
+    g.beginPath(); g.moveTo(x(hz), 16); g.lineTo(x(hz), h); g.stroke();
+    g.setLineDash([]);
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = style['--text'];
+  g.fillText(words, 4, 9);
+}
+// ---- the timeline ----
+
+const GUTTER = 52;
+const RULER = 24;
+const LANES = [
+  { key: 'envelope', title: 'Envelopes', height: 52 },
+  { key: 'pulse', title: 'Pulse width', height: 52 },
+  { key: 'cutoff', title: 'Filter cutoff', height: 52 },
+  { key: 'volume', title: 'Volume', height: 40 },
+  { key: 'writes', title: 'Register writes', height: 64 },
+];
+let view = [0, 10 * CLOCK];
+let following = true;
+let byVoice = false;
+let selected = -1, instrument = -1;
+let selecting = null;         // a range being drawn on the ruler
+let dirty = true, overviewDirty = true;
+let style = {};
+let hits = [];                // the notes drawn last: [x0, y0, x1, y1, index]
+
+function readStyle() {
+  const css = getComputedStyle(document.documentElement);
+  style = new Proxy({}, { get: (known, name) => known[name] ??= css.getPropertyValue(name).trim() });
+}
+readStyle();
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { readStyle(); overviewDirty = dirty = true; });
+
+// The canvas in CSS pixels, at the screen's resolution.
+function surface(canvas) {
+  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.font = '11px ' + style['--mono'];
+  g.textBaseline = 'middle';
+  return [g, w, h];
+}
+
+const noteColor = (note) => style[byVoice ? '--v' + (note[VOICE] + 1) : colorName(note[PATCH])];
+
+// The lowest and highest MIDI note to make room for.
+function pitchRange() {
+  if (!score) return [28, 96];
+  if (!score.range) {
+    let low = 127, high = 0;
+    for (const note of score.notes) if (note[ROOT] >= 0) { low = Math.min(low, note[ROOT]); high = Math.max(high, note[ROOT]); }
+    if (low > high) [low, high] = [48, 72];
+    low -= 3; high += 4;
+    if (high - low < 24) { const more = Math.ceil((24 - high + low) / 2); low -= more; high += more; }
+    score.range = [low, high];
+  }
+  return score.range;
+}
+
+function layout(h) {
+  const lanes = {};
+  let at = h;
+  for (const lane of [...LANES].reverse()) {
+    at -= lane.height;
+    lanes[lane.key] = { ...lane, top: at + 14, bottom: at + lane.height - 3, line: at };
+  }
+  const strip = score && score.unnamed ? 16 : 0;
+  return { lanes, top: RULER, bottom: at - strip, strip };
+}
+
+function ticks(cycles, width) {
+  const steps = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120];
+  return steps.find((step) => step * CLOCK / cycles * width >= 74) || 300;
+}
+
+function drawTimeline(now) {
+  const [g, w, h] = surface(el.lanes);
+  const { lanes, top, bottom, strip } = layout(h);
+  const [from, to] = view, scale = (w - GUTTER) / (to - from);
+  // Not further out than a graphics driver is sure to take.
+  const x = (cycle) => Math.max(-20000, Math.min(20000, GUTTER + (cycle - from) * scale));
+  const [low, high] = pitchRange(), rowHeight = (bottom - top) / (high - low + 1);
+  const y = (midi) => bottom - (midi - low + 0.5) * rowHeight;
+  const muted = style['--muted'], grid = style['--grid'], ink = style['--text'];
+
+  // The piano's rows: black keys shaded, a line and a name at every C.
+  for (let key = low; key <= high; key++) {
+    const black = [1, 3, 6, 8, 10].includes(((key % 12) + 12) % 12), yy = y(key);
+    if (black) { g.fillStyle = style['--key']; g.fillRect(GUTTER, yy - rowHeight / 2, w - GUTTER, rowHeight); }
+    g.fillStyle = black ? muted : style['--panel-2'];
+    g.fillRect(GUTTER - 16, yy - rowHeight / 2 + 0.5, 14, Math.max(1, rowHeight - 1));
+    if (key % 12 === 0) {
+      g.fillStyle = grid; g.fillRect(GUTTER, yy + rowHeight / 2, w - GUTTER, 1);
+      g.fillStyle = muted; g.textAlign = 'right'; g.fillText(noteName(key), GUTTER - 20, yy);
+    }
+  }
+  g.textAlign = 'left';
+
+  // Time, and the calls of the player once they are far enough apart to tell.
+  const step = ticks(to - from, w - GUTTER), digits = step < 0.01 ? 3 : step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  for (let t = Math.ceil(seconds(from) / step); t * step * CLOCK < to; t++) {
+    const xx = Math.round(x(t * step * CLOCK));
+    g.fillStyle = grid; g.fillRect(xx, RULER - 6, 1, h);
+    g.fillStyle = muted;
+    const s = t * step;
+    g.fillText(Math.floor(s / 60) + ':' + (s % 60).toFixed(digits).padStart(digits ? digits + 3 : 2, '0'), xx + 3, 9);
+  }
+  if (!frameCount) return;
+  const first = frameAt(from), last = frameAt(to);
+  const perCall = (w - GUTTER) / Math.max(1, last - first);
+
+  g.save();
+  g.beginPath(); g.rect(GUTTER, 0, w - GUTTER, h); g.clip();
+  if (perCall > 12) {
+    g.fillStyle = style['--border'];
+    for (let f = first; f <= last; f++) g.fillRect(Math.round(x(frameCycle(f))), top, 1, h);
+  }
+  const range = selecting || loop;
+  if (range) {
+    g.fillStyle = style['--accent']; g.globalAlpha = 0.14;
+    g.fillRect(x(range[0]), 0, x(range[1]) - x(range[0]), h);
+    g.globalAlpha = 1;
+    g.fillRect(x(range[0]), 0, 2, RULER); g.fillRect(x(range[1]) - 2, 0, 2, RULER);
+  }
+  drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink, muted });
+  // The pitch in the registers: over the notes when zoomed in, alone until they are found.
+  if (!score || perCall > 0.7) drawPitch(g, { x, y, first, last, perCall, top, bottom });
+  drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted });
+
+  const at = x(now);
+  g.fillStyle = ink;
+  g.fillRect(Math.round(at), 0, 1.5, h);
+  g.beginPath(); g.moveTo(at - 5, 0); g.lineTo(at + 6, 0); g.lineTo(at + 0.75, 7); g.fill();
+  g.restore();
+
+  for (const lane of Object.values(lanes)) {
+    g.fillStyle = style['--border']; g.fillRect(0, lane.line, w, 1);
+    const width = g.measureText(lane.title).width;
+    g.fillStyle = style['--panel']; g.globalAlpha = 0.8; g.fillRect(GUTTER, lane.line + 1, width + 10, 13); g.globalAlpha = 1;
+    g.fillStyle = muted; g.fillText(lane.title, GUTTER + 4, lane.line + 8);
+  }
+  g.textAlign = 'right'; g.fillStyle = muted;
+  g.fillText('100%', GUTTER - 4, lanes.pulse.top + 4); g.fillText('0', GUTTER - 4, lanes.pulse.bottom - 4);
+  g.fillText('2047', GUTTER - 4, lanes.cutoff.top + 4); g.fillText('0', GUTTER - 4, lanes.cutoff.bottom - 4);
+  g.fillText('15', GUTTER - 4, lanes.volume.top + 4); g.fillText('0', GUTTER - 4, lanes.volume.bottom - 4);
+  if (strip) g.fillText('no note', GUTTER - 4, bottom + strip / 2);
+  g.textAlign = 'left';
+}
+
+let stripes = {};
+function striped(g, color) {
+  if (!stripes[color]) {
+    const tile = make('canvas', { width: 6, height: 6 }), t = tile.getContext('2d');
+    t.strokeStyle = color; t.lineWidth = 1.6;
+    t.beginPath(); t.moveTo(-1, 7); t.lineTo(7, -1); t.moveTo(-4, 4); t.lineTo(4, -4); t.moveTo(2, 10); t.lineTo(10, 2); t.stroke();
+    stripes[color] = g.createPattern(tile, 'repeat');
+  }
+  return stripes[color];
+}
+
+function drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink }) {
+  hits = [];
+  if (!score) return;
+  const picked = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
+  const height = Math.max(6, rowHeight - 1), labels = [], taken = new Set();
+  g.lineWidth = 1;
+  for (let i = after(score.notes.length, (index) => score.notes[index][START], from - score.longest - 1); i < score.notes.length; i++) {
+    const note = score.notes[i];
+    if (note[END] < from) continue;
+    if (note[START] > to) break;
+    const x0 = x(note[START]), x1 = Math.max(x0 + 2, x(note[END]) - 1);
+    const unnamed = note[ROOT] < 0;
+    // Of notes too short to tell apart, one for each place: there can be hundreds of thousands.
+    if (x1 - x0 < 3 && i !== selected) {
+      const place = Math.round(x0) * 256 + note[ROOT] + 1;
+      if (taken.has(place)) continue;
+      taken.add(place);
+    }
+    const y0 = unnamed ? bottom + 3 : y(note[ROOT]) - height / 2, tall = unnamed ? strip - 5 : height;
+    const color = noteColor(note), silent = muted.has(note[PATCH]) || mutedVoices >> note[VOICE] & 1, faded = silent || (picked >= 0 && note[PATCH] !== picked);
+    g.globalAlpha = silent ? 0.06 : faded ? 0.18 : 0.42;
+    g.fillStyle = noise[i] ? striped(g, color) : color;
+    g.beginPath(); g.roundRect(x0, y0, x1 - x0, tall, Math.min(3, tall / 2)); g.fill();
+    g.globalAlpha = faded ? 0.3 : 1;
+    if (x1 - x0 > 4) { g.strokeStyle = color; g.stroke(); }
+    else { g.fillStyle = color; g.fillRect(x0, y0, x1 - x0, tall); }
+    if (i === selected) {
+      g.strokeStyle = ink; g.lineWidth = 2;
+      g.beginPath(); g.roundRect(x0 - 1.5, y0 - 1.5, x1 - x0 + 3, tall + 3, 4); g.stroke();
+      g.lineWidth = 1;
+    }
+    // Above the box, where the pitch line does not cross it, unless another name is there.
+    if (!unnamed && (x1 - Math.max(x0, GUTTER) > 24 || i === selected)) {
+      const room = x1 - Math.max(x0, GUTTER), text = noteName(note[ROOT]) + (room > 44 || i === selected ? ' ' + note[ROOT] : '');
+      const at = Math.max(x0, GUTTER) + 2, up = i === selected ? 9 : 6, box = [at, y0 - up - 6, at + g.measureText(text).width + 4, y0 - 1];
+      if (!labels.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3])) {
+        labels.push(box);
+        g.globalAlpha = faded ? 0.4 : 1;
+        g.fillStyle = ink;
+        g.fillText(text, at, y0 - up);
+      }
+    }
+    hits.push([x0, y0, x1, y0 + tall, i]);
+  }
+  g.globalAlpha = 1;
+}
+
+function drawPitch(g, { x, y, first, last, perCall, top, bottom }) {
+  const step = Math.max(1, Math.floor(0.5 / perCall));
+  g.save();
+  g.beginPath(); g.rect(GUTTER, top, 1e5, bottom - top); g.clip();
+  g.lineWidth = score ? 1 : 2;
+  g.globalAlpha = score ? 0.75 : 1;
+  for (let v = 0; v < 3; v++) {
+    const base = v * 7;
+    g.strokeStyle = score ? style['--text'] : style['--v' + (v + 1)];
+    g.beginPath();
+    let before = null;
+    for (let f = first; f <= last; f += step) {
+      const control = left(f, base + 4), frequency = leftWord(f, base);
+      // Heard while the envelope is up; until that is known, while the gate is on.
+      const cycle = frameCycle(f), level = envelopeAt(v, cycle + point);
+      const sounds = (control & 0xF0) && !(control & 8) && frequency > 20 && (level < 0 ? control & 1 : level > 6);
+      if (!sounds) { before = null; continue; }
+      const midi = registerMidi(frequency), xx = x(cycle), yy = y(midi);
+      const next = f + step < frameCount ? x(frameCycle(Math.min(f + step, frameCount - 1))) : x(end);
+      // Less than a semitone and a half on is a slide or vibrato; more is a step.
+      if (before !== null && Math.abs(before - midi) < 1.5) g.lineTo(xx, yy); else g.moveTo(xx, yy);
+      g.lineTo(next, yy);
+      before = midi;
+    }
+    g.stroke();
+  }
+  g.restore();
+}
+
+function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
+  const height = (lane) => lane.bottom - lane.top;
+  // A value a call, held until the next: the registers' own shape.
+  const line = (lane, color, value, full) => {
+    const step = Math.max(1, Math.floor(0.5 / perCall));
+    g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
+    let open = false;
+    for (let f = first; f <= last; f += step) {
+      const v = value(f);
+      if (v === null) { open = false; continue; }
+      const yy = lane.bottom - v / full * height(lane), xx = x(frameCycle(f));
+      if (open) g.lineTo(xx, yy); else g.moveTo(xx, yy);
+      g.lineTo(f + step <= last ? x(frameCycle(f + step)) : x(Math.min(to, end)), yy);
+      open = true;
+    }
+    g.stroke();
+  };
+  for (let v = 0; v < 3; v++) {
+    const color = style['--v' + (v + 1)];
+    line(lanes.pulse, color, (f) => left(f, v * 7 + 4) & 0x40 ? leftWord(f, v * 7 + 2) & 0xFFF : null, 4095);
+    const lane = lanes.envelope, step = Math.max(1, Math.floor((to - from) / point / (w - GUTTER) / 2));
+    g.strokeStyle = color; g.beginPath();
+    let open = false;
+    for (let i = Math.max(0, Math.floor(from / point) - 1); i * point <= to; i += step) {
+      const level = envelopeAt(v, i * point);
+      if (level < 0) break;
+      // A point is the level at the end of its 5 ms.
+      const xx = x((i + 1) * point), yy = lane.bottom - level / 255 * height(lane);
+      if (open) g.lineTo(xx, yy); else g.moveTo(xx, yy);
+      open = true;
+    }
+    g.stroke();
+  }
+  line(lanes.cutoff, style['--accent-2'], (f) => (left(f, 23) & 7) && (left(f, 24) & 0x70) ? left(f, 22) << 3 | left(f, 21) & 7 : null, 2047);
+  // The volume: a line, and a bar where the tune plays samples through it.
+  const volume = lanes.volume;
+  line(volume, style['--accent-2'], (f) => left(f, 24) & 15, 15);
+  g.fillStyle = style['--accent'];
+  for (let f = first; f <= last; f += Math.max(1, Math.floor(0.25 / perCall))) {
+    if (left(f, 25) < 8) continue;
+    const high = volume.bottom - left(f, 27) / 15 * height(volume), low = volume.bottom - left(f, 26) / 15 * height(volume);
+    g.fillRect(x(frameCycle(f)), high, Math.max(1, perCall), Math.max(1, low - high));
+  }
+  // Writes: one mark each when there is room, otherwise how many there are.
+  const lane = lanes.writes;
+  const a = writeAfter(from - 1), b = writeAfter(to), room = (w - GUTTER) / Math.max(1, b - a);
+  if (b - a < 1500) {
+    for (let i = a; i < b; i++) {
+      const word = writes[i * 2 + 1], register = word & 255, xx = x(writes[i * 2]);
+      g.fillStyle = register < 21 ? style['--v' + (Math.floor(register / 7) + 1)] : style['--accent-2'];
+      g.fillRect(xx, lane.top + 2, 1.5, height(lane) - 2);
+    }
+    if (room > 4) {
+      // As many as fit, on three lines.
+      const free = [0, 0, 0];
+      for (let i = a; i < b; i++) {
+        const word = writes[i * 2 + 1], xx = x(writes[i * 2]) + 3, row = free.findIndex((until) => until <= xx);
+        if (row < 0) continue;
+        const text = (word & 255).toString(16).toUpperCase().padStart(2, '0') + '=' + (word >> 8).toString(16).toUpperCase().padStart(2, '0');
+        g.fillStyle = style['--text'];
+        g.fillText(text, xx, lane.top + 8 + row * 13);
+        free[row] = xx + g.measureText(text).width + 6;
+      }
+    }
+  } else {
+    const width = 3, counts = new Float32Array(Math.ceil((w - GUTTER) / width) + 1);
+    let most = 1;
+    for (let i = a, skip = Math.max(1, Math.floor((b - a) / 60000)); i < b; i += skip) {
+      const column = Math.max(0, Math.floor((x(writes[i * 2]) - GUTTER) / width));
+      most = Math.max(most, ++counts[column]);
+    }
+    g.fillStyle = muted;
+    counts.forEach((count, column) => { const tall = count / most * height(lane); g.fillRect(GUTTER + column * width, lane.bottom - tall, width - 1, tall); });
+  }
+}
+
+// The whole recording: the output's peaks, and what the timeline shows of it.
+let overviewImage = null;
+const overviewLength = () => complete ? Math.max(end, CLOCK / 10) : Number(el.length.value) * CLOCK;
+function drawOverview(now) {
+  const [g, w, h] = surface(el.overview);
+  const total = overviewLength(), x = (cycle) => cycle / total * w;
+  const chip = mos8580, waveBottom = h - 6, middle = waveBottom / 2;
+  if (overviewDirty || !overviewImage || overviewImage.width !== el.overview.width || overviewImage.height !== el.overview.height) {
+    overviewDirty = false;
+    overviewImage ??= make('canvas');
+    overviewImage.width = el.overview.width; overviewImage.height = el.overview.height;
+    const o = overviewImage.getContext('2d');
+    o.scale(devicePixelRatio, devicePixelRatio);
+    const list = points[chip], count = pointCount[chip];
+    let peak = 24;
+    for (let i = 0; i < count; i++) peak = Math.max(peak, Math.abs(list[i * POINT_BYTES + 3] << 24 >> 24), Math.abs(list[i * POINT_BYTES + 4] << 24 >> 24));
+    o.fillStyle = style['--accent'];
+    for (let column = 0; column < w; column++) {
+      let low = 127, high = -127;
+      const a = Math.floor(column / w * total / point), b = Math.max(a + 1, Math.floor((column + 1) / w * total / point));
+      for (let i = a; i < b && i < count; i++) { low = Math.min(low, list[i * POINT_BYTES + 3] << 24 >> 24); high = Math.max(high, list[i * POINT_BYTES + 4] << 24 >> 24); }
+      if (high >= low) o.fillRect(column, middle - high / peak * middle, 1, Math.max(1, (high - low) / peak * middle));
+    }
+    // How far the recording and the exact jumps have come.
+    o.fillStyle = style['--grid']; o.fillRect(0, h - 4, w, 4);
+    o.fillStyle = style['--border']; o.fillRect(0, h - 4, x(end), 4);
+    o.fillStyle = style['--accent-2']; o.fillRect(0, h - 4, x(Math.min(end, ready[chip] + (complete ? 2 * point : 0))), 4);
+  }
+  g.drawImage(overviewImage, 0, 0, w, h);
+  if (loop) { g.fillStyle = style['--accent-2']; g.globalAlpha = 0.25; g.fillRect(x(loop[0]), 0, x(loop[1] - loop[0]), waveBottom); g.globalAlpha = 1; }
+  g.strokeStyle = style['--text']; g.lineWidth = 1.5;
+  g.fillStyle = style['--text']; g.globalAlpha = 0.1; g.fillRect(x(view[0]), 0, x(view[1] - view[0]), waveBottom); g.globalAlpha = 1;
+  g.strokeRect(x(view[0]) + 0.75, 0.75, Math.max(3, x(view[1] - view[0]) - 1.5), waveBottom - 1.5);
+  g.fillStyle = style['--text']; g.fillRect(x(now), 0, 1.5, waveBottom);
+}
+
+// ---- the view ----
+
+const MIN_VIEW = CLOCK / 500;
+function setView(from, to) {
+  const total = overviewLength(), length = Math.max(MIN_VIEW, Math.min(to - from, total));
+  from = Math.max(0, Math.min(from, total - length));
+  view = [from, from + length];
+  dirty = true;
+}
+function zoom(factor, around) {
+  const at = around ?? (position() >= view[0] && position() <= view[1] ? position() : (view[0] + view[1]) / 2);
+  setView(at - (at - view[0]) * factor, at + (view[1] - at) * factor);
+}
+function reveal(cycle) {
+  const length = view[1] - view[0];
+  if (cycle < view[0] || cycle > view[1]) setView(cycle - length * 0.3, cycle + length * 0.7);
+}
+function setFollow(on) {
+  if (following !== on) { following = on; updateButtons(); }
+}
+
+// Drawing gets a third of the time at most, so a recording that takes long to draw is
+// drawn less often and the page still answers.
+let restUntil = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  if (el.bench.hidden || (!playing && !dirty)) return;
+  const began = performance.now();
+  if (began < restUntil) return;
+  draw();
+  const took = performance.now() - began;
+  restUntil = took > 10 ? began + took * 3 : 0;
+}
+
+function draw() {
+  const now = position();
+  if (playing && following) {
+    const length = view[1] - view[0], edge = view[0] + length * 0.6;
+    if (now > edge) setView(now - length * 0.6, now + length * 0.4);
+    else if (now < view[0]) setView(now - length * 0.1, now + length * 0.9);
+  }
+  dirty = false;
+  el.time.textContent = clock(now);
+  drawTimeline(now);
+  drawOverview(now);
+  drawInstruments(now);
+  drawRegisters(now);
+  if (inView.has(curve)) drawCurve(registersAt(now).registers);
+  drawScopes(now);
+}
+requestAnimationFrame(frame);
+new ResizeObserver(() => { overviewDirty = dirty = true; }).observe(el.lanes);
+
+// ---- pointer and keys ----
+
+const cycleAt = (event) => {
+  const box = el.lanes.getBoundingClientRect();
+  return view[0] + (event.clientX - box.left - GUTTER) / (box.width - GUTTER) * (view[1] - view[0]);
+};
+const place = (event) => { const box = el.lanes.getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
+function noteUnder(event) {
+  const [px, py] = place(event), slack = event.pointerType === 'touch' ? 8 : 3;
+  let best = -1, nearest = Infinity;
+  for (const [x0, y0, x1, y1, index] of hits) {
+    const dx = Math.max(x0 - px, 0, px - x1), dy = Math.max(y0 - py, 0, py - y1);
+    if (dx <= slack && dy <= slack && dx + dy < nearest) { nearest = dx + dy; best = index; }
+  }
+  return best;
+}
+
+function select(index, go) {
+  selected = index;
+  instrument = -1;
+  if (go) { setFollow(playing); jump(score.notes[index][START]); }
+  showInstruments();
+  showNote();
+  updateButtons();
+  dirty = true;
+}
+function stepNote(direction) {
+  if (!score || !score.notes.length) return;
+  const same = instrument >= 0 ? instrument : -1;
+  const fits = (note) => same < 0 || note[PATCH] === same;
+  let index = selected;
+  if (index < 0) {
+    index = after(score.notes.length, (i) => score.notes[i][START], position());
+    if (direction > 0) index--;
+  }
+  do index += direction; while (score.notes[index] && !fits(score.notes[index]));
+  if (!score.notes[index]) return;
+  const keep = instrument;
+  select(index, true);
+  instrument = keep;
+}
+
+const pointers = new Map();
+let drag = null;
+let clicked = -1;             // the note under the last click, for a double click
+el.lanes.addEventListener('pointerdown', (event) => {
+  if (!end || event.button) return;
+  el.lanes.setPointerCapture(event.pointerId);
+  pointers.set(event.pointerId, event.clientX);
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    drag = { pinch: Math.max(20, Math.abs(a - b)), view: [...view] };
+    selecting = null;
+    return;
+  }
+  const [, py] = place(event);
+  drag = { x: event.clientX, view: [...view], ruler: py < RULER, from: cycleAt(event), moved: false };
+});
+el.lanes.addEventListener('pointermove', (event) => {
+  if (pointers.has(event.pointerId)) pointers.set(event.pointerId, event.clientX);
+  if (!drag) return hover(event);
+  el.tip.hidden = true;
+  const width = el.lanes.clientWidth - GUTTER;
+  if (drag.pinch) {
+    if (pointers.size < 2) return;
+    const [a, b] = [...pointers.values()], box = el.lanes.getBoundingClientRect();
+    const factor = drag.pinch / Math.max(20, Math.abs(a - b)), share = ((a + b) / 2 - box.left - GUTTER) / width;
+    const length = drag.view[1] - drag.view[0], at = drag.view[0] + share * length;
+    setView(at - share * length * factor, at + (1 - share) * length * factor);
+    return;
+  }
+  if (!drag.moved && Math.abs(event.clientX - drag.x) < 5) return;
+  drag.moved = true;
+  if (drag.ruler) {
+    const to = Math.max(0, Math.min(cycleAt(event), end));
+    selecting = [Math.min(drag.from, to), Math.max(drag.from, to)];
+    dirty = true;
+  } else {
+    setFollow(false);
+    const by = (drag.x - event.clientX) / width * (drag.view[1] - drag.view[0]);
+    setView(drag.view[0] + by, drag.view[1] + by);
+  }
+});
+function release(event) {
+  pointers.delete(event.pointerId);
+  const it = drag;
+  if (!it || (it.pinch && pointers.size)) return;
+  drag = null;
+  if (selecting) { const range = selecting; selecting = null; setLoop(range); }
+  else if (event.type === 'pointerup' && !it.pinch && !it.moved) {
+    const index = clicked = it.ruler ? -1 : noteUnder(event);
+    // A note is looked at without moving away from what is heard.
+    if (index >= 0) select(index); else jump(cycleAt(event), true);
+  }
+  dirty = true;
+}
+el.lanes.addEventListener('pointerup', release);
+el.lanes.addEventListener('pointercancel', release);
+el.lanes.addEventListener('dblclick', () => { if (score && score.notes[clicked]) jump(score.notes[clicked][START]); });
+el.lanes.addEventListener('pointerleave', () => { el.tip.hidden = true; });
+
+function hover(event) {
+  if (event.pointerType === 'touch' || !end) return;
+  const [px, py] = place(event), cycle = cycleAt(event), index = noteUnder(event);
+  let text = '';
+  if (px > GUTTER && cycle <= end && py > RULER) {
+    const { lanes, bottom, strip } = layout(el.lanes.clientHeight);
+    if (index >= 0) {
+      const note = score.notes[index], patch = score.patches[note[PATCH]];
+      text = (note[ROOT] < 0 ? 'No MIDI note' : noteName(note[ROOT]) + ', MIDI ' + note[ROOT] + (note[CENTS] ? ', ' + signed(note[CENTS]) + ' cents' : '')) + (noise[index] ? ' (noise)' : '') + '\n' + (patch ? patch.name : 'no instrument') + ', voice ' + (note[VOICE] + 1) + '\n' + milliseconds(note[END] - note[START]);
+    } else if (py > bottom + strip) {
+      const lane = Object.values(lanes).find((it) => py >= it.line && py < it.line + it.height);
+      const { registers } = registersAt(cycle), voices = (words) => [0, 1, 2].map((v) => 'voice ' + (v + 1) + ': ' + words(v)).join('\n');
+      if (lane?.key === 'envelope') text = voices((v) => { const level = envelopeAt(v, cycle); return level < 0 ? 'not known yet' : level + ' of 255'; });
+      else if (lane?.key === 'pulse') text = voices((v) => registers[v * 7 + 4] & 0x40 ? ((registers[v * 7 + 2] | (registers[v * 7 + 3] & 15) << 8) / 40.95).toFixed(1) + ' %' : 'no pulse');
+      else if (lane?.key === 'cutoff') text = 'cutoff ' + (registers[22] << 3 | registers[21] & 7) + ' of 2047\nresonance ' + (registers[23] >> 4) + '\n' + modeText(registers[24]);
+      else if (lane?.key === 'volume') text = 'volume ' + (registers[24] & 15) + ' of 15';
+      else if (lane?.key === 'writes') {
+        const near = writeAfter(cycle), reach = 5 * (view[1] - view[0]) / (el.lanes.clientWidth - GUTTER);
+        const i = [near - 1, near].filter((k) => k >= 0 && k < writeCount).sort((a, b) => Math.abs(writes[a * 2] - cycle) - Math.abs(writes[b * 2] - cycle))[0];
+        if (i !== undefined && Math.abs(writes[i * 2] - cycle) < reach) {
+          const register = writes[i * 2 + 1] & 255, value = writes[i * 2 + 1] >> 8;
+          text = hex(0xD400 + register, 4) + ' = ' + hex(value) + (register < 21 ? ', voice ' + (Math.floor(register / 7) + 1) : '') + '\n' + meaning(register, value) + '\ncycle ' + writes[i * 2].toLocaleString('en');
+        }
+      }
+    }
+  }
+  el.lanes.style.cursor = index >= 0 ? 'pointer' : '';
+  el.tip.hidden = !text;
+  if (!text) return;
+  el.tip.textContent = text;
+  const card = el.tip.parentNode.getBoundingClientRect(), width = el.tip.offsetWidth;
+  el.tip.style.left = Math.min(event.clientX - card.left + 14, card.width - width - 8) + 'px';
+  el.tip.style.top = event.clientY - card.top + 16 + 'px';
+}
+
+el.lanes.addEventListener('wheel', (event) => {
+  if (!end) return;
+  if (event.ctrlKey || event.metaKey) {
+    event.preventDefault();
+    zoom(Math.exp(Math.max(-60, Math.min(60, event.deltaY)) * 0.006), cycleAt(event));
+  } else if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+    event.preventDefault();
+    setFollow(false);
+    const by = (event.deltaX || event.deltaY) / (el.lanes.clientWidth - GUTTER) * (view[1] - view[0]);
+    setView(view[0] + by, view[1] + by);
+  }
+}, { passive: false });
+
+let overviewDrag = false;
+const overviewTo = (event) => {
+  const box = el.overview.getBoundingClientRect(), at = (event.clientX - box.left) / box.width * overviewLength(), length = view[1] - view[0];
+  setFollow(false);
+  setView(at - length / 2, at + length / 2);
+};
+el.overview.addEventListener('pointerdown', (event) => { if (end && !event.button) { overviewDrag = true; el.overview.setPointerCapture(event.pointerId); overviewTo(event); } });
+el.overview.addEventListener('pointermove', (event) => { if (overviewDrag) overviewTo(event); });
+for (const type of ['pointerup', 'pointercancel']) el.overview.addEventListener(type, () => { overviewDrag = false; });
+
+const toggle = () => playing ? pause() : play();
+const toggleLoop = () => setLoop(loop ? null : [Math.max(0, view[0]), Math.min(view[1], end)]);
+// One call of the player back or on: where its last write has been made.
+function stepCall(direction) {
+  const index = Math.max(0, Math.min(frameAt(cursor) + direction, frameCount - 1));
+  jump(index + 1 < frameCount ? frameCycle(index + 1) - 1 : end);
+}
+
+document.addEventListener('keydown', (event) => {
+  if (!end || event.ctrlKey || event.metaKey || event.altKey) return;
+  const tag = event.target.tagName;
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
+  if (event.code === 'Space' && tag !== 'BUTTON' && tag !== 'A') toggle();
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const direction = event.key === 'ArrowLeft' ? -1 : 1;
+    if (playing || event.shiftKey) jump(position() + direction * CLOCK * (event.shiftKey ? 5 : 1)); else stepCall(direction);
+  } else if (event.key === '+' || event.key === '=') zoom(0.6);
+  else if (event.key === '-') zoom(1 / 0.6);
+  else if (event.key === '0') setView(0, overviewLength());
+  else if (event.key === 'Home' && event.target === el.lanes) jump(0);
+  else if (event.key === 'n' || event.key === 'b') stepNote(event.key === 'n' ? 1 : -1);
+  else if (event.key === 'l') toggleLoop();
+  else if (event.key === 'm' && score) {
+    const index = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
+    if (index >= 0) muteInstrument(index);
+  }
+  else return;
+  event.preventDefault();
+});
+
+el.play.addEventListener('click', toggle);
+el.loop.addEventListener('click', toggleLoop);
+el.chip0.addEventListener('click', () => { chipChosen = true; setChip(0); });
+el.chip1.addEventListener('click', () => { chipChosen = true; setChip(1); });
+el.take0.addEventListener('click', () => setTake(0));
+el.take1.addEventListener('click', () => setTake(1));
+el.byInstrument.addEventListener('click', () => { byVoice = false; updateButtons(); dirty = true; });
+el.byVoice.addEventListener('click', () => { byVoice = true; updateButtons(); dirty = true; });
+el.zoomIn.addEventListener('click', () => zoom(0.6));
+el.zoomOut.addEventListener('click', () => zoom(1 / 0.6));
+el.zoomAll.addEventListener('click', () => { setFollow(false); setView(0, overviewLength()); });
+el.follow.addEventListener('click', () => { setFollow(!following); if (following) reveal(position()); });
+el.volume.addEventListener('input', () => { if (gain) gain.gain.value = el.volume.value / 100; });
+el.noteBack.addEventListener('click', () => stepNote(-1));
+el.noteOn.addEventListener('click', () => stepNote(1));
+el.noteLoop.addEventListener('click', () => {
+  const note = score.notes[selected];
+  // A loop is at least a tenth of a second.
+  setLoop([note[START], Math.max(note[END], note[START] + CLOCK / 9)]);
+});
+
+// ---- export ----
+
+// By the panel's wasm (lab-worker.js), fetched when it is first wanted. Its worker is not
+// one of the recording's: it goes on if another tune is opened, with the tune it was given.
+let panelModule = null;
+let exporting = false;
+const exportSay = (text) => { el.exportStatus.textContent = text; };
+
+async function runExport() {
+  if (!tune || !about || exporting) return;
+  exporting = true;
+  updateButtons();
+  const { bytes, name } = tune, which = song, length = Number(el.length.value);
+  const extras = el.withSound.checked * 1 | el.withReaper.checked * 2 | el.withSamples.checked * 4 | el.withAbleton.checked * 8;
+  exportSay('Exporting');
+  let it = null;
+  try {
+    if (!panelModule) {
+      const answer = await fetch('undead_sid.wasm?v=' + VERSION);
+      if (!answer.ok) throw new Error('undead_sid.wasm: ' + answer.status);
+      panelModule = await WebAssembly.compile(await answer.arrayBuffer());
+    }
+    const made = await new Promise((resolve, reject) => {
+      it = new Worker('lab-worker.js?v=' + VERSION);
+      it.onerror = (e) => reject(new Error(e.message || 'a worker could not start'));
+      it.onmessage = ({ data: m }) => {
+        if (m.type === 'progress') exportSay(m.progress < 1 ? 'Exporting: ' + Math.round(m.progress * 100) + ' %' : 'Exporting: packing');
+        else if (m.type === 'archive') resolve(m);
+        else if (m.type === 'failed') reject(new Error(m.text));
+      };
+      it.postMessage({ module: panelModule, job: 'export', tune: bytes, song: which, seconds: length, extras });
+    });
+    const base = name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'tune';
+    const link = make('a', { href: URL.createObjectURL(new Blob([made.archive], { type: 'application/zip' })), download: base + (which ? '-' + (which + 1) : '') + '-undeadsid.zip' });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    exportSay(made.summary + ': ' + link.download);
+  } catch (err) {
+    exportSay('Not exported: ' + err.message);
+  } finally {
+    if (it) it.terminate();
+    exporting = false;
+    updateButtons();
+  }
+}
+el.exportRun.addEventListener('click', runExport);
+el.exportOpen.addEventListener('click', () => {
+  el.exportBar.hidden = !el.exportBar.hidden;
+  el.exportOpen.setAttribute('aria-expanded', String(!el.exportBar.hidden));
+});
+
+// ---- files ----
+
+// The tune outlives a reload: it is kept in this tab's session storage, which the browser
+// empties when the tab closes. The front page keeps its tune under the same key in the
+// same form (player.js), so the two pages hand it to each other. LAB_KEY holds which song
+// and length were open, and of which tune.
+const STORE_KEY = 'undead-sid.tune', LAB_KEY = 'undead-sid.lab';
+function remember(kept) {
+  try {
+    if (!kept) { sessionStorage.removeItem(STORE_KEY); sessionStorage.removeItem(LAB_KEY); return; }
+    let binary = '';
+    for (let i = 0; i < kept.bytes.length; i += 0x8000) binary += String.fromCharCode(...kept.bytes.subarray(i, i + 0x8000));
+    sessionStorage.setItem(STORE_KEY, JSON.stringify({ name: kept.name, data: btoa(binary) }));
+    sessionStorage.setItem(LAB_KEY, JSON.stringify({ name: kept.name, size: kept.bytes.length, song, length: el.length.value }));
+  } catch (err) {
+    // No storage, or no room in it: the tune is simply not there after a reload.
+    try { sessionStorage.removeItem(STORE_KEY); } catch (err2) { /* no storage at all */ }
+  }
+}
+
+// The tune is taken out of the storage while it is opened and put back when that has gone
+// well (onTrace) or the page is left alive. One that stops the browser is not opened again.
+addEventListener('pagehide', () => { if (tune && about) remember(tune); });
+
+function recall() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null');
+    sessionStorage.removeItem(STORE_KEY);
+    if (!kept || typeof kept.name !== 'string' || typeof kept.data !== 'string') return;
+    const bytes = Uint8Array.from(atob(kept.data), (c) => c.charCodeAt(0));
+    const was = JSON.parse(sessionStorage.getItem(LAB_KEY) || 'null');
+    let wanted;
+    if (was && was.name === kept.name && was.size === bytes.length) {
+      if ([...el.length.options].some((option) => option.value === was.length)) el.length.value = was.length;
+      if (Number.isInteger(was.song) && was.song >= 0) wanted = was.song;
+    }
+    open(bytes, kept.name, wanted);
+  } catch (err) { /* nothing kept, or not readable: start as a fresh page */ }
+}
+
+function forget() {
+  opening++;
+  pause();
+  clearRecording();
+  remember(null);
+  tune = null;
+  cursor = 0; loop = null; selected = -1; instrument = -1;
+  el.bench.hidden = true;
+  el.empty.hidden = false;
+  el.exportBar.hidden = true;
+  el.exportOpen.setAttribute('aria-expanded', 'false');
+  el.songs.hidden = true;
+  el.title.textContent = 'No tune open';
+  el.by.textContent = 'Files stay in your browser.';
+  el.time.textContent = clock(0);
+  say('');
+  updateButtons();
+}
+el.forget.addEventListener('click', forget);
+
+async function openFile(file) {
+  if (!file) return;
+  if (file.size > 131072) return say('That file is too large to be a .sid tune.', true);
+  open(new Uint8Array(await file.arrayBuffer()), file.name);
+}
+async function openDemo(name) {
+  try {
+    const answer = await fetch('demo/' + name + '?v=' + VERSION);
+    if (!answer.ok) throw new Error(answer.status);
+    open(new Uint8Array(await answer.arrayBuffer()), name);
+  } catch (err) { say(name + ' could not be fetched: ' + err.message, true); }
+}
+el.open.addEventListener('click', () => el.file.click());
+el.file.addEventListener('change', () => { openFile(el.file.files[0]); el.file.value = ''; });
+for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => { button.blur(); openDemo(button.dataset.demo); });
+el.songBack.addEventListener('click', () => open(tune.bytes, tune.name, song - 1));
+el.songOn.addEventListener('click', () => open(tune.bytes, tune.name, song + 1));
+el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.name, song); });
+for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); el.lab.classList.add('drag'); });
+for (const type of ['dragleave', 'drop']) document.addEventListener(type, (event) => { event.preventDefault(); if (type === 'drop' || !event.relatedTarget) el.lab.classList.remove('drag'); });
+document.addEventListener('drop', (event) => openFile(event.dataTransfer.files[0]));
+
+recall();

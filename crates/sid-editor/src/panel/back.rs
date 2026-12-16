@@ -45,6 +45,12 @@ const RING: u8 = 0x04;
 const TEST: u8 = 0x08;
 const TRIANGLE: u8 = 0x10;
 
+/// Which build this is: the version, and the commits it was made from where build.rs knows
+/// them. A build between two releases has the version of the last one, so the commit is
+/// what tells them apart.
+const BUILD: &str = concat!("SYNTH ", env!("CARGO_PKG_VERSION"), " ", env!("UNDEADSID_COMMIT"));
+const CHIP_BUILD: &str = env!("UNDEADSID_CHIP_COMMIT");
+
 /// What the back shows besides the parameters.
 pub struct Inside<'a> {
     /// Which chip, from 0, and how many play.
@@ -62,6 +68,8 @@ pub struct Inside<'a> {
     pub flow: u32,
     /// The chip chooser under the pointer.
     pub over: Option<usize>,
+    /// What the web page says its build is; empty elsewhere, where the crate knows.
+    pub page: &'a str,
 }
 
 /// One voice as its registers have it.
@@ -255,7 +263,7 @@ impl Panel {
             canvas.text(x + 5, cy + 4, ["1", "2", "3", "4"][index], ink);
         }
 
-        // The package: pins, and the name at its foot.
+        // The package: pins, and at its foot the name between the builds.
         let [bx, by, bw, bh] = BODY;
         for pin in 0..14 {
             let x = bx + 14 + pin * 32;
@@ -266,6 +274,12 @@ impl Panel {
         canvas.frame_rect(bx, by, bw, bh, BORDER);
         let name = format!("UNDEAD SID {}", inside.model);
         canvas.text(W / 2 - text_width(&name) / 2, by + bh - 15, &name, DISABLED_INK);
+        let build = if inside.page.is_empty() { BUILD.trim_end().to_string() } else { format!("SYNTH {} WEB", inside.page) };
+        canvas.text(bx + 8, by + bh - 15, &build, DISABLED_INK);
+        if !CHIP_BUILD.is_empty() {
+            let chip = format!("CHIP {CHIP_BUILD}");
+            canvas.text(bx + bw - 8 - text_width(&chip), by + bh - 15, &chip, DISABLED_INK);
+        }
 
         let registers = &inside.chip.registers;
         let voices: [Voice; 3] = std::array::from_fn(|voice| Voice::of(inside.chip, voice));
