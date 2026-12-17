@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.2s';
+const VERSION = '2026.12.2t';
 const CLOCK = 985248;
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -392,7 +392,7 @@ function findNoise() {
 
 // ---- sound ----
 
-let context = null, node = null, gain = null, starting = null;
+let context = null, node = null, gain = null, analyser = null, starting = null;
 let playing = false;
 let heard = { cycle: 0, time: 0 };
 let cursor = 0;
@@ -406,7 +406,8 @@ function audio() {
     const made = new AudioWorkletNode(context, 'sid-lab', { numberOfInputs: 0, outputChannelCount: [2] });
     gain = context.createGain();
     gain.gain.value = el.volume.value / 100;
-    made.connect(gain).connect(context.destination);
+    analyser = context.createAnalyser();   // before the volume slider; passes the sound on as it is
+    made.connect(analyser).connect(gain).connect(context.destination);
     await new Promise((resolve, reject) => {
       made.port.onmessage = (e) => e.data.type === 'ready' ? resolve() : reject(new Error(e.data.text));
       made.port.postMessage({ type: 'wasm', bytes: moduleBytes });
@@ -837,7 +838,6 @@ function showNote() {
 const rows = [];
 let envelopeBars = [];
 const scopes = [];        // the voices' canvases, then the filter's
-let loudest = 0;          // half the swing of the whole sound in 5 ms, where the recording is loud
 let curve = null;
 function buildRegisters() {
   // 'shown' is the part of the value the row is about, as hex.
@@ -926,7 +926,7 @@ function drawRegisters(cycle) {
 const SCOPE_STEP = 16;                       // cycles from one point to the next
 const SCOPE_POINTS = Math.round(CLOCK * 0.025 / SCOPE_STEP);
 const SCOPE_SLACK = Math.round(CLOCK * 0.012 / SCOPE_STEP);   // to find where a wave starts
-const TRACES = 5;                            // the voices, the filter's output, the whole sound
+const TRACES = 4;
 
 // A saved state by its number, from the pieces the worker sent.
 function stateAt(chip, index) {
@@ -966,14 +966,12 @@ watch.observe(el.mix);
 
 let scopesDrawn = 0;
 function drawScopes(now) {
-  if (!inView.has(el.waveforms) && !inView.has(el.mix)) return;
-  // Thirty times a second is enough for the eye, and twenty for the small one alone: this
-  // runs the chip for a tenth of a second.
-  if (playing && performance.now() - scopesDrawn < (inView.has(el.waveforms) ? 30 : 48)) return;
+  if (!inView.has(el.waveforms)) return;
+  // Thirty times a second is enough for the eye, and this runs the chip for a tenth of one.
+  if (playing && performance.now() - scopesDrawn < 30) return;
   scopesDrawn = performance.now();
   const levels = scopeLevels(now), silent = mutedAt(now);
-  if (inView.has(el.mix)) drawMix(levels);
-  if (inView.has(el.waveforms)) scopes.forEach((canvas, trace) => {
+  scopes.forEach((canvas, trace) => {
     const [g, w, h] = surface(canvas);
     g.fillStyle = style['--border'];
     g.fillRect(0, Math.round(h / 2), w, 1);
@@ -999,29 +997,33 @@ function drawScopes(now) {
   });
 }
 
-// The whole sound, beside the time. On one scale for the recording, so quiet looks quiet,
-// and around its own middle: the volume register moves the level it rests on.
-function drawMix(levels) {
+// The whole sound, beside the time: what the worklet has just played, read back from the
+// audio graph. Running the chip for it here too took a tenth of the page's time.
+const MIX_SECONDS = 0.025;
+let mixDrawn = 0, mixPeak = 0, mixFlat = false, samples = null;
+function drawMix() {
+  if (!inView.has(el.mix) || (!playing && mixFlat)) return;
+  if (playing && performance.now() - mixDrawn < 30) return;
+  mixDrawn = performance.now();
   const [g, w, h] = surface(el.mix);
   g.fillStyle = style['--border'];
   g.fillRect(0, Math.round(h / 2), w, 1);
-  if (!levels) return;
-  const level = (point) => levels[point * TRACES + TRACES - 1];
-  let first = 0, low = Infinity, high = -Infinity, sum = 0;
-  for (let i = 0; i < SCOPE_POINTS + SCOPE_SLACK; i++) sum += level(i);
-  const middle = sum / (SCOPE_POINTS + SCOPE_SLACK);
-  if (playing) {
-    // From the rise after the lowest point, so that it stands as still as three voices let it.
-    let lowest = 0;
-    for (let i = 1; i < SCOPE_SLACK; i++) if (level(i) < level(lowest)) lowest = i;
-    for (let i = lowest + 1; i < SCOPE_SLACK; i++) if (level(i) >= middle) { first = i; break; }
-  }
-  for (let i = 0; i < SCOPE_POINTS; i++) { low = Math.min(low, level(first + i)); high = Math.max(high, level(first + i)); }
-  const most = Math.max(loudest, high - middle, middle - low, 0.01);
+  mixFlat = !playing;
+  if (!playing || !analyser) return;
+  samples ??= new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(samples);
+  const count = Math.min(samples.length - 1, Math.round(context.sampleRate * MIX_SECONDS)), slack = samples.length - count;
+  // From the rise after the lowest point, so that it stands as still as three voices let it.
+  let lowest = 0, first = 0, peak = 0;
+  for (let i = 1; i < slack; i++) if (samples[i] < samples[lowest]) lowest = i;
+  for (let i = lowest + 1; i < slack; i++) if (samples[i] >= 0) { first = i; break; }
+  for (let i = 0; i < count; i++) peak = Math.max(peak, Math.abs(samples[first + i]));
+  // The scale follows the loud parts and lets go slowly, so quiet looks quiet.
+  mixPeak = Math.max(peak, mixPeak * 0.995, 0.01);
   g.strokeStyle = style['--accent-2'];
   g.lineWidth = 1.5;
   g.beginPath();
-  for (let i = 0; i < SCOPE_POINTS; i++) g.lineTo(i / (SCOPE_POINTS - 1) * w, h / 2 - (level(first + i) - middle) / most * (h / 2 - 3));
+  for (let i = 0; i < count; i += 2) g.lineTo(i / (count - 1) * w, h / 2 - samples[first + i] / mixPeak * (h / 2 - 3));
   g.stroke();
 }
 
@@ -1085,7 +1087,7 @@ function readStyle() {
   style = new Proxy({}, { get: (known, name) => known[name] ??= css.getPropertyValue(name).trim() });
 }
 readStyle();
-matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { readStyle(); overviewDirty = dirty = true; });
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { readStyle(); mixFlat = false; overviewDirty = dirty = true; });
 
 // The canvas in CSS pixels, at the screen's resolution.
 function surface(canvas) {
@@ -1386,13 +1388,7 @@ function drawOverview(now) {
     o.scale(devicePixelRatio, devicePixelRatio);
     const list = points[chip], count = pointCount[chip];
     let peak = 24;
-    const swings = new Uint32Array(256);
     for (let i = 0; i < count; i++) peak = Math.max(peak, Math.abs(list[i * POINT_BYTES + 3] << 24 >> 24), Math.abs(list[i * POINT_BYTES + 4] << 24 >> 24));
-    for (let i = 0; i < count; i++) swings[(list[i * POINT_BYTES + 4] << 24 >> 24) - (list[i * POINT_BYTES + 3] << 24 >> 24) & 255]++;
-    // All but the widest tenth: a jump of the volume register swings wider than any music.
-    let swing = 255;
-    for (let over = 0; swing > 0 && (over += swings[swing]) <= count / 10;) swing--;
-    loudest = swing / 2 / 127;
     o.fillStyle = style['--accent'];
     for (let column = 0; column < w; column++) {
       let low = 127, high = -127;
@@ -1462,9 +1458,10 @@ function draw() {
   drawRegisters(now);
   if (inView.has(curve)) drawCurve(registersAt(now).registers);
   drawScopes(now);
+  drawMix();
 }
 requestAnimationFrame(frame);
-new ResizeObserver(() => { overviewDirty = dirty = true; }).observe(el.lanes);
+new ResizeObserver(() => { mixFlat = false; overviewDirty = dirty = true; }).observe(el.lanes);
 
 // ---- pointer and keys ----
 

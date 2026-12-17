@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.2s">
-<link rel="stylesheet" href="lab.css?v=2026.12.2s">
+<link rel="stylesheet" href="style.css?v=2026.12.2t">
+<link rel="stylesheet" href="lab.css?v=2026.12.2t">
 </head>
 <body class="lab">
 
@@ -95,7 +95,7 @@
   <div class="bar" id="transport">
     <button type="button" class="primary only" id="play" disabled aria-label="Play" title="Play. Key: Space"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
     <span class="mono time" id="time">0:00.00</span>
-    <canvas id="mix" hidden role="img" aria-label="Waveform of the whole sound at the position" title="25 ms of the whole sound, after the filter and the volume. Muted voices are left out."></canvas>
+    <canvas id="mix" hidden role="img" aria-label="Waveform of the whole sound while it plays" title="25 ms of the sound, while it plays"></canvas>
     <button type="button" id="loop" class="only" aria-pressed="false" disabled aria-label="Loop" title="Loop: repeats what is selected on the ruler, or what the timeline shows if nothing is. Key: L"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
     <span class="group segmented" role="group" aria-label="Chip">
       <button type="button" id="chip0" aria-pressed="true">6581</button><button type="button" id="chip1" aria-pressed="false">8580</button>
@@ -181,6 +181,6 @@
 
 <footer><div class="wide">SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.2s" type="module"></script>
+<script src="lab.js?v=2026.12.2t" type="module"></script>
 </body>
 </html>

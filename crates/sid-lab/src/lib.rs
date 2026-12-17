@@ -321,9 +321,8 @@ fn scope_parts() -> &'static mut scope::Scope {
 }
 
 /// The input holds a saved state of `state` bytes, then `count` writes of eight bytes from
-/// its cycle on. Gives `points` points from cycle `from`, `step` cycles apart, of five levels
-/// each: the voices, the filter's output and the whole sound ([scope::Scope::levels]). Null if
-/// it is no state.
+/// its cycle on. Gives `points` points from cycle `from`, `step` cycles apart, of four levels
+/// each: the voices, then the filter's output ([scope::Scope::levels]). Null if it is no state.
 #[no_mangle]
 pub extern "C" fn scope_run(state: u32, count: u32, from: f64, step: u32, points: u32, muted: u32) -> *const f32 {
     let all = input(state.saturating_add(count.saturating_mul(8)));
