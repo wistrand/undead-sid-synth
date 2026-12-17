@@ -1,6 +1,6 @@
 // The lab page's background work, one job per worker: 'trace' records the tune's register
-// writes, 'notes' runs the analyzer, 'states' saves the chip's state along the recording:
-// crates/sid-lab/src/lib.rs. 'export' packs the tune for a DAW with the panel's own wasm
+// writes, 'notes' runs the analyzer, 'states' saves the chip's state along the recording,
+// 'scope' runs the chip for the waveforms: crates/sid-lab/src/lib.rs. 'export' packs the tune for a DAW with the panel's own wasm
 // (export_* in crates/sid-web/src/lib.rs), so both pages make the same archive.
 let x = null;
 
@@ -54,6 +54,14 @@ function states(m) {
   postMessage({ type: 'states', mos8580, blobs, points }, [blobs.buffer, points.buffer]);
 }
 
+// A few milliseconds of the voices and the filter, from a saved state and the writes since.
+function scope(m) {
+  put(m.input);
+  const at = x.scope_run(m.state, (m.input.length - m.state) / 8, m.from, m.step, m.points, m.muted);
+  const levels = at ? new Float32Array(x.memory.buffer, at, m.points * m.traces).slice() : null;
+  postMessage({ type: 'scope', levels }, levels ? [levels.buffer] : []);
+}
+
 function exportTune(m) {
   const at = x.export_file(m.tune.length);
   if (!at) throw new Error('the file is too large');
@@ -84,6 +92,7 @@ onmessage = (e) => {
       x.state_begin(mos8580);
       postMessage({ type: 'sizes', size: x.state_size(), interval: x.state_interval(), point: x.point_interval() });
     } else if (m.writes) states(m);
+    else if (m.input) scope(m);
   } catch (err) {
     postMessage({ type: 'failed', text: String(err && err.message || err) });
   }

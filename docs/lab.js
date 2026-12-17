@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3';
+const VERSION = '2026.12.3b';
 const CLOCK = 985248;
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -155,7 +155,7 @@ function envelopeAt(voice, cycle) {
 // ---- opening a tune ----
 
 let module = null;
-let scope = null;         // the same program again, for the waveforms and the curve
+let scope = null;         // the same program again, for the filter's curve
 let moduleBytes = null;
 async function wasm() {
   if (!module) {
@@ -938,20 +938,41 @@ function stateAt(chip, index) {
   return null;
 }
 
-// The chip again, from the last saved state before the position: what it sounds like there.
-function scopeLevels(now) {
+// What the chip needs to run again from the last saved state before the position, or null if
+// that is not known yet.
+function scopeJob(now) {
   const points = SCOPE_POINTS + SCOPE_SLACK, length = points * SCOPE_STEP;
   const from = Math.floor(Math.max(0, Math.min(now, end - length)));
-  if (!scope || !stateSize || end < length) return null;
+  if (!stateSize || end < length) return null;
   const index = Math.floor(from / interval), state = stateAt(mos8580, index);
   if (!state) return null;
   const a = writeAfter(index * interval - 1), b = writeAfter(from + length);
-  const at = scope.lab_input(stateSize + (b - a) * 8);
-  const bytes = new Uint8Array(scope.memory.buffer, at, stateSize + (b - a) * 8);
-  bytes.set(state);
-  bytes.set(new Uint8Array(writes.buffer, writes.byteOffset + a * 8, (b - a) * 8), stateSize);
-  const levels = scope.scope_run(stateSize, b - a, from, SCOPE_STEP, points, mutedAt(from));
-  return levels ? new Float32Array(scope.memory.buffer, levels, points * TRACES) : null;
+  const input = new Uint8Array(stateSize + (b - a) * 8);
+  input.set(state);
+  input.set(new Uint8Array(writes.buffer, writes.byteOffset + a * 8, (b - a) * 8), stateSize);
+  return { input, state: stateSize, from, step: SCOPE_STEP, points, traces: TRACES, muted: mutedAt(from) };
+}
+
+// Run by a worker of the page's own, so that the page does not wait for it. It is asked one
+// thing at a time, and kept from tune to tune.
+let scopeWorker = null, scopeAsked = null, scopeAgain = false, scopeFailed = false;
+function askScope(job, silent) {
+  if (!scopeWorker) {
+    scopeWorker = new Worker('lab-worker.js?v=' + VERSION);
+    const answered = (levels) => {
+      const asked = scopeAsked;
+      scopeAsked = null;
+      if (asked.opening === opening && inView.has(el.waveforms)) paintScopes(levels, asked.silent);
+      if (scopeAgain) dirty = true;
+      scopeAgain = false;
+    };
+    const failed = () => { scopeWorker.terminate(); scopeFailed = true; answered(null); };
+    scopeWorker.onmessage = ({ data }) => data.type === 'scope' ? answered(data.levels) : failed();
+    scopeWorker.onerror = failed;
+    job.module = module;
+  }
+  scopeAsked = { opening, silent };
+  scopeWorker.postMessage(job, [job.input.buffer]);
 }
 
 // What is scrolled out of the window is not drawn, and the chip not run for it.
@@ -967,17 +988,22 @@ watch.observe(el.mix);
 let scopesDrawn = 0;
 function drawScopes(now) {
   if (!inView.has(el.waveforms)) return;
+  if (scopeAsked) { scopeAgain = true; return; }
   // Thirty times a second is enough for the eye, and this runs the chip for a tenth of one.
   if (playing && performance.now() - scopesDrawn < 30) return;
   scopesDrawn = performance.now();
-  const levels = scopeLevels(now), silent = mutedAt(now);
+  const job = scopeFailed ? null : scopeJob(now);
+  if (job) askScope(job, mutedAt(now)); else paintScopes(null, 0);
+}
+
+function paintScopes(levels, silent) {
   scopes.forEach((canvas, trace) => {
     const [g, w, h] = surface(canvas);
     g.fillStyle = style['--border'];
     g.fillRect(0, Math.round(h / 2), w, 1);
     if (!levels) {
       g.fillStyle = style['--muted'];
-      return void g.fillText('not known yet', 6, 12);
+      return void g.fillText(scopeFailed ? 'not available' : 'not known yet', 6, 12);
     }
     const level = (point) => levels[point * TRACES + trace];
     // While it plays, from where the wave rises through the middle, so that it stands still.
