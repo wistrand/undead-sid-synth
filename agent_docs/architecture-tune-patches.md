@@ -175,8 +175,9 @@ that a tune dropped again is recognized. Never save its path, which can hold a u
 - Never treat `settings.patch.program` in the processor as the truth: `Engine::program` is.
 - Always tell the user that a saved project holds data derived from the tune they dropped,
   in the place they meet it. It is said in three: on the panel under the tune's title
-  (`TUNE_NOTICE` in `panel.rs`, shown while the instance holds a tune's patches or a
-  program), in `docs/INSTALL.md` ("Tunes you drop on the panel", shipped in every
+  (`TUNE_NOTICE` in `panel.rs`, shown while `Ui::holds_tune_data`: a tune's patches in the
+  list, a program or a saved label; a tune that gave no instruments does not show it, user,
+  2026-12-17), in `docs/INSTALL.md` ("Tunes you drop on the panel", shipped in every
   archive), and in `README.md` and on the web page. Never remove one without the user.
   The wording states the fact and does not give legal advice; keep it that way.
 

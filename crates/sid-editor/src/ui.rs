@@ -791,6 +791,7 @@ impl Ui {
         let shared = &self.shared;
         let value = |param: usize| shared.value(param);
         let patch = self.panel.current_patch(shared.patch(), &value);
+        let notice = self.holds_tune_data();
         let mut canvas = Canvas::new(&mut self.scratch, pw, ph, scale);
         let program = shared.program();
         // A reloaded project's sound from a tune is in no list: its saved label names it.
@@ -840,7 +841,7 @@ impl Ui {
             if self.song.1 > 1 && self.tune.is_some() && source.is_some() {
                 self.panel.draw_song(&mut canvas, self.reading_song.unwrap_or(self.song.0), self.over_song);
             }
-            if self.tune.is_some() || program.held.is_some() || kept.is_some() {
+            if notice {
                 self.panel.draw_tune_notice(&mut canvas);
             }
         }
@@ -941,6 +942,13 @@ impl Ui {
             self.say(error);
         }
         true
+    }
+
+    /// Whether anything a project could save is derived from a tune: instruments in the
+    /// list, or a sound from one. A tune that gave no instruments is not enough, but the
+    /// sound of a reopened project stays loaded under it, and its label says so.
+    pub fn holds_tune_data(&self) -> bool {
+        self.panel.params.patches.len() > self.factory || self.shared.program().held.is_some() || !self.shared.label().is_empty()
     }
 
     /// Takes a dropped tune's or bank's instruments out of the patch list again, and the

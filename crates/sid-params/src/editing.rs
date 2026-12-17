@@ -289,7 +289,8 @@ mod tests {
         let params = editor_params();
         let (model, level, factory) = (params.map.model, params.map.level, params.patches.len());
         let values: Arc<[AtomicU64]> = params.infos.iter().map(|info| AtomicU64::new(info.default.to_bits())).collect();
-        let shared = Shared::new(values.clone(), Arc::new(AtomicUsize::new(factory + 3)), Arc::new(Kept::new(ProgramChoice::default())));
+        let kept = Arc::new(Kept::new(ProgramChoice::default()));
+        let shared = Shared::new(values.clone(), Arc::new(AtomicUsize::new(factory + 3)), kept.clone());
         let monitor = Monitor::new();
         let mut ui = Ui::new(shared.clone(), params, Some(monitor.clone()), 480, 422);
         ui.drop_tune("samples.sid", &tune);
@@ -297,6 +298,12 @@ mod tests {
             ui.tick();
         }
         assert_eq!(shared.patch(), 0);
+        // Nothing of it can be saved, so the panel does not say so; a sound that a reopened
+        // project brought from another tune is still there.
+        assert!(!ui.holds_tune_data());
+        kept.set_label("lead\nAnother Tune");
+        assert!(ui.holds_tune_data());
+        kept.set_label("");
         let loudest = |ui: &mut Ui| {
             let (mut block, mut peak) = ([0.0f32; 800], 0.0f32);
             for tick in 0..60 {
