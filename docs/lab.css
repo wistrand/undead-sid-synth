@@ -41,7 +41,11 @@
 .segmented { gap: 0; }
 .segmented button:first-child { border-radius: 6px 0 0 6px; }
 .segmented button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
-.time { min-width: 5.2em; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+/* Text that changes while it plays is in boxes of a fixed size, cut off from the page: then
+   only the box is laid out again. */
+.time, #regTime { display: inline-block; contain: strict; width: 5.2em; height: 1.5em; line-height: 1.5em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.time { font-size: 1.05rem; }
+#regTime { vertical-align: bottom; }
 #mix { flex: 1 1 130px; min-width: 110px; max-width: 420px; width: 0; height: 34px; background: var(--key); border: 1px solid var(--border); border-radius: 6px; }
 #volume { width: 90px; accent-color: var(--accent); }
 .status { min-height: 1.5em; margin: 0 0 8px; max-width: none; font-size: 0.85rem; color: var(--muted); }
@@ -142,7 +146,8 @@
 #registers .row { display: grid; grid-template-columns: 5.6em 3.4em minmax(0, 1fr); gap: 8px; align-items: center; padding: 2px 4px; border-radius: 4px; font-size: 0.8rem; min-height: 26px; }
 #registers .row > * { font-variant-numeric: tabular-nums; }
 /* Always one line: a value that wraps now and then moves everything below it. */
-#registers .row > :last-child:not(.bits) { font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#registers .row > :last-child:not(.bits, .meter) { font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#registers .row > .hex, #registers .row > :last-child:not(.bits, .meter) { contain: strict; height: 1.6em; line-height: 1.6em; }
 #registers .row .where, #registers .row .hex { font-family: var(--mono); }
 #registers .row .where { color: var(--muted); }
 #registers .row.lit { background: var(--panel-2); }

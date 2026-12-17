@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3c';
+const VERSION = '2026.12.3d';
 const CLOCK = 985248;
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -982,6 +982,7 @@ const watch = new IntersectionObserver((entries) => {
   dirty = true;
 });
 watch.observe(el.waveforms);
+watch.observe(el.registers);
 watch.observe(curve);
 watch.observe(el.mix);
 
@@ -1533,6 +1534,7 @@ function frame() {
   restUntil = took > 10 ? began + took * 3 : 0;
 }
 
+let wordsDrawn = 0;
 function draw() {
   const now = position();
   if (playing && following) {
@@ -1541,11 +1543,13 @@ function draw() {
     else if (now < view[0]) setView(now - length * 0.1, now + length * 0.9);
   }
   dirty = false;
-  el.time.textContent = clock(now);
+  // Text that changes has the page laid out again: while it plays, as often as one can read.
+  const words = !playing || performance.now() - wordsDrawn > 60;
+  if (words) { wordsDrawn = performance.now(); el.time.textContent = clock(now); }
   drawTimeline(now);
   drawOverview(now);
   drawInstruments(now);
-  drawRegisters(now);
+  if (words && inView.has(el.registers)) drawRegisters(now);
   if (inView.has(curve)) drawCurve(registersAt(now).registers);
   drawScopes(now);
   drawMix();
