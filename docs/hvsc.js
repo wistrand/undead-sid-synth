@@ -77,10 +77,10 @@ function arrange(text) {
   return { tunes, tree };
 }
 
-export function start({ make, after, bar, open }) {
+export function start({ make, icon, after, bar, open }) {
   let list = null, loading = false, at = '', current = '', picks = 0;
 
-  const button = make('button', { type: 'button', textContent: 'Browse HVSC', title: 'Tunes from the High Voltage SID Collection, read from its own server' });
+  const button = make('button', { type: 'button', title: 'Tunes from the High Voltage SID Collection, read from its own server' }, icon('library'), 'Browse HVSC');
   button.setAttribute('aria-expanded', 'false');
   button.setAttribute('aria-controls', 'hvsc');
   const search = make('input', { type: 'search', placeholder: 'Search titles, folders and composers', disabled: true });
@@ -99,7 +99,7 @@ export function start({ make, after, bar, open }) {
   bar.append(panel);
 
   const row = (className, name, detail, act) => {
-    const node = make('button', { type: 'button', className }, make('span', { textContent: name }), make('span', { className: 'muted', textContent: detail }));
+    const node = make('button', { type: 'button', className }, icon(className === 'folder' ? 'open' : 'tune'), make('span', { textContent: name }), make('span', { className: 'muted', textContent: detail }));
     node.addEventListener('click', act);
     return node;
   };

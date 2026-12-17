@@ -7,7 +7,7 @@ use sid_core::{ChipModel, SidRunner};
 /// Any rate: no sample is rendered here.
 const RATE: u32 = 48_000;
 /// Values at each point of [Scope::levels].
-pub const TRACES: usize = 4;
+pub const TRACES: usize = 5;
 /// The curve's ends, in Hz, and its floor, in dB.
 const LOW: f64 = 20.0;
 const HIGH: f64 = 20_000.0;
@@ -16,7 +16,7 @@ const FLOOR: f64 = -90.0;
 pub struct Scope {
     runner: SidRunner,
     /// Voice 1, 2 and 3, one voice's full swing being -1 to 1, then the filter's output on
-    /// the same scale, for each point.
+    /// the same scale, then the whole sound as it leaves the chip, for each point.
     pub levels: Vec<f32>,
     pub curve: Vec<f32>,
 }
@@ -41,7 +41,7 @@ impl Scope {
         for point in 0..count as u64 {
             self.runner.advance_to_cycle(from + point * step);
             let chip = self.runner.sid();
-            self.levels.extend([chip.voice_output(0), chip.voice_output(1), chip.voice_output(2), chip.filter_output()]);
+            self.levels.extend([chip.voice_output(0), chip.voice_output(1), chip.voice_output(2), chip.filter_output(), chip.output()]);
         }
         true
     }

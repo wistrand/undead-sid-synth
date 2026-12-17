@@ -31,10 +31,18 @@
 .lab button:disabled { opacity: 0.45; cursor: default; }
 .lab button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent); }
 .lab button.primary { color: var(--bg); background: var(--accent-2); border-color: var(--accent-2); font-weight: 600; min-width: 72px; }
+/* One icon of the two, by whether it is muted. */
+.lab button.mute[aria-pressed="true"] .icon:first-child, .lab button.mute[aria-pressed="false"] .icon:last-child { display: none; }
+.icons { display: none; }
+.icon { flex: none; width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lab button:has(> .icon) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.lab button.only { min-width: 36px; padding: 4px 8px; }
+.lab button.only .icon { width: 18px; height: 18px; }
 .segmented { gap: 0; }
 .segmented button:first-child { border-radius: 6px 0 0 6px; }
 .segmented button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
 .time { min-width: 5.2em; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+#mix { flex: 1 1 130px; min-width: 110px; max-width: 420px; width: 0; height: 34px; background: var(--key); border: 1px solid var(--border); border-radius: 6px; }
 #volume { width: 90px; accent-color: var(--accent); }
 .status { min-height: 1.5em; margin: 0 0 8px; max-width: none; font-size: 0.85rem; color: var(--muted); }
 .status.bad { color: var(--warn); }
@@ -63,6 +71,8 @@
 #hvsc .rows button:hover { border-color: var(--accent); }
 #hvsc .rows button[aria-current] { background: var(--panel-2); border-color: var(--accent); }
 #hvsc .rows .folder span { font-weight: 600; }
+#hvsc .rows .icon { color: var(--muted); }
+#hvsc .rows .icon + span { margin-right: auto; }
 
 .empty { border: 2px dashed var(--border); border-radius: 10px; padding: 48px 24px; text-align: center; }
 .empty p { max-width: 60ch; margin: 0 auto 12px; }
@@ -90,12 +100,13 @@
 }
 
 #muteBar { display: flex; margin-bottom: 8px; }
-#muteBar button { flex: 1; padding: 2px 4px; min-height: 30px; font-size: 0.8rem; }
+#muteBar button { flex: 1 1 auto; gap: 4px; padding: 2px 3px; min-height: 30px; font-size: 0.75rem; white-space: nowrap; }
 .lab button.mute { min-height: 26px; padding: 2px 8px; font-size: 0.75rem; }
 .lab button.mute[aria-pressed="true"] { color: var(--bg); background: var(--warn); border-color: var(--warn); box-shadow: none; font-weight: 700; }
 #instruments .item { display: flex; gap: 4px; margin-bottom: 4px; }
 #instruments .item.muted .name { opacity: 0.5; }
-#instruments button.mute { flex: none; width: 34px; padding: 2px 0; min-height: 34px; font-family: var(--mono); }
+#instruments button.mute { flex: none; width: 34px; padding: 2px 0; min-height: 34px; }
+#instruments button.mute .icon { width: 16px; height: 16px; }
 #instruments button.name {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; padding: 4px 8px;
   font-family: var(--mono); background: none;
@@ -137,6 +148,7 @@
 .bits { display: flex; flex-wrap: wrap; gap: 3px; }
 .bits span { padding: 0 5px; font-size: 0.7rem; line-height: 1.5; border: 1px solid var(--border); border-radius: 3px; color: var(--muted); opacity: 0.7; }
 .bits span.on { color: var(--bg); background: var(--accent-2); border-color: var(--accent-2); opacity: 1; font-weight: 600; }
+.bits .icon { display: block; width: 14px; height: 1.5em; stroke-width: 2.5; }
 .meter { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
 .meter i { display: block; height: 100%; width: 100%; transform-origin: 0 0; transform: scaleX(0); }
 .fine { font-size: 0.8rem; margin: 10px 0 0 !important; max-width: none !important; }

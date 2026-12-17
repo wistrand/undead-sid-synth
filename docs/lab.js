@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.2r';
+const VERSION = '2026.12.2s';
 const CLOCK = 985248;
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -12,12 +12,22 @@ const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, R
 const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
 $('build').textContent = VERSION;
-const el = Object.fromEntries(['lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+const el = Object.fromEntries(['lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
 const make = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
 };
+// One of the drawings at the top of lab.html. With a name it stands for a word.
+const SVG = 'http://www.w3.org/2000/svg';
+function icon(name, title) {
+  const svg = document.createElementNS(SVG, 'svg'), use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', '#i-' + name);
+  svg.setAttribute('class', 'icon');
+  if (title) { svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', title); } else svg.setAttribute('aria-hidden', 'true');
+  svg.append(use);
+  return svg;
+}
 
 // ---- words for numbers ----
 
@@ -246,7 +256,7 @@ function cannotPlay(text) {
   clearRecording();
   tune = null;
   remember(null);
-  el.bench.hidden = true;
+  el.bench.hidden = el.mix.hidden = true;
   el.empty.hidden = false;
   updateButtons();
   say('This tune cannot be played: ' + text, true);
@@ -570,7 +580,12 @@ function tell() {
 function updateButtons() {
   const has = end > 0;
   el.play.disabled = !has;
-  el.play.textContent = playing ? 'Pause' : 'Play';
+  const does = playing ? 'Pause' : 'Play';
+  if (el.play.getAttribute('aria-label') !== does) {
+    el.play.setAttribute('aria-label', does);
+    el.play.title = does + '. Key: Space';
+    el.play.replaceChildren(icon(does.toLowerCase()));
+  }
   el.loop.disabled = !has;
   el.loop.setAttribute('aria-pressed', String(Boolean(loop)));
   el.chip0.setAttribute('aria-pressed', String(!mos8580));
@@ -590,7 +605,7 @@ function updateButtons() {
 
 function show() {
   el.empty.hidden = true;
-  el.bench.hidden = false;
+  el.bench.hidden = el.mix.hidden = false;
   el.title.textContent = about ? about.title || tune.name : tune.name;
   el.by.textContent = about ? [about.author, about.released, about.host + ' at ' + about.rate.toFixed(0) + ' calls a second', 'made for the ' + (about.mos8580 ? '8580' : '6581')].filter(Boolean).join(' · ') : '';
   el.songs.hidden = !about || about.songs < 2;
@@ -684,7 +699,7 @@ function showInstruments() {
       updateButtons();
       dirty = true;
     });
-    const mute = make('button', { type: 'button', className: 'mute', textContent: 'M', title: 'Mute ' + patch.name + '. Key: M, for the selected instrument', patch: index });
+    const mute = make('button', { type: 'button', className: 'mute', title: 'Mute ' + patch.name + '. Key: M, for the selected instrument', patch: index }, icon('sound'), icon('silent'));
     mute.setAttribute('aria-label', 'Mute ' + patch.name);
     mute.setAttribute('aria-pressed', String(muted.has(index)));
     mute.addEventListener('click', () => muteInstrument(index));
@@ -822,6 +837,7 @@ function showNote() {
 const rows = [];
 let envelopeBars = [];
 const scopes = [];        // the voices' canvases, then the filter's
+let loudest = 0;          // half the swing of the whole sound in 5 ms, where the recording is loud
 let curve = null;
 function buildRegisters() {
   // 'shown' is the part of the value the row is about, as hex.
@@ -835,7 +851,7 @@ function buildRegisters() {
     let cells = null;
     return (it, value) => {
       if (!cells) {
-        cells = names.map(([, name, title]) => make('span', { textContent: name, title }));
+        cells = names.map(([, name, title, drawing]) => make('span', { title }, drawing ? icon(drawing, name) : name));
         it.what.className = 'bits';
         it.what.replaceChildren(...cells);
       }
@@ -850,7 +866,7 @@ function buildRegisters() {
     const meter = make('div', { className: 'meter' }, make('i'));
     meter.firstChild.style.background = 'var(--v' + (v + 1) + ')';
     envelopeBars.push(meter.firstChild);
-    const mute = make('button', { type: 'button', className: 'mute', textContent: 'Mute', title: 'Leaves voice ' + (v + 1) + ' out of the sound. It still syncs and modulates the next voice.', voice: v });
+    const mute = make('button', { type: 'button', className: 'mute', title: 'Mute: leaves voice ' + (v + 1) + ' out of the sound. It still syncs and modulates the next voice.', voice: v }, icon('sound'), icon('silent'));
     mute.setAttribute('aria-label', 'Mute voice ' + (v + 1));
     mute.setAttribute('aria-pressed', 'false');
     mute.addEventListener('click', () => { mutedVoices ^= 1 << v; mutesChanged(); });
@@ -861,7 +877,7 @@ function buildRegisters() {
         return noteName(near) + ' (' + near + ') ' + signed(Math.round((midi - near) * 100)) + ' c, ' + registerHz(value).toFixed(1) + ' Hz';
       }), 'Frequency, 16 bits: the pitch. In brackets the MIDI note, then how many cents it is off.'),
       row(address(2) + '/' + (at + 3).toString(16).toUpperCase().padStart(2, '0'), [at + 2, at + 3], text((value) => 'pulse width ' + ((value & 0xFFF) / 40.95).toFixed(0) + ' %'), 'Pulse width, 12 bits. Heard with the pulse waveform only.'),
-      row(address(4), [at + 4], bits([[0x80, 'noise', 'Noise waveform'], [0x40, 'pulse', 'Pulse waveform'], [0x20, 'saw', 'Sawtooth waveform'], [0x10, 'tri', 'Triangle waveform'], [0x08, 'test', 'Holds the oscillator still'], [0x04, 'ring', 'Ring modulation by voice ' + [3, 1, 2][v] + ', heard on the triangle'], [0x02, 'sync', 'Restarted by voice ' + [3, 1, 2][v] + ' (hard sync)'], [0x01, 'gate', 'On: attack, decay and sustain. Off: release']]), 'Control: eight switches.'),
+      row(address(4), [at + 4], bits([[0x80, 'noise', 'Noise waveform', 'noise'], [0x40, 'pulse', 'Pulse waveform', 'pulse'], [0x20, 'sawtooth', 'Sawtooth waveform', 'saw'], [0x10, 'triangle', 'Triangle waveform', 'triangle'], [0x08, 'test', 'Holds the oscillator still'], [0x04, 'ring', 'Ring modulation by voice ' + [3, 1, 2][v] + ', heard on the triangle'], [0x02, 'sync', 'Restarted by voice ' + [3, 1, 2][v] + ' (hard sync)'], [0x01, 'gate', 'On: attack, decay and sustain. Off: release']]), 'Control: eight switches.'),
       row(address(5), [at + 5], text((value) => 'attack ' + span(ATTACK[value >> 4]) + ', decay ' + span(ATTACK[value & 15] * 3)), 'Attack in the high digit, decay in the low.'),
       row(address(6), [at + 6], text((value) => 'sustain ' + (value >> 4) + '/15, release ' + span(ATTACK[value & 15] * 3)), 'Sustain level in the high digit, release in the low.'),
       make('div', { className: 'row', title: 'The level of the envelope inside the chip.' }, make('span', { className: 'where', textContent: 'envelope' }), make('span', { className: 'hex envelope' }), meter)));
@@ -872,7 +888,7 @@ function buildRegisters() {
     row('$D415/16', [21, 22], text((value) => 'cutoff ' + ((value & 7) | (value >> 8) << 3) + ' of 2047'), 'Cutoff, 11 bits: the low three in $D415, the rest in $D416.', (value) => hex((value & 7) | (value >> 8) << 3, 3).slice(1)),
     row('$D417', [23], bits([[0x01, 'voice 1', 'Voice 1 goes through the filter'], [0x02, 'voice 2', 'Voice 2 goes through the filter'], [0x04, 'voice 3', 'Voice 3 goes through the filter'], [0x08, 'ext', 'The external input goes through the filter']]), 'Which voices go through the filter; the high digit is the resonance.'),
     row('resonance', [23], text((value) => (value >> 4) + ' of 15'), 'The high digit of $D417.', (value) => (value >> 4).toString(16).toUpperCase()),
-    row('$D418', [24], bits([[0x10, 'low', 'Low-pass output'], [0x20, 'band', 'Band-pass output'], [0x40, 'high', 'High-pass output'], [0x80, '3 off', 'Voice 3 is silent unless it goes through the filter']]), 'Filter outputs in the high digit, volume in the low.'),
+    row('$D418', [24], bits([[0x10, 'low-pass', 'Low-pass output', 'low-pass'], [0x20, 'band-pass', 'Band-pass output', 'band-pass'], [0x40, 'high-pass', 'High-pass output', 'high-pass'], [0x80, '3 off', 'Voice 3 is silent unless it goes through the filter']]), 'Filter outputs in the high digit, volume in the low.'),
     row('volume', [24], text((value) => (value & 15) + ' of 15'), 'The low digit of $D418.', (value) => (value & 15).toString(16).toUpperCase())));
   ['Voice 1', 'Voice 2', 'Voice 3', 'Filter output'].forEach((name, trace) => {
     const canvas = make('canvas'), swatch = make('i', { className: 'swatch' });
@@ -910,7 +926,7 @@ function drawRegisters(cycle) {
 const SCOPE_STEP = 16;                       // cycles from one point to the next
 const SCOPE_POINTS = Math.round(CLOCK * 0.025 / SCOPE_STEP);
 const SCOPE_SLACK = Math.round(CLOCK * 0.012 / SCOPE_STEP);   // to find where a wave starts
-const TRACES = 4;
+const TRACES = 5;                            // the voices, the filter's output, the whole sound
 
 // A saved state by its number, from the pieces the worker sent.
 function stateAt(chip, index) {
@@ -946,15 +962,18 @@ const watch = new IntersectionObserver((entries) => {
 });
 watch.observe(el.waveforms);
 watch.observe(curve);
+watch.observe(el.mix);
 
 let scopesDrawn = 0;
 function drawScopes(now) {
-  if (!inView.has(el.waveforms)) return;
-  // Thirty times a second is enough for the eye, and this runs the chip for a tenth of one.
-  if (playing && performance.now() - scopesDrawn < 30) return;
+  if (!inView.has(el.waveforms) && !inView.has(el.mix)) return;
+  // Thirty times a second is enough for the eye, and twenty for the small one alone: this
+  // runs the chip for a tenth of a second.
+  if (playing && performance.now() - scopesDrawn < (inView.has(el.waveforms) ? 30 : 48)) return;
   scopesDrawn = performance.now();
   const levels = scopeLevels(now), silent = mutedAt(now);
-  scopes.forEach((canvas, trace) => {
+  if (inView.has(el.mix)) drawMix(levels);
+  if (inView.has(el.waveforms)) scopes.forEach((canvas, trace) => {
     const [g, w, h] = surface(canvas);
     g.fillStyle = style['--border'];
     g.fillRect(0, Math.round(h / 2), w, 1);
@@ -978,6 +997,32 @@ function drawScopes(now) {
     g.stroke();
     g.globalAlpha = 1;
   });
+}
+
+// The whole sound, beside the time. On one scale for the recording, so quiet looks quiet,
+// and around its own middle: the volume register moves the level it rests on.
+function drawMix(levels) {
+  const [g, w, h] = surface(el.mix);
+  g.fillStyle = style['--border'];
+  g.fillRect(0, Math.round(h / 2), w, 1);
+  if (!levels) return;
+  const level = (point) => levels[point * TRACES + TRACES - 1];
+  let first = 0, low = Infinity, high = -Infinity, sum = 0;
+  for (let i = 0; i < SCOPE_POINTS + SCOPE_SLACK; i++) sum += level(i);
+  const middle = sum / (SCOPE_POINTS + SCOPE_SLACK);
+  if (playing) {
+    // From the rise after the lowest point, so that it stands as still as three voices let it.
+    let lowest = 0;
+    for (let i = 1; i < SCOPE_SLACK; i++) if (level(i) < level(lowest)) lowest = i;
+    for (let i = lowest + 1; i < SCOPE_SLACK; i++) if (level(i) >= middle) { first = i; break; }
+  }
+  for (let i = 0; i < SCOPE_POINTS; i++) { low = Math.min(low, level(first + i)); high = Math.max(high, level(first + i)); }
+  const most = Math.max(loudest, high - middle, middle - low, 0.01);
+  g.strokeStyle = style['--accent-2'];
+  g.lineWidth = 1.5;
+  g.beginPath();
+  for (let i = 0; i < SCOPE_POINTS; i++) g.lineTo(i / (SCOPE_POINTS - 1) * w, h / 2 - (level(first + i) - middle) / most * (h / 2 - 3));
+  g.stroke();
 }
 
 function drawCurve(registers) {
@@ -1341,7 +1386,13 @@ function drawOverview(now) {
     o.scale(devicePixelRatio, devicePixelRatio);
     const list = points[chip], count = pointCount[chip];
     let peak = 24;
+    const swings = new Uint32Array(256);
     for (let i = 0; i < count; i++) peak = Math.max(peak, Math.abs(list[i * POINT_BYTES + 3] << 24 >> 24), Math.abs(list[i * POINT_BYTES + 4] << 24 >> 24));
+    for (let i = 0; i < count; i++) swings[(list[i * POINT_BYTES + 4] << 24 >> 24) - (list[i * POINT_BYTES + 3] << 24 >> 24) & 255]++;
+    // All but the widest tenth: a jump of the volume register swings wider than any music.
+    let swing = 255;
+    for (let over = 0; swing > 0 && (over += swings[swing]) <= count / 10;) swing--;
+    loudest = swing / 2 / 127;
     o.fillStyle = style['--accent'];
     for (let column = 0; column < w; column++) {
       let low = 127, high = -127;
@@ -1725,7 +1776,7 @@ function forget() {
   remember(null);
   tune = null;
   cursor = 0; loop = null; selected = -1; instrument = -1;
-  el.bench.hidden = true;
+  el.bench.hidden = el.mix.hidden = true;
   el.empty.hidden = false;
   el.exportBar.hidden = true;
   el.exportOpen.setAttribute('aria-expanded', 'false');
@@ -1764,7 +1815,7 @@ document.addEventListener('drop', (event) => openFile(event.dataTransfer.files[0
 // parameter in the address.
 if (location.search.slice(1).split('&').some((part) => btoa(part) === 'aHZzYz0x')) {
   import('./hvsc.js?v=' + VERSION)
-    .then((hvsc) => hvsc.start({ make, after: el.open, bar: $('tuneBar'), open }))
+    .then((hvsc) => hvsc.start({ make, icon, after: el.open, bar: $('tuneBar'), open }))
     .catch((err) => say('The HVSC browser could not be loaded: ' + err.message, true));
 }
 
