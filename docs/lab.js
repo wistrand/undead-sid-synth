@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3b';
+const VERSION = '2026.12.3c';
 const CLOCK = 985248;
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -716,7 +716,7 @@ function showInstruments() {
 function showLegend() {
   const entry = (color, text) => { const i = make('i'); i.style.background = 'var(' + color + ')'; return make('span', {}, i, text); };
   el.legend.replaceChildren(entry('--v1', 'voice 1'), entry('--v2', 'voice 2'), entry('--v3', 'voice 3'),
-    make('span', { textContent: 'Box: the MIDI note. Line: the pitch in the registers. Striped: noise, whose MIDI number is not a pitch one hears.' }));
+    make('span', { textContent: 'Box: the MIDI note. Line: the pitch in the registers. Striped: noise, whose MIDI number is not a pitch one hears. Register writes: solid for those that change a value, faint for the rest.' }));
 }
 
 // What an instrument's pitch table does, in words, and the MIDI notes it passes through.
@@ -1053,7 +1053,13 @@ function drawMix() {
   g.stroke();
 }
 
+// Only when something it shows has changed, and while it plays thirty times a second at most.
+let curveShows = '', curveDrawn = 0;
 function drawCurve(registers) {
+  const shows = [...registers.slice(21, 25), mos8580, Boolean(scope), devicePixelRatio].join();
+  if (shows === curveShows || (playing && performance.now() - curveDrawn < 30)) return;
+  curveShows = shows;
+  curveDrawn = performance.now();
   const cutoff = registers[22] << 3 | registers[21] & 7, resonance = registers[23] >> 4, mode = registers[24] & 0x70;
   const [g, w, h] = surface(curve);
   const TOP = 24, BOTTOM = -48, LOW = 20, HIGH = 20000;
@@ -1113,11 +1119,23 @@ function readStyle() {
   style = new Proxy({}, { get: (known, name) => known[name] ??= css.getPropertyValue(name).trim() });
 }
 readStyle();
-matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { readStyle(); mixFlat = false; overviewDirty = dirty = true; });
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { readStyle(); mixFlat = false; curveShows = ''; overviewDirty = dirty = true; });
+
+// Sizes are kept: asking for one after the page's text has changed makes the browser lay the
+// page out on the spot, once for every canvas drawn.
+const sizes = new Map();
+const sized = new ResizeObserver((entries) => {
+  for (const { target } of entries) sizes.set(target, [target.clientWidth, target.clientHeight]);
+  mixFlat = false; curveShows = '';
+  overviewDirty = dirty = true;
+});
 
 // The canvas in CSS pixels, at the screen's resolution.
 function surface(canvas) {
-  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio;
+  if (!sizes.has(canvas)) { sizes.set(canvas, [0, 0]); sized.observe(canvas); }
+  let [w, h] = sizes.get(canvas);
+  if (!w || !h) sizes.set(canvas, [w, h] = [canvas.clientWidth, canvas.clientHeight]);
+  const dpr = devicePixelRatio;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -1165,7 +1183,9 @@ function ticks(cycles, width) {
 function drawTimeline(now) {
   const [g, w, h] = surface(el.lanes);
   const { lanes, top, bottom, strip } = layout(h);
-  const [from, to] = view, scale = (w - GUTTER) / (to - from);
+  const scale = (w - GUTTER) / (view[1] - view[0]);
+  // Moved by whole pixels, so that everything keeps its shape while the view follows.
+  const from = Math.round(view[0] * scale) / scale, to = from + view[1] - view[0];
   // Not further out than a graphics driver is sure to take.
   const x = (cycle) => Math.max(-20000, Math.min(20000, GUTTER + (cycle - from) * scale));
   const [low, high] = pitchRange(), rowHeight = (bottom - top) / (high - low + 1);
@@ -1196,7 +1216,8 @@ function drawTimeline(now) {
   }
   if (!frameCount) return;
   const first = frameAt(from), last = frameAt(to);
-  const perCall = (w - GUTTER) / Math.max(1, last - first);
+  // The pixels of a call, the same wherever the view is: what is drawn depends on it.
+  const perCall = scale * Math.max(1, frameCount > 1 ? (frameCycle(frameCount - 1) - frameCycle(0)) / (frameCount - 1) : CLOCK / 50);
 
   g.save();
   g.beginPath(); g.rect(GUTTER, 0, w - GUTTER, h); g.clip();
@@ -1216,7 +1237,7 @@ function drawTimeline(now) {
   if (!score || perCall > 0.7) drawPitch(g, { x, y, first, last, perCall, top, bottom });
   drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted });
 
-  const at = x(now);
+  const at = GUTTER + (now - view[0]) * scale;   // where it is, not moved by whole pixels
   g.fillStyle = ink;
   g.fillRect(Math.round(at), 0, 1.5, h);
   g.beginPath(); g.moveTo(at - 5, 0); g.lineTo(at + 6, 0); g.lineTo(at + 0.75, 7); g.fill();
@@ -1305,7 +1326,7 @@ function drawPitch(g, { x, y, first, last, perCall, top, bottom }) {
     g.strokeStyle = score ? style['--text'] : style['--v' + (v + 1)];
     g.beginPath();
     let before = null;
-    for (let f = first; f <= last; f += step) {
+    for (let f = first - first % step; f <= last; f += step) {
       const control = left(f, base + 4), frequency = leftWord(f, base);
       // Heard while the envelope is up; until that is known, while the gate is on.
       const cycle = frameCycle(f), level = envelopeAt(v, cycle + point);
@@ -1323,6 +1344,41 @@ function drawPitch(g, { x, y, first, last, perCall, top, bottom }) {
   g.restore();
 }
 
+// For each call, how many of its writes change what the register holds: many players write
+// every register in every call. Goes on from where it was as the recording comes in.
+let changes = { of: '' };
+function countChanges() {
+  const of = opening + ',' + take;
+  if (changes.of !== of) changes = { of, write: 0, frame: 0, registers: new Int16Array(32).fill(-1), counts: new Uint32Array(1024) };
+  const { registers } = changes;
+  if (changes.counts.length < frameCount) { const more = new Uint32Array(frameCount * 2); more.set(changes.counts); changes.counts = more; }
+  for (; changes.write < writeCount; changes.write++) {
+    const cycle = writes[changes.write * 2], word = writes[changes.write * 2 + 1], register = word & 31;
+    while (changes.frame + 1 < frameCount && frameCycle(changes.frame + 1) <= cycle) changes.frame++;
+    if (registers[register] === word >> 8) continue;
+    registers[register] = word >> 8;
+    changes.counts[changes.frame]++;
+  }
+  return changes.counts;
+}
+
+// How many writes each group of calls has, over the whole recording, and the height for the
+// bars: a little above all but the fullest hundredth, such as the call that sets a tune up.
+let barsOf = '', bars = null;
+function writeBars(calls) {
+  const wanted = [opening, take, calls, frameCount, writeCount].join();
+  if (wanted === barsOf) return bars;
+  const counts = new Uint32Array(Math.ceil(frameCount / calls)), changed = new Uint32Array(counts.length), perCall = countChanges();
+  for (let f = 0; f < frameCount; f++) changed[Math.floor(f / calls)] += perCall[f];
+  for (let bar = 0, from = 0; bar < counts.length; bar++) {
+    const next = (bar + 1) * calls, until = next < frameCount ? writeAfter(frameCycle(next) - 1) : writeCount;
+    counts[bar] = until - from;
+    from = until;
+  }
+  barsOf = wanted;
+  return bars = { counts, changed, most: Math.max(1, counts.slice().sort()[Math.floor(counts.length * 0.99)] * 1.2) };
+}
+
 function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
   const height = (lane) => lane.bottom - lane.top;
   // A value a call, held until the next: the registers' own shape.
@@ -1330,7 +1386,8 @@ function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
     const step = Math.max(1, Math.floor(0.5 / perCall));
     g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
     let open = false;
-    for (let f = first; f <= last; f += step) {
+    // From a multiple of the step, so that the same calls are drawn wherever the view is.
+    for (let f = first - first % step; f <= last; f += step) {
       const v = value(f);
       if (v === null) { open = false; continue; }
       const yy = lane.bottom - v / full * height(lane), xx = x(frameCycle(f));
@@ -1343,10 +1400,10 @@ function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
   for (let v = 0; v < 3; v++) {
     const color = style['--v' + (v + 1)];
     line(lanes.pulse, color, (f) => left(f, v * 7 + 4) & 0x40 ? leftWord(f, v * 7 + 2) & 0xFFF : null, 4095);
-    const lane = lanes.envelope, step = Math.max(1, Math.floor((to - from) / point / (w - GUTTER) / 2));
+    const lane = lanes.envelope, step = Math.max(1, Math.floor((view[1] - view[0]) / point / (w - GUTTER) / 2));
     g.strokeStyle = color; g.beginPath();
     let open = false;
-    for (let i = Math.max(0, Math.floor(from / point) - 1); i * point <= to; i += step) {
+    for (let i = Math.max(0, Math.floor(Math.floor(from / point) / step) - 1) * step; i * point <= to; i += step) {
       const level = envelopeAt(v, i * point);
       if (level < 0) break;
       // A point is the level at the end of its 5 ms.
@@ -1361,15 +1418,17 @@ function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
   const volume = lanes.volume;
   line(volume, style['--accent-2'], (f) => left(f, 24) & 15, 15);
   g.fillStyle = style['--accent'];
-  for (let f = first; f <= last; f += Math.max(1, Math.floor(0.25 / perCall))) {
+  const every = Math.max(1, Math.floor(0.25 / perCall));
+  for (let f = first - first % every; f <= last; f += every) {
     if (left(f, 25) < 8) continue;
     const high = volume.bottom - left(f, 27) / 15 * height(volume), low = volume.bottom - left(f, 26) / 15 * height(volume);
     g.fillRect(x(frameCycle(f)), high, Math.max(1, perCall), Math.max(1, low - high));
   }
   // Writes: one mark each when there is room, otherwise how many there are.
   const lane = lanes.writes;
-  const a = writeAfter(from - 1), b = writeAfter(to), room = (w - GUTTER) / Math.max(1, b - a);
-  if (b - a < 1500) {
+  // By how many there are on the whole, so that it does not change back and forth.
+  const a = writeAfter(from - 1), b = writeAfter(to), room = perCall * frameCount / Math.max(1, writeCount);
+  if ((w - GUTTER) / room < 1500 && b - a < 6000) {
     for (let i = a; i < b; i++) {
       const word = writes[i * 2 + 1], register = word & 255, xx = x(writes[i * 2]);
       g.fillStyle = register < 21 ? style['--v' + (Math.floor(register / 7) + 1)] : style['--accent-2'];
@@ -1388,14 +1447,19 @@ function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
       }
     }
   } else {
-    const width = 3, counts = new Float32Array(Math.ceil((w - GUTTER) / width) + 1);
-    let most = 1;
-    for (let i = a, skip = Math.max(1, Math.floor((b - a) / 60000)); i < b; i += skip) {
-      const column = Math.max(0, Math.floor((x(writes[i * 2]) - GUTTER) / width));
-      most = Math.max(most, ++counts[column]);
-    }
+    // A bar is a whole number of calls, counted from the recording's start: columns fixed to
+    // the screen would hold now two and now three, and flicker while the view moves.
+    const calls = Math.max(1, Math.ceil(3 / perCall)), { counts, changed, most } = writeBars(calls);
     g.fillStyle = muted;
-    counts.forEach((count, column) => { const tall = count / most * height(lane); g.fillRect(GUTTER + column * width, lane.bottom - tall, width - 1, tall); });
+    for (let bar = Math.floor(first / calls); bar < counts.length && bar * calls <= last; bar++) {
+      const x0 = Math.round(x(frameCycle(bar * calls))), x1 = (bar + 1) * calls < frameCount ? Math.round(x(frameCycle((bar + 1) * calls))) : Math.round(x(end));
+      for (const [count, alpha] of [[counts[bar], 0.3], [changed[bar], 1]]) {
+        const tall = Math.min(1, count / most) * height(lane);
+        g.globalAlpha = alpha;
+        g.fillRect(x0, lane.bottom - tall, Math.max(1, x1 - x0 - 1), tall);
+      }
+    }
+    g.globalAlpha = 1;
   }
 }
 
@@ -1487,7 +1551,6 @@ function draw() {
   drawMix();
 }
 requestAnimationFrame(frame);
-new ResizeObserver(() => { mixFlat = false; overviewDirty = dirty = true; }).observe(el.lanes);
 
 // ---- pointer and keys ----
 
