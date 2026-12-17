@@ -169,7 +169,8 @@ that a tune dropped again is recognized. Never save its path, which can hold a u
   renders, projects that hold a `PROG` section from one. The two tunes in
   `undead-sid/docs/tunes` are original and are the ones to test with.
 - Never change the meaning of a program format once a build has been published. A new
-  layout takes a new format number.
+  layout takes a new format number. Formats 1 to 4 are fixed (4 by the user, 2026-12-17,
+  before its first release).
 - Never call `Slot::set`, `Slot::get`, `Ui::tick`, `Ui::drop_files`, `Ui::drop_tune`, `Ui::forget_tune` or
   anything in `sid_params::tune` or `sid_params::export` on an audio thread. `Slot::read` is the audio thread's.
 - Never treat `settings.patch.program` in the processor as the truth: `Engine::program` is.
@@ -272,6 +273,6 @@ to 6.9 dB for notes of 8 frames and up to 26.5 dB for notes of 50. One instrumen
 frames of noise) is too short for the measure. The figures are from before the extractor
 wrote pitch tables and have not been measured again.
 
-The unit tests cover the program bytes in both formats, the slot, the state section, the
+The unit tests cover the program bytes in all four formats, the slot, the state section, the
 call rate and which knobs a table sets. The panel and the
 page's audio path were checked by driving `docs/undead_sid.wasm` under Deno.

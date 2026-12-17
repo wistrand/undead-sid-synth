@@ -117,7 +117,7 @@ change to those contracts.
   2026-12-14), and `kite_circuit.sid`, the other tune written for `undead-sid`, for the lab
   page (user, 2026-12-16). Never add another tune to it without the user.
 - Never change the meaning of a saved program format (`sid_params::program`) once a build
-  has been published.
+  has been published. Formats 1 to 4 are fixed.
 - Always version releases by calendar: `YYYY.M.N`, N counting the releases of that month from 1, without leading
   zeros. The version says nothing about compatibility; the saved state's own rules do.
 

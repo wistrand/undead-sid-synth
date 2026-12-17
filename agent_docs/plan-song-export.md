@@ -29,7 +29,8 @@ the MIDI layout or the `Song` fields here; link to them.
 - Never change a parameter ID, the plugin ID or the meaning of state version 1 or of a
   program format for this. New saved data is a new tagged section (`state.rs`); a new
   program layout is a new format number (format 2 since 2026-12-14, for pitch tables;
-  format 3 since that evening, for gate ticks and the cut).
+  format 3 since that evening, for gate ticks and the cut; format 4 since 2026-12-16, for
+  waveform loops, pulse wraps and growing vibratos).
 
 ## Where this repository stands (checked against the source, 2026-12-14)
 
