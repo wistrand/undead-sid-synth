@@ -22,6 +22,14 @@ pub fn model(mos8580: i32) -> ChipModel {
     }
 }
 
+/// A chip as a tune finds it: the host has turned the volume on, long enough ago that
+/// it is no thump at the start. As `sid_player::stream::TuneStream` begins.
+pub fn settled(model: ChipModel, rate: u32, clock: u32) -> SidRunner {
+    let mut runner = SidRunner::with_clock(model, rate, clock);
+    runner.start_settled(sid_player::PSID_DEFAULT_VOLUME);
+    runner
+}
+
 pub struct Chip {
     runner: SidRunner,
     path: OutputPath,
@@ -40,9 +48,9 @@ pub struct Chip {
 impl Chip {
     pub fn new(rate: u32) -> Chip {
         let rate = rate.clamp(8_000, 192_000);
-        let mut runner = SidRunner::new(ChipModel::Mos6581, rate);
+        let mut runner = settled(ChipModel::Mos6581, rate, PAL_CLOCK_HZ);
         runner.reserve_events(QUEUE);
-        let blank = [ChipModel::Mos6581, ChipModel::Mos8580].map(|model| SidRunner::new(model, rate).snapshot());
+        let blank = [ChipModel::Mos6581, ChipModel::Mos8580].map(|model| settled(model, rate, PAL_CLOCK_HZ).snapshot());
         Chip { runner, path: OutputPath::c64(rate as f64), rate, clock: PAL_CLOCK_HZ, base: 0, blank, mutes: VecDeque::with_capacity(MUTES), out: vec![0.0; BLOCK] }
     }
 
@@ -53,9 +61,9 @@ impl Chip {
             return;
         }
         self.clock = clock;
-        self.runner = SidRunner::with_clock(ChipModel::Mos6581, self.rate, clock);
+        self.runner = settled(ChipModel::Mos6581, self.rate, clock);
         self.runner.reserve_events(QUEUE);
-        self.blank = [ChipModel::Mos6581, ChipModel::Mos8580].map(|model| SidRunner::with_clock(model, self.rate, clock).snapshot());
+        self.blank = [ChipModel::Mos6581, ChipModel::Mos8580].map(|model| settled(model, self.rate, clock).snapshot());
         self.path = OutputPath::c64(self.rate as f64);
         self.base = 0;
         self.mutes.clear();

@@ -19,6 +19,14 @@ const WARM_SECONDS: u64 = 1;
 const FADE_PER_SECOND: u64 = 125;
 const REGISTERS: usize = 25;
 
+/// A chip as a tune finds it: the volume the host turned on is no thump at the start.
+/// As `sid_player::stream::TuneStream` begins.
+fn settled(model: ChipModel, rate: u32, clock: u32) -> SidRunner {
+    let mut runner = SidRunner::with_clock(model, rate, clock);
+    runner.start_settled(sid_player::PSID_DEFAULT_VOLUME);
+    runner
+}
+
 pub struct TunePlayer {
     tune: Tune,
     runner: SidRunner,
@@ -54,7 +62,7 @@ impl TunePlayer {
         let video = sid_player::psid::Psid::parse_any(bytes)?.video;
         Ok(TunePlayer {
             tune: Tune::load_as(bytes, subsong, video)?,
-            runner: SidRunner::with_clock(model, rate, video.clock_hz()),
+            runner: settled(model, rate, video.clock_hz()),
             clock: video.clock_hz(),
             path: OutputPath::c64(rate as f64),
             model,

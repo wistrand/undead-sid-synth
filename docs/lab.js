@@ -1,9 +1,9 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3k';
+const VERSION = '2026.12.3o';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
-const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
+const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
 const COLORS = 8;           // instruments with a color of their own, the most used first
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -131,6 +131,20 @@ const frameAt = (cycle) => Math.max(0, after(frameCount, frameCycle, cycle) - 1)
 const writeAfter = (cycle) => after(writeCount, (index) => writes[index * 2], cycle);
 // A byte the player's call left in a register. 25 to 27: the volume's changes, low and high.
 const left = (frame, register) => frames[frame * FRAME_WORDS + 2 + (register >> 2)] >>> ((register & 3) * 8) & 255;
+// The share of the time until the next call that the tune's code took in a call, 0 to 1.
+const callLength = (frame) => frame + 1 < frameCount ? frameCycle(frame + 1) - frameCycle(frame) : frame > 0 ? frameCycle(frame) - frameCycle(frame - 1) : CLOCK / 50;
+const busyCycles = (frame) => frames[frame * FRAME_WORDS + 9];
+const busy = (frame) => Math.min(1, busyCycles(frame) / Math.max(1, callLength(frame)));
+// The lane's top: the first of these that the busiest call fits under, so that a player
+// that takes a twentieth of the frame is not a flat line.
+let cpuOf = null, cpuTop = 1;
+function cpuScale() {
+  if (cpuOf === frames && cpuScale.count === frameCount) return cpuTop;
+  let most = 0;
+  for (let f = 0; f < frameCount; f++) most = Math.max(most, busy(f));
+  cpuOf = frames; cpuScale.count = frameCount;
+  return cpuTop = [0.02, 0.05, 0.1, 0.2, 0.5, 1].find((top) => most <= top) ?? 1;
+}
 const leftWord = (frame, register) => left(frame, register) | left(frame, register + 1) << 8;
 
 // The registers at a cycle, and which of them this call of the player has written.
@@ -800,7 +814,7 @@ function showInstruments() {
 function showLegend() {
   const entry = (color, text) => { const i = make('i'); i.style.background = 'var(' + color + ')'; return make('span', {}, i, text); };
   el.legend.replaceChildren(entry('--v1', 'voice 1'), entry('--v2', 'voice 2'), entry('--v3', 'voice 3'),
-    make('span', { textContent: 'Box: the MIDI note. Line: the pitch in the registers. Striped: noise, whose MIDI number is not a pitch one hears. Register writes: solid for those that change a value, faint for the rest.' }));
+    make('span', { textContent: 'Box: the MIDI note. Line: the pitch in the registers. Striped: noise, whose MIDI number is not a pitch one hears. CPU time: the share of the time between two calls that the code of the tune runs, without the cycles the screen takes on a real machine. Register writes: solid for those that change a value, faint for the rest.' }));
 }
 
 // What an instrument's pitch table does, in words, and the MIDI notes it passes through.
@@ -1390,6 +1404,7 @@ const LANES = [
   { key: 'pulse', title: 'Pulse width', height: 52 },
   { key: 'cutoff', title: 'Filter cutoff', height: 52 },
   { key: 'volume', title: 'Volume', height: 40 },
+  { key: 'cpu', title: 'CPU time in the player', height: 40 },
   { key: 'writes', title: 'Register writes', height: 64 },
 ];
 let view = [0, 10 * CLOCK];
@@ -1541,6 +1556,7 @@ function drawTimeline(now) {
   g.fillText('100%', GUTTER - 4, lanes.pulse.top + 4); g.fillText('0', GUTTER - 4, lanes.pulse.bottom - 4);
   g.fillText('2047', GUTTER - 4, lanes.cutoff.top + 4); g.fillText('0', GUTTER - 4, lanes.cutoff.bottom - 4);
   g.fillText('15', GUTTER - 4, lanes.volume.top + 4); g.fillText('0', GUTTER - 4, lanes.volume.bottom - 4);
+  g.fillText(Math.round(cpuScale() * 100) + '%', GUTTER - 4, lanes.cpu.top + 4); g.fillText('0', GUTTER - 4, lanes.cpu.bottom - 4);
   if (strip) g.fillText('no note', GUTTER - 4, bottom + strip / 2);
   g.textAlign = 'left';
 }
@@ -1712,6 +1728,17 @@ function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
     const high = volume.bottom - left(f, 27) / 15 * height(volume), low = volume.bottom - left(f, 26) / 15 * height(volume);
     g.fillRect(x(frameCycle(f)), high, Math.max(1, perCall), Math.max(1, low - high));
   }
+  // CPU time: the busiest call of those that share a column.
+  const cpu = lanes.cpu, top = cpuScale(), group = Math.max(1, Math.ceil(1 / perCall));
+  g.fillStyle = style['--accent-2']; g.globalAlpha = 0.75;
+  for (let f = first - first % group; f <= last; f += group) {
+    let most = 0;
+    for (let k = f; k < f + group && k < frameCount; k++) most = Math.max(most, busy(k));
+    if (!most) continue;
+    const x0 = x(frameCycle(f)), x1 = f + group < frameCount ? x(frameCycle(f + group)) : x(end), tall = Math.max(1, Math.min(1, most / top) * height(cpu));
+    g.fillRect(x0, cpu.bottom - tall, Math.max(1, x1 - x0 - (perCall > 4 ? 1 : 0)), tall);
+  }
+  g.globalAlpha = 1;
   // Writes: one mark each when there is room, otherwise how many there are.
   const lane = lanes.writes;
   // By how many there are on the whole, so that it does not change back and forth.
@@ -1899,7 +1926,7 @@ el.lanes.addEventListener('pointerdown', (event) => {
     return;
   }
   const [, py] = place(event);
-  drag = { x: event.clientX, view: [...view], ruler: py < RULER, from: cycleAt(event), moved: false };
+  drag = { x: event.clientX, view: [...view], ruler: py < RULER || event.shiftKey, from: cycleAt(event), moved: false };
 });
 el.lanes.addEventListener('pointermove', (event) => {
   if (pointers.has(event.pointerId)) pointers.set(event.pointerId, event.clientX);
@@ -1960,7 +1987,10 @@ function hover(event) {
       else if (lane?.key === 'pulse') text = voices((v) => registers[v * 7 + 4] & 0x40 ? ((registers[v * 7 + 2] | (registers[v * 7 + 3] & 15) << 8) / 40.95).toFixed(1) + ' %' : 'no pulse');
       else if (lane?.key === 'cutoff') text = 'cutoff ' + (registers[22] << 3 | registers[21] & 7) + ' of 2047\nresonance ' + (registers[23] >> 4) + '\n' + modeText(registers[24]);
       else if (lane?.key === 'volume') text = 'volume ' + (registers[24] & 15) + ' of 15';
-      else if (lane?.key === 'writes') {
+      else if (lane?.key === 'cpu' && frameCount) {
+        const frame = frameAt(cycle), took = busyCycles(frame);
+        text = take ? 'The extracted notes run no code of the tune.' : took.toLocaleString('en') + ' of ' + Math.round(callLength(frame)).toLocaleString('en') + ' cycles, ' + (busy(frame) * 100).toFixed(1) + ' %' + (about && about.host === 'RSID' ? '\nall the time the CPU was not waiting for an interrupt' : '\nthe call of the player');
+      } else if (lane?.key === 'writes') {
         const near = writeAfter(cycle), reach = 5 * (view[1] - view[0]) / (el.lanes.clientWidth - GUTTER);
         const i = [near - 1, near].filter((k) => k >= 0 && k < writeCount).sort((a, b) => Math.abs(writes[a * 2] - cycle) - Math.abs(writes[b * 2] - cycle))[0];
         if (i !== undefined && Math.abs(writes[i * 2] - cycle) < reach) {

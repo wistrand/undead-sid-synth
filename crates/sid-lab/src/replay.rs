@@ -66,6 +66,8 @@ pub fn make(song: &Song, original: &[u8]) -> (Replay, String) {
         let volume = registers[24] & 0x0F;
         registers[26..].copy_from_slice(&[volume, volume]);
         replay.frames.extend(registers.chunks_exact(4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])));
+        // No tune's code runs here: no CPU time.
+        replay.frames.push(0);
         debug_assert_eq!(replay.frames.len() % FRAME_WORDS, 0);
     }
     (replay, text)

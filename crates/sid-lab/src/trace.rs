@@ -6,8 +6,9 @@ use sid_player::Tune;
 /// Words per recorded call of the player: the cycle it began, how many writes came before
 /// it, then 28 bytes: the 25 registers as it left them, and for sound played through the
 /// volume register how often the volume changed during the call (255 at most) and the
-/// lowest and highest value it took.
-pub const FRAME_WORDS: usize = 9;
+/// lowest and highest value it took. Last, the CPU cycles the tune's code took in the call
+/// ([Tune::busy_cycles]: for an RSID tune, every cycle the CPU was not waiting).
+pub const FRAME_WORDS: usize = 10;
 /// The longest recording, in seconds, and the most writes in one. Sampled sound makes the
 /// most, several thousand a second; this is more than ten minutes of it.
 const MAX_SECONDS: f64 = 1800.0;
@@ -117,6 +118,7 @@ impl Recorder {
         tail[25..].copy_from_slice(&[changes, low, high]);
         self.frames.extend([began as u32, before]);
         self.frames.extend(tail.chunks_exact(4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])));
+        self.frames.push(self.tune.busy_cycles().min(u32::MAX as u64) as u32);
         if self.total >= MAX_WRITES {
             self.stopped = Some(format!("the tune writes so much that the recording ends at {} writes", self.total));
             self.over = true;
