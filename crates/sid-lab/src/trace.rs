@@ -1,6 +1,5 @@
 //! A tune's register writes, recorded by running its code.
 
-use sid_core::PAL_CLOCK_HZ;
 use sid_player::psid::Psid;
 use sid_player::Tune;
 
@@ -43,9 +42,11 @@ fn wants_8580(bytes: &[u8]) -> bool {
 impl Recorder {
     pub fn new(bytes: &[u8], subsong: u32, seconds: f64) -> Result<(Recorder, String), String> {
         let header = Psid::parse_any(bytes)?;
-        let tune = Tune::load(bytes, subsong)?;
+        // On the machine the header names, as the analyzer runs it: cycles are that machine's.
+        let tune = Tune::load_as(bytes, subsong, header.video)?;
+        let clock = header.video.clock_hz();
         let about = format!(
-            "{{\"title\":{},\"author\":{},\"released\":{},\"songs\":{},\"song\":{},\"host\":\"{}\",\"mos8580\":{},\"rate\":{:.2}}}",
+            "{{\"title\":{},\"author\":{},\"released\":{},\"songs\":{},\"song\":{},\"host\":\"{}\",\"mos8580\":{},\"rate\":{:.2},\"clock\":{},\"ntsc\":{}}}",
             crate::notes::quoted(&field(bytes, 0x16)),
             crate::notes::quoted(&field(bytes, 0x36)),
             crate::notes::quoted(&field(bytes, 0x56)),
@@ -53,9 +54,11 @@ impl Recorder {
             subsong,
             if matches!(tune, Tune::Rsid(_)) { "RSID" } else { "PSID" },
             wants_8580(bytes),
-            PAL_CLOCK_HZ as f64 / tune.frame_cycles().max(1) as f64,
+            clock as f64 / tune.frame_cycles().max(1) as f64,
+            clock,
+            header.video == sid_player::Video::Ntsc,
         );
-        let target = (seconds.clamp(1.0, MAX_SECONDS) * PAL_CLOCK_HZ as f64) as u64;
+        let target = (seconds.clamp(1.0, MAX_SECONDS) * clock as f64) as u64;
         Ok((Recorder { tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), stopped: None }, about))
     }
 

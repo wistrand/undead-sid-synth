@@ -22,8 +22,8 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub fn new() -> Scope {
-        Scope { runner: SidRunner::new(ChipModel::Mos6581, RATE), levels: Vec::new(), curve: Vec::new() }
+    pub fn new(clock: u32) -> Scope {
+        Scope { runner: SidRunner::with_clock(ChipModel::Mos6581, RATE, clock), levels: Vec::new(), curve: Vec::new() }
     }
 
     /// From a saved state and the writes since, as the recorder's words: `count` points from

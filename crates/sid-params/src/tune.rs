@@ -27,7 +27,8 @@ pub const NOT_IN_A_PATCH: [u32; 8] = [params::MODEL, params::LEVEL, params::BEND
 pub struct Instruments {
     /// Most used first, each with the number of notes that used it (0 from a bank).
     pub patches: Vec<(Patch, usize)>,
-    /// Chip cycles between two calls of the tune's player. A PAL frame for most tunes.
+    /// Cycles of the plugin's chip (PAL) between two calls of the tune's player. A PAL frame
+    /// for most tunes; for an NTSC tune see [on_pal].
     pub frame_cycles: u32,
 }
 
@@ -42,6 +43,47 @@ impl Instruments {
     pub fn knobs(&self, index: usize) -> Knobs {
         to_knobs(&at_frame_rate(&self.patches[index].0, self.frame_cycles))
     }
+}
+
+/// A song for the plugin's chip, which is always on the PAL clock: the same notes at the
+/// same times and pitches. An NTSC tune's song counts cycles of a faster clock, and what
+/// its patches hold as register values (a fixed pitch, a slide's step, a swell's growth) is
+/// for that clock. Cycle counts are made PAL ones and those values scaled, so that every
+/// step lasts as long and every pitch is the same. A PAL tune's song is returned as it is.
+///
+/// A step of such a song's programs is then no PAL frame (16,468 cycles for a tune called
+/// once an NTSC frame), which [program_speed] and [at_frame_rate] take as any other rate.
+pub fn on_pal(mut song: sid_player::song::Song) -> sid_player::song::Song {
+    let (from, to) = (song.clock_hz.max(1) as u128, sid_core::PAL_CLOCK_HZ as u128);
+    if from == to {
+        return song;
+    }
+    let cycles = |count: u64| ((count as u128 * to + from / 2) / from) as u64;
+    let register = |value: f64| (value * from as f64 / to as f64).round();
+    let signed = |value: i16| register(value as f64).clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+    for patch in &mut song.patches {
+        match &mut patch.pitch {
+            PitchProg::Table { steps, end } => {
+                for step in steps.iter_mut() {
+                    if let PitchStep::Abs(value) = step {
+                        *value = register(*value as f64).min(u16::MAX as f64) as u16;
+                    }
+                }
+                if let TableEnd::Slide { step, .. } = end {
+                    *step = signed(*step);
+                }
+            }
+            PitchProg::Swell(swell) => swell.growth = signed(swell.growth),
+            _ => {}
+        }
+    }
+    for note in &mut song.notes {
+        (note.start_cycle, note.end_cycle) = (cycles(note.start_cycle), cycles(note.end_cycle));
+    }
+    song.frame_cycles = cycles(song.frame_cycles as u64).max(1) as u32;
+    song.duration_cycles = cycles(song.duration_cycles);
+    song.clock_hz = sid_core::PAL_CLOCK_HZ;
+    song
 }
 
 /// [Program::speed] for a tune that calls its player every `frame_cycles` chip cycles:
@@ -80,7 +122,7 @@ impl Extraction {
     /// The instruments as the tune had them, with the tune's call rate.
     pub fn finish(self) -> Result<Instruments, String> {
         // The song, not the plain list: only the song says how often the player ran.
-        let song = self.0.finish_song()?;
+        let song = on_pal(self.0.finish_song()?);
         let ranked: Vec<(Patch, usize)> = song
             .patches
             .iter()
@@ -101,7 +143,13 @@ impl Extraction {
 /// it is: its programs then run up to a few percent off, or, for a tune slower than the
 /// frame, faster than it did.
 pub fn calls_per_frame(frame_cycles: u32) -> u32 {
-    let ratio = sid_player::PAL_FRAME_CYCLES as f64 / frame_cycles.max(1) as f64;
+    calls_in(sid_player::PAL_FRAME_CYCLES as f64, frame_cycles)
+}
+
+/// [calls_per_frame] for a frame of `frame` cycles: an NTSC tune's own frame, to say how it
+/// called its player.
+pub fn calls_in(frame: f64, frame_cycles: u32) -> u32 {
+    let ratio = frame / frame_cycles.max(1) as f64;
     let whole = ratio.round();
     if (2.0..=16.0).contains(&whole) && (ratio - whole).abs() < 0.05 * whole {
         whole as u32
@@ -692,6 +740,28 @@ mod retime_tests {
     }
 
     const HALF: u32 = sid_player::PAL_FRAME_CYCLES as u32 / 2;
+
+    #[test]
+    fn an_ntsc_song_is_made_one_for_the_pal_chip() {
+        use sid_player::song::{Song, SongNote};
+        let patches = vec![patch("patch a 0A0A 41 - steady -")];
+        let pal = Song { clock_hz: sid_core::PAL_CLOCK_HZ, frame_cycles: 19_656, duration_cycles: 985_248, patches: patches.clone(), notes: Vec::new() };
+        assert_eq!(on_pal(pal.clone()), pal);
+
+        let mut slide = patches[0].clone();
+        slide.pitch = PitchProg::Table { steps: vec![PitchStep::Abs(10_000), PitchStep::Rel(-300)], end: TableEnd::Slide { step: -100, frames: 7 } };
+        let mut swell = patches[0].clone();
+        swell.pitch = PitchProg::Swell(Swell { delay: 2, low: -2, high: 2, start: 1, depth: 30, growth: 1000, frames: 9 });
+        let note = SongNote { start_cycle: 1_022_727, end_cycle: 2 * 1_022_727, voice: 0, root: Some(60), tuning_cents: 3, patch: Some(0), tied: false, restarts: false, restruck: false };
+        let song = on_pal(Song { clock_hz: sid_core::NTSC_CLOCK_HZ, frame_cycles: 17_095, duration_cycles: 3 * 1_022_727, patches: vec![slide, swell], notes: vec![note.clone()] });
+        // A second is a second, and a step lasts as long as it did.
+        assert_eq!((song.clock_hz, song.frame_cycles, song.duration_cycles), (985_248, 16_469, 3 * 985_248));
+        assert_eq!(song.notes, [SongNote { start_cycle: 985_248, end_cycle: 2 * 985_248, ..note }]);
+        // Register values are larger on the slower clock, for the same pitch; cents and counts are as they were.
+        assert_eq!(song.patches[0].pitch, PitchProg::Table { steps: vec![PitchStep::Abs(10_380), PitchStep::Rel(-300)], end: TableEnd::Slide { step: -104, frames: 7 } });
+        assert_eq!(song.patches[1].pitch, PitchProg::Swell(Swell { delay: 2, low: -2, high: 2, start: 1, depth: 30, growth: 1038, frames: 9 }));
+        assert_eq!(program_speed(song.frame_cycles), 306);
+    }
 
     fn patch(line: &str) -> Patch {
         Patch::parse_line(line).unwrap().unwrap()

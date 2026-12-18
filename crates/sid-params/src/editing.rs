@@ -92,7 +92,7 @@ fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>,
     if bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") {
         let songs = crate::tune::songs(bytes);
         let song = subsong.min(songs - 1);
-        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song, chip: chip_of(bytes) }));
+        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song, chip: chip_of(bytes), ntsc: sid_player::psid::Psid::parse_any(bytes).is_ok_and(|head| head.video == sid_player::Video::Ntsc) }));
     }
     match crate::tune::bank(bytes) {
         Some(found) => Ok(Box::new(BankReading { found })),
@@ -207,7 +207,7 @@ impl sid_editor::TuneJob for BankReading {
 
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
         // No title: the editor shows the file's name.
-        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found), songs: 1, song: 0, chip: None })
+        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found), songs: 1, song: 0, chip: None, ntsc: false })
     }
 }
 
@@ -218,6 +218,7 @@ struct TuneReading {
     songs: u32,
     song: u32,
     chip: Option<usize>,
+    ntsc: bool,
 }
 
 #[cfg(feature = "tune")]
@@ -229,7 +230,7 @@ impl sid_editor::TuneJob for TuneReading {
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
         // A tune that only plays samples has no instruments. It is a tune all the same.
         let patches = self.extraction.finish().map_or_else(|_| Vec::new(), |found| patch_infos(&found));
-        Ok(sid_editor::Tune { title: self.title, patches, songs: self.songs, song: self.song, chip: self.chip })
+        Ok(sid_editor::Tune { title: self.title, patches, songs: self.songs, song: self.song, chip: self.chip, ntsc: self.ntsc })
     }
 }
 

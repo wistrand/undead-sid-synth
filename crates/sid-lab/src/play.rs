@@ -26,6 +26,7 @@ pub struct Chip {
     runner: SidRunner,
     path: OutputPath,
     rate: u32,
+    clock: u32,
     /// The recording's cycle at the runner's cycle 0.
     base: u64,
     /// A chip just switched on, 6581 and 8580: restoring one does not allocate, making a
@@ -42,7 +43,22 @@ impl Chip {
         let mut runner = SidRunner::new(ChipModel::Mos6581, rate);
         runner.reserve_events(QUEUE);
         let blank = [ChipModel::Mos6581, ChipModel::Mos8580].map(|model| SidRunner::new(model, rate).snapshot());
-        Chip { runner, path: OutputPath::c64(rate as f64), rate, base: 0, blank, mutes: VecDeque::with_capacity(MUTES), out: vec![0.0; BLOCK] }
+        Chip { runner, path: OutputPath::c64(rate as f64), rate, clock: PAL_CLOCK_HZ, base: 0, blank, mutes: VecDeque::with_capacity(MUTES), out: vec![0.0; BLOCK] }
+    }
+
+    /// Plays a recording made on a machine with another clock from here on. Allocates: never
+    /// from the render call.
+    pub fn set_clock(&mut self, clock: u32) {
+        if clock == self.clock {
+            return;
+        }
+        self.clock = clock;
+        self.runner = SidRunner::with_clock(ChipModel::Mos6581, self.rate, clock);
+        self.runner.reserve_events(QUEUE);
+        self.blank = [ChipModel::Mos6581, ChipModel::Mos8580].map(|model| SidRunner::with_clock(model, self.rate, clock).snapshot());
+        self.path = OutputPath::c64(self.rate as f64);
+        self.base = 0;
+        self.mutes.clear();
     }
 
     pub fn settle(&self) -> u32 {
@@ -92,7 +108,7 @@ impl Chip {
             }
             let left = count - done;
             let length = self.mutes.front().map_or(left, |&(cycle, _)| {
-                let samples = (cycle - self.runner.cycle()) * self.rate as u64 / PAL_CLOCK_HZ as u64;
+                let samples = (cycle - self.runner.cycle()) * self.rate as u64 / self.clock as u64;
                 (samples as usize).clamp(1, left)
             });
             self.runner.process(&mut out[done..done + length]);
@@ -172,7 +188,7 @@ mod tests {
         let (writes, end) = recording(3.0);
         for model in [ChipModel::Mos6581, ChipModel::Mos8580] {
             let bytes: Vec<u8> = writes.iter().flat_map(|word| word.to_le_bytes()).collect();
-            let mut states = States::new(model);
+            let mut states = States::new(model, PAL_CLOCK_HZ);
             states.run(&bytes, end);
             let at = 15;
             let mut jumped = Chip::new(RATE);

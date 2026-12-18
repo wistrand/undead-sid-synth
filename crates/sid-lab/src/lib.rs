@@ -33,6 +33,8 @@ static mut REPLAY: Option<replay::Replay> = None;
 static mut STATES: Option<state::States> = None;
 static mut CHIPS: Option<[play::Chip; 2]> = None;
 static mut SCOPE: Option<scope::Scope> = None;
+/// The clock of the machine the recording at hand was made on.
+static mut CLOCK: u32 = sid_core::PAL_CLOCK_HZ;
 
 /// The largest input taken: more than any .sid file or batch of writes.
 const INPUT_MAX: u32 = 1 << 24;
@@ -197,11 +199,30 @@ pub extern "C" fn replay_frames_length() -> u32 {
     global!(REPLAY).as_ref().map_or(0, |replay| replay.frames.len() as u32)
 }
 
+// ---- the machine's clock -------------------------------------------------------
+
+/// Says which machine the recording was made on, by its clock in Hz ("clock" in what
+/// [trace_begin] tells): the NTSC one, or else PAL. For [state_begin], [scope_run] and the
+/// chips that play, each of which begins anew. Allocates if it changes the clock: never
+/// call it from the render call.
+#[no_mangle]
+pub extern "C" fn lab_clock(hz: u32) {
+    let hz = if hz == sid_core::NTSC_CLOCK_HZ { hz } else { sid_core::PAL_CLOCK_HZ };
+    if *global!(CLOCK) == hz {
+        return;
+    }
+    *global!(CLOCK) = hz;
+    *global!(SCOPE) = None;
+    if let Some(chips) = global!(CHIPS) {
+        chips.iter_mut().for_each(|chip| chip.set_clock(hz));
+    }
+}
+
 // ---- saved states -----------------------------------------------------------
 
 #[no_mangle]
 pub extern "C" fn state_begin(mos8580: i32) {
-    *global!(STATES) = Some(state::States::new(play::model(mos8580)));
+    *global!(STATES) = Some(state::States::new(play::model(mos8580), *global!(CLOCK)));
 }
 
 /// Takes `count` more writes from the input, as [trace_writes] gives them, and runs the
@@ -262,7 +283,9 @@ fn chip(index: u32) -> Option<&'static mut play::Chip> {
 /// up. No other `chip_*` call allocates.
 #[no_mangle]
 pub extern "C" fn chip_init(rate: f64) {
-    *global!(CHIPS) = Some([play::Chip::new(rate as u32), play::Chip::new(rate as u32)]);
+    let mut chips = [play::Chip::new(rate as u32), play::Chip::new(rate as u32)];
+    chips.iter_mut().for_each(|chip| chip.set_clock(*global!(CLOCK)));
+    *global!(CHIPS) = Some(chips);
 }
 
 /// Samples that must pass after [chip_restore] before the output is the chip's again.
@@ -317,7 +340,8 @@ pub extern "C" fn chip_render(index: u32, count: u32, fade: i32) -> *const f32 {
 // ---- the chip's inside, for display --------------------------------------------
 
 fn scope_parts() -> &'static mut scope::Scope {
-    global!(SCOPE).get_or_insert_with(scope::Scope::new)
+    let clock = *global!(CLOCK);
+    global!(SCOPE).get_or_insert_with(|| scope::Scope::new(clock))
 }
 
 /// The input holds a saved state of `state` bytes, then `count` writes of eight bytes from

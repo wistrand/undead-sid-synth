@@ -49,6 +49,17 @@ A window opened on a project whose program is playing starts with it on.
 
 ## Reading a tune or a bank
 
+An NTSC tune (its header says NTSC alone) is run by the extractor on an NTSC machine, so its
+song counts cycles of the NTSC clock and its patches hold register values for it. The plugin
+has no PAL/NTSC switch: its chip is always on the PAL clock, and `tune::on_pal` converts the
+song once, in `Extraction::finish` and in `Export::finish`. Cycle counts become PAL ones;
+fixed pitches, slide steps and swell growth are multiplied by 1.038; cents and step counts
+need nothing. A step of such a tune is then 16,469 PAL cycles, which the program plays at
+speed 306 (59.77 steps a second where the tune has 59.83) and the knobs get by re-timing, as
+for any tune on a timer of its own. Format 4 holds that; nothing new is saved. PLAY and the
+export's reference and samples run the tune on its own machine and clock.
+Not measured: the envelopes of a PAL chip against an NTSC tune's steps (3.8 % slower).
+
 `EditorParams::load_tune` takes the file's bytes and returns a `TuneJob`. `Ui::tick` calls
 `TuneJob::step` once per frame (the window adds a second slice, since its frames are 33 ms
 apart) until it returns 1, then `finish`. A slice plays 30 tune frames: 10 to 15 ms

@@ -23,8 +23,9 @@ pub struct States {
 }
 
 impl States {
-    pub fn new(model: ChipModel) -> States {
-        let runner = SidRunner::new(model, RATE);
+    /// `clock`: that of the machine the recording was made on.
+    pub fn new(model: ChipModel, clock: u32) -> States {
+        let runner = SidRunner::with_clock(model, RATE, clock);
         let size = runner.snapshot().len();
         States { runner, size, blobs: Vec::new(), points: Vec::new() }
     }

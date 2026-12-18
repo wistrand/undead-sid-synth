@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use sid_core::analog::OutputPath;
-use sid_core::{ChipModel, SidRunner, PAL_CLOCK_HZ};
+use sid_core::{ChipModel, SidRunner};
 use sid_player::Tune;
 
 /// How far the tune's code runs ahead of the samples, in cycles. A write has to be queued
@@ -25,6 +25,8 @@ pub struct TunePlayer {
     path: OutputPath,
     model: ChipModel,
     rate: u64,
+    /// The clock of the machine the tune's header names: tune and chip both run on it.
+    clock: u32,
     /// Samples rendered, and how many of them were before the runner's cycle 0.
     samples: u64,
     base: u64,
@@ -49,9 +51,11 @@ impl TunePlayer {
         if !(8_000..=192_000).contains(&rate) {
             return Err(format!("unsupported sample rate {rate}"));
         }
+        let video = sid_player::psid::Psid::parse_any(bytes)?.video;
         Ok(TunePlayer {
-            tune: Tune::load(bytes, subsong)?,
-            runner: SidRunner::new(model, rate),
+            tune: Tune::load_as(bytes, subsong, video)?,
+            runner: SidRunner::with_clock(model, rate, video.clock_hz()),
+            clock: video.clock_hz(),
             path: OutputPath::c64(rate as f64),
             model,
             rate: rate as u64,
@@ -82,7 +86,7 @@ impl TunePlayer {
     }
 
     fn cycle_at(&self, samples: u64) -> u64 {
-        samples * PAL_CLOCK_HZ as u64 / self.rate
+        samples * self.clock as u64 / self.rate
     }
 
     /// Goes on with the tune on another chip, from the next sample on.
@@ -99,7 +103,7 @@ impl TunePlayer {
             self.path.process_buf(&mut tail);
             self.tail = tail.into();
         }
-        self.runner = SidRunner::new(model, self.rate as u32);
+        self.runner = SidRunner::with_clock(model, self.rate as u32, self.clock);
         self.path = OutputPath::c64(self.rate as f64);
         self.base = self.samples - warm;
         let from = self.cycle_at(self.base);

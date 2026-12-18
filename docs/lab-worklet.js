@@ -2,7 +2,7 @@
 // two chips (crates/sid-lab/src/play.rs): one is heard while the other is brought to where
 // playback goes next, for a jump, the start of a loop, other mutes or another model. Then they
 // swap, so the sound does not stop.
-const CLOCK = 985248;
+let CLOCK = 985248;   // of the machine the recording is of; the page says when it is the NTSC one
 const REPORT_SAMPLES = 1024;
 const PREPARE = 384;                   // samples a preparing chip plays per block, unheard
 const WARM_UP = CLOCK / 4;             // how long a chip with no saved state runs before it is heard
@@ -66,6 +66,11 @@ class LabProcessor extends AudioWorkletProcessor {
       this.settle = Math.ceil(this.x.chip_settle() * CLOCK / sampleRate) + 2;
       this.interval = this.x.state_interval();
       this.port.postMessage({ type: 'ready' });
+    } else if (m.type === 'clock') {
+      // Between tunes, after a reset: the chips begin anew.
+      CLOCK = m.clock;
+      this.x.lab_clock(m.clock);
+      this.settle = Math.ceil(this.x.chip_settle() * CLOCK / sampleRate) + 2;
     } else if (m.type === 'reset') {
       this.reset();
       this.mos8580 = m.mos8580;

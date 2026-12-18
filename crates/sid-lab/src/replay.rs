@@ -1,22 +1,28 @@
 //! The analyzer's notes and instruments played back as register writes, and how far they
 //! are the tune's: [sid_player::recon], in the form the page has the tune's recording in.
 
-use sid_core::{RegWrite, PAL_FRAME_CYCLES};
+use sid_core::RegWrite;
 use sid_player::recon::{self, Share};
 use sid_player::song::Song;
 
 use crate::trace::FRAME_WORDS;
 
 pub struct Replay {
-    /// As [crate::trace::Recorder]'s, a frame being a PAL frame.
+    /// As [crate::trace::Recorder]'s, a frame being one of the tune's machine.
     pub writes: Vec<u32>,
     pub frames: Vec<u32>,
 }
 
-/// How far into a PAL frame the tune's notes start, for most of them. The replay writes at
+/// A video frame of the machine the song's cycles are of, in cycles.
+fn frame_cycles(song: &Song) -> u64 {
+    let video = if song.clock_hz == sid_core::NTSC_CLOCK_HZ { sid_player::Video::Ntsc } else { sid_player::Video::Pal };
+    video.frame_cycles() as u64
+}
+
+/// How far into a frame the tune's notes start, for most of them. The replay writes at
 /// the start of the frame instead; moved by this much the two start together.
 pub fn shift(song: &Song) -> u64 {
-    let mut phases: Vec<u64> = song.notes.iter().map(|note| note.start_cycle % PAL_FRAME_CYCLES).collect();
+    let mut phases: Vec<u64> = song.notes.iter().map(|note| note.start_cycle % frame_cycles(song)).collect();
     phases.sort_unstable();
     phases.get(phases.len() / 2).copied().unwrap_or(0)
 }
@@ -30,8 +36,9 @@ pub fn make(song: &Song, original: &[u8]) -> (Replay, String) {
     let report = recon::compare(song, &original, &played);
     let share = |share: Share| if share.of == 0 { "null".to_string() } else { format!("{:.5}", share.fraction()) };
     let shift = shift(song);
+    let frame_cycles = frame_cycles(song);
     let text = format!(
-        "{{\"shift\":{shift},\"frame\":{PAL_FRAME_CYCLES},\"notes\":{},\"played\":{},\"gate\":{},\"waveform\":{},\"ring\":{},\"pitch\":{},\"cents\":{:.2},\"after\":{},\"pulse\":{:.5},\"routing\":{},\"mode\":{},\"cutoff\":{:.5}}}",
+        "{{\"shift\":{shift},\"frame\":{frame_cycles},\"notes\":{},\"played\":{},\"gate\":{},\"waveform\":{},\"ring\":{},\"pitch\":{},\"cents\":{:.2},\"after\":{},\"pulse\":{:.5},\"routing\":{},\"mode\":{},\"cutoff\":{:.5}}}",
         report.notes,
         report.notes_played,
         share(report.gate),
@@ -47,9 +54,9 @@ pub fn make(song: &Song, original: &[u8]) -> (Replay, String) {
     );
     let mut replay = Replay { writes: Vec::with_capacity(played.len() * 2), frames: Vec::new() };
     let (mut registers, mut next) = ([0u8; 28], 0);
-    for frame in 0..song.duration_cycles.div_ceil(PAL_FRAME_CYCLES) {
-        replay.frames.extend([(frame * PAL_FRAME_CYCLES + shift) as u32, next as u32]);
-        while let Some(write) = played.get(next).filter(|write| write.cycle < (frame + 1) * PAL_FRAME_CYCLES) {
+    for frame in 0..song.duration_cycles.div_ceil(frame_cycles) {
+        replay.frames.extend([(frame * frame_cycles + shift) as u32, next as u32]);
+        while let Some(write) = played.get(next).filter(|write| write.cycle < (frame + 1) * frame_cycles) {
             replay.writes.extend([(write.cycle + shift) as u32, write.addr as u32 | (write.val as u32) << 8]);
             if write.addr < 25 {
                 registers[write.addr as usize] = write.val;

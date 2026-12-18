@@ -736,7 +736,7 @@ impl Ui {
                 self.tune = Some(title.clone());
                 if count > 0 {
                     self.select_patch(self.factory);
-                    self.say(format!("{count} FROM {title}"));
+                    self.say(format!("{count} FROM {title}{}", if tune.ntsc { ", NTSC" } else { "" }));
                 } else {
                     // A tune that only plays samples: there is nothing for the list, but it
                     // can be played. An instrument of the tune before is gone from the list.
@@ -746,7 +746,7 @@ impl Ui {
                     self.say(if self.panel.params.play_tune.is_some() { "NO INSTRUMENTS, TRY PLAY" } else { "NO INSTRUMENT FOUND" }.to_string());
                 }
                 self.song = (tune.song, tune.songs.max(1));
-                self.shared.set_tune(crate::Tune { title, patches: tune.patches, songs: tune.songs, song: tune.song, chip: tune.chip });
+                self.shared.set_tune(crate::Tune { title, patches: tune.patches, songs: tune.songs, song: tune.song, chip: tune.chip, ntsc: tune.ntsc });
                 // The export is of the tune now in the list, or of none.
                 self.shared.set_source(source);
                 self.export = None;

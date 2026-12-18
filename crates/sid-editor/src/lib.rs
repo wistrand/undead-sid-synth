@@ -326,6 +326,9 @@ pub struct Tune {
     /// The chip the file asks for, as the chip model parameter's choice from 0, if it asks
     /// for one.
     pub chip: Option<usize>,
+    /// The file is for an NTSC machine. Its patches are for the plugin's PAL chip all the
+    /// same; the footer says so that the header's PAL is not read as the tune's.
+    pub ntsc: bool,
 }
 
 /// A `.sid` file as it was dropped: what it holds, for reading another of its subsongs,

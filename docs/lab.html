@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.3h">
-<link rel="stylesheet" href="lab.css?v=2026.12.3h">
+<link rel="stylesheet" href="style.css?v=2026.12.3k">
+<link rel="stylesheet" href="lab.css?v=2026.12.3k">
 </head>
 <body class="lab">
 
@@ -118,6 +118,9 @@
     <span class="group segmented push" role="group" aria-label="Chip">
       <button type="button" id="chip0" aria-pressed="true">6581</button><button type="button" id="chip1" aria-pressed="false">8580</button>
     </span>
+    <span class="group segmented" role="group" aria-label="Machine">
+      <button type="button" id="machine0" aria-pressed="true" title="Run the tune on a PAL machine: 50 frames a second, the slower clock. An export is of the tune as its file says.">PAL</button><button type="button" id="machine1" aria-pressed="false" title="Run the tune on an NTSC machine: 60 frames a second, the faster clock. An export is of the tune as its file says.">NTSC</button>
+    </span>
     <span class="group segmented" role="group" aria-label="What is played">
       <button type="button" id="take0" aria-pressed="true" title="What the tune itself writes to the chip">Original</button><button type="button" id="take1" aria-pressed="false" disabled title="The analyzer's notes and instruments, played back on the same voices">Extracted</button>
     </span>
@@ -200,6 +203,6 @@
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3h" type="module"></script>
+<script src="lab.js?v=2026.12.3k" type="module"></script>
 </body>
 </html>

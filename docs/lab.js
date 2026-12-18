@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3h';
-const CLOCK = 985248;
+const VERSION = '2026.12.3k';
+let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
 const COLORS = 8;           // instruments with a color of their own, the most used first
@@ -12,7 +12,7 @@ const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, R
 const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
 $('build').textContent = VERSION;
-const el = Object.fromEntries(['filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+const el = Object.fromEntries(['machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
 const make = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -167,8 +167,22 @@ async function wasm() {
   return module;
 }
 
+// The machine a file's header names: NTSC only if it says NTSC alone (version 2 and later).
+const HEADER_FLAGS = 0x77;
+const hasFlags = (bytes) => (bytes[4] << 8 | bytes[5]) >= 2 && bytes.length > HEADER_FLAGS;
+const fileNtsc = (bytes) => hasFlags(bytes) && (bytes[HEADER_FLAGS] >> 2 & 3) === 2;
+// The file as one for the other machine, for the recording and the analyzer alone: the
+// tune that is kept, and exported, stays as it was opened.
+function forMachine(bytes, ntsc) {
+  if (ntsc === null || ntsc === fileNtsc(bytes) || !hasFlags(bytes)) return bytes;
+  const copy = bytes.slice();
+  copy[HEADER_FLAGS] = copy[HEADER_FLAGS] & ~0x0C | (ntsc ? 8 : 4);
+  return copy;
+}
+let machine = null;       // true NTSC, false PAL, when the user chose; null for the file's own
+
 let opening = 0;
-async function open(bytes, name, wanted) {
+async function open(bytes, name, wanted, as = null) {
   const mine = ++opening;
   const magic = String.fromCharCode(...bytes.subarray(0, 4));
   if (bytes.length < 0x76 || bytes.length > 131072 || !/^[PR]SID$/.test(magic)) return say(name + ' is not a .sid tune.', true);
@@ -180,6 +194,7 @@ async function open(bytes, name, wanted) {
   pause();
   clearRecording();
   tune = { bytes, name };
+  machine = as;
   song = wanted ?? Math.max(0, first);
   cursor = 0; loop = null; selected = -1; instrument = -1; following = true;
   muted.clear(); mutedVoices = 0;
@@ -188,7 +203,7 @@ async function open(bytes, name, wanted) {
   view = [0, 10 * CLOCK];
   if (!exporting) exportSay('');
   say('Running the tune.');
-  const job = { module, tune: bytes, song, seconds: Number(el.length.value) };
+  const job = { module, tune: forMachine(bytes, machine), song, seconds: Number(el.length.value) };
   worker({ ...job, job: 'trace' }, onTrace);
   worker({ ...job, job: 'notes' }, onNotes);
   show();
@@ -220,7 +235,7 @@ function worker(first, handler) {
 function stateWorker(chip, which = 0) {
   if (takes[which].asked[chip]) return;
   takes[which].asked[chip] = true;
-  const it = worker({ module, job: 'states', mos8580: chip }, onStates);
+  const it = worker({ module, job: 'states', mos8580: chip, clock: CLOCK }, onStates);
   it.take = which;
   it.chip = chip;
   it.fed = 0;
@@ -267,6 +282,8 @@ function onTrace(m, it) {
   if (m.type === 'failed') return cannotPlay(m.text);
   if (m.type === 'about') {
     about = m.about;
+    CLOCK = about.clock || 985248;
+    if (node) node.port.postMessage({ type: 'clock', clock: CLOCK });
     if (!chipChosen && about.mos8580 !== Boolean(mos8580)) setChip(about.mos8580 ? 1 : 0);
     stateWorker(mos8580);
     return show();
@@ -423,6 +440,7 @@ function audio() {
 
 function sendRecording() {
   node.port.postMessage({ type: 'reset', mos8580 });
+  node.port.postMessage({ type: 'clock', clock: CLOCK });
   takes.forEach((it, take) => {
     node.port.postMessage({ type: 'trace', take, writes: it.writes.slice(0, it.writeCount * 2), end: it.end, complete: it.complete });
     it.states.forEach((list, chip) => list.forEach((blobs) => node.port.postMessage({ type: 'states', take, mos8580: chip, blobs, size: stateSize })));
@@ -670,7 +688,11 @@ function show() {
   el.empty.hidden = true;
   el.bench.hidden = el.mix.hidden = false;
   el.title.textContent = about ? about.title || tune.name : tune.name;
-  el.by.textContent = about ? [about.author, about.released, about.host + ' at ' + about.rate.toFixed(0) + ' calls a second', 'made for the ' + (about.mos8580 ? '8580' : '6581')].filter(Boolean).join(' · ') : '';
+  el.by.textContent = about ? [about.author, about.released, about.host + ' at ' + about.rate.toFixed(0) + ' calls a second', (fileNtsc(tune.bytes) ? 'NTSC' : 'PAL') + (about.ntsc !== fileNtsc(tune.bytes) ? ', run as ' + (about.ntsc ? 'NTSC' : 'PAL') : ''), 'made for the ' + (about.mos8580 ? '8580' : '6581')].filter(Boolean).join(' · ') : '';
+  const ntsc = about ? about.ntsc : machine ?? fileNtsc(tune.bytes);
+  el.machine0.setAttribute('aria-pressed', String(!ntsc));
+  el.machine1.setAttribute('aria-pressed', String(ntsc));
+  el.machine0.disabled = el.machine1.disabled = !hasFlags(tune.bytes);
   el.songs.hidden = !about || about.songs < 2;
   if (about) el.song.textContent = 'Song ' + (song + 1) + ' of ' + about.songs;
   el.songBack.disabled = song <= 0;
@@ -1204,7 +1226,7 @@ function scopeJob(now) {
   const input = new Uint8Array(stateSize + played.length);
   input.set(state);
   input.set(played, stateSize);
-  return { input, state: stateSize, from, step: SCOPE_STEP, points, traces: TRACES, muted: mutedAt(from) };
+  return { input, state: stateSize, from, step: SCOPE_STEP, points, traces: TRACES, muted: mutedAt(from), clock: CLOCK };
 }
 
 // Run by a worker of the page's own, so that the page does not wait for it. It is asked one
@@ -2165,9 +2187,13 @@ async function openDemo(name) {
 el.open.addEventListener('click', () => el.file.click());
 el.file.addEventListener('change', () => { openFile(el.file.files[0]); el.file.value = ''; });
 for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => { button.blur(); openDemo(button.dataset.demo); });
-el.songBack.addEventListener('click', () => open(tune.bytes, tune.name, song - 1));
-el.songOn.addEventListener('click', () => open(tune.bytes, tune.name, song + 1));
-el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.name, song); });
+el.songBack.addEventListener('click', () => open(tune.bytes, tune.name, song - 1, machine));
+el.songOn.addEventListener('click', () => open(tune.bytes, tune.name, song + 1, machine));
+// Another machine is another run of the tune's code: the recording is made again.
+for (const [button, ntsc] of [[el.machine0, false], [el.machine1, true]]) {
+  button.addEventListener('click', () => { if (tune && (machine ?? fileNtsc(tune.bytes)) !== ntsc) open(tune.bytes, tune.name, song, ntsc); });
+}
+el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.name, song, machine); });
 for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); el.lab.classList.add('drag'); });
 for (const type of ['dragleave', 'drop']) document.addEventListener(type, (event) => { event.preventDefault(); if (type === 'drop' || !event.relatedTarget) el.lab.classList.remove('drag'); });
 document.addEventListener('drop', (event) => openFile(event.dataTransfer.files[0]));

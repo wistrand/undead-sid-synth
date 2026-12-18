@@ -20,7 +20,7 @@ use sid_player::stream::TuneStream;
 use crate::ableton::{self, SetTrack};
 use crate::params;
 use crate::reaper::{self, AudioTrack, ProjectTrack};
-use crate::tune::{at_frame_rate, bank_rate_comment, calls_per_frame, to_knobs, to_program, MAX_BANK_PATCHES};
+use crate::tune::{at_frame_rate, bank_rate_comment, calls_in, on_pal, to_knobs, to_program, MAX_BANK_PATCHES};
 use crate::zip::{self, ZipError};
 
 /// The number in mapping.json's "format". Raise it when a field changes meaning; adding
@@ -60,9 +60,17 @@ pub struct Source {
     pub file_bytes: usize,
     /// The chip the header asks for; 6581 if it does not say.
     pub model: ChipModel,
+    /// The machine the header names, which the tune is run on. The package is for the
+    /// plugin's chip, a PAL one, whatever this is ([crate::tune::on_pal]).
+    pub video: sid_player::Video,
 }
 
 impl Source {
+    /// One frame of the tune's machine, in cycles of the plugin's chip.
+    fn frame(&self) -> f64 {
+        self.video.frame_cycles() as f64 * sid_core::PAL_CLOCK_HZ as f64 / self.video.clock_hz() as f64
+    }
+
     fn read(bytes: &[u8], subsong: u32) -> Result<Source, String> {
         let kind = match bytes.get(..4) {
             Some(b"PSID") => "PSID",
@@ -76,7 +84,7 @@ impl Source {
         }
         // Version 2 and later: flag bits 4 and 5 name the chip; 2 is the 8580 alone.
         let model = if word(4) >= 2 && word(0x76) >> 4 & 3 == 2 { ChipModel::Mos8580 } else { ChipModel::Mos6581 };
-        Ok(Source { title: header_text(bytes, 0x16), author: header_text(bytes, 0x36), released: header_text(bytes, 0x56), kind, songs, subsong, file_bytes: bytes.len(), model })
+        Ok(Source { title: header_text(bytes, 0x16), author: header_text(bytes, 0x36), released: header_text(bytes, 0x56), kind, songs, subsong, file_bytes: bytes.len(), model, video: sid_player::psid::Psid::parse_any(bytes)?.video })
     }
 }
 
@@ -148,12 +156,12 @@ struct SoundRender {
 }
 
 impl SoundRender {
-    fn new(model: ChipModel, writes: &[sid_core::trace::RegWrite], duration_cycles: u64) -> SoundRender {
-        let mut runner = sid_core::SidRunner::new(model, REFERENCE_RATE);
+    fn new(model: ChipModel, writes: &[sid_core::trace::RegWrite], duration_cycles: u64, clock_hz: u32) -> SoundRender {
+        let mut runner = sid_core::SidRunner::with_clock(model, REFERENCE_RATE, clock_hz);
         for write in writes {
             runner.enqueue(write.cycle, write.addr, write.val);
         }
-        let wanted = (duration_cycles * REFERENCE_RATE as u64 / sid_core::PAL_CLOCK_HZ as u64) as usize;
+        let wanted = (duration_cycles * REFERENCE_RATE as u64 / clock_hz.max(1) as u64) as usize;
         SoundRender { runner, path: sid_core::analog::OutputPath::c64(REFERENCE_RATE as f64), sound: Vec::with_capacity(wanted), wanted }
     }
 
@@ -243,7 +251,7 @@ impl Export {
                     self.sampled = Some(SampledSound { frames: 0, wav: None });
                     return 1.0;
                 }
-                self.sampling = Some(Sampling::Render { sound: SoundRender::new(self.source.model, &found.writes, duration), frames: found.frames });
+                self.sampling = Some(Sampling::Render { sound: SoundRender::new(self.source.model, &found.writes, duration, self.source.video.clock_hz()), frames: found.frames });
                 progress(before, 0.5)
             }
             Some(Sampling::Render { mut sound, frames }) => {
@@ -267,7 +275,8 @@ impl Export {
         let Some(Ok(song)) = &self.song else {
             return;
         };
-        match sid_player::Tune::load(&self.tune, self.source.subsong) {
+        // The song here is still in the cycles of the tune's own machine.
+        match sid_player::Tune::load_as(&self.tune, self.source.subsong, self.source.video) {
             Ok(tune) => self.sampling = Some(Sampling::Trace { tune, writes: Vec::new(), until: song.duration_cycles }),
             Err(_) => self.sampled = Some(SampledSound { frames: 0, wav: None }),
         }
@@ -291,6 +300,8 @@ impl Export {
             (true, None) => Some(samples(&self.tune, &self.source, song.duration_cycles)),
             (false, _) => None,
         };
+        // From here on for the plugin's chip; the tune's own cycles were needed until now.
+        let song = on_pal(song);
         Ok(package(&song, &self.source, reference, samples, self.extras.reaper, self.extras.ableton, self.extras.replay))
     }
 }
@@ -313,15 +324,15 @@ struct SampledSound {
 fn samples(tune: &[u8], source: &Source, duration_cycles: u64) -> SampledSound {
     let found = sid_player::recon::original(tune, source.subsong, duration_cycles).map(|writes| sid_player::recon::samples(&writes));
     match found {
-        Ok(found) if found.frames > 0 => SampledSound { frames: found.frames, wav: Some(wav(&sampled_sound(source.model, &found.writes, duration_cycles))) },
+        Ok(found) if found.frames > 0 => SampledSound { frames: found.frames, wav: Some(wav(&sampled_sound(source.model, &found.writes, duration_cycles, source.video.clock_hz()))) },
         _ => SampledSound { frames: 0, wav: None },
     }
 }
 
 /// Volume-register writes as sound: the chip, then the C64's output path, as the
 /// reference is rendered. From cycle 0, so it lines up with the notes.
-fn sampled_sound(model: ChipModel, writes: &[sid_core::trace::RegWrite], duration_cycles: u64) -> Vec<f32> {
-    let mut sound = sid_core::trace::render(model, writes, duration_cycles, REFERENCE_RATE);
+fn sampled_sound(model: ChipModel, writes: &[sid_core::trace::RegWrite], duration_cycles: u64, clock_hz: u32) -> Vec<f32> {
+    let mut sound = sid_core::trace::render_clocked(model, writes, duration_cycles, REFERENCE_RATE, false, clock_hz);
     sid_core::analog::OutputPath::c64(REFERENCE_RATE as f64).process_buf(&mut sound);
     sound
 }
@@ -644,12 +655,14 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
             quoted(model_name(source.model))
         ),
     );
+    // The plugin's chip, for which the bank and the frame below are; the tune's own machine beside it.
     line("clock_hz", song.clock_hz.to_string());
+    line("tune_clock_hz", source.video.clock_hz().to_string());
     // Cycles between two calls of the tune's player: what one step of a patch in the
     // bank lasts. With PROGRAM on the plugin steps at that rate; its knobs step once a
     // frame, so for them a patch is re-timed when it is loaded.
     line("frame_cycles", song.frame_cycles.to_string());
-    line("player_calls_per_frame", calls_per_frame(song.frame_cycles).to_string());
+    line("player_calls_per_frame", calls_in(source.frame(), song.frame_cycles).to_string());
     line("seconds", format!("{seconds:.3}"));
     line("midi", format!("{{\"file\": \"song.mid\", \"layout\": \"one track per patch\", \"ticks_per_second\": {}, \"velocity\": {}}}", midi::TICKS_PER_SECOND, midi::VELOCITY));
     line("bank", format!("{{\"file\": \"song.sidpatch\", \"patches\": {}}}", song.patches.len()));
@@ -807,13 +820,18 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
         }
         None => say("  - Sampled sound and filter movement over time are not exported."),
     }
-    let calls = calls_per_frame(song.frame_cycles);
+    if source.video == sid_player::Video::Ntsc {
+        say("  - This tune is for an NTSC machine, whose clock and frames are faster than");
+        say("    those of the PAL machine the plugin's chip is. The instruments are");
+        say("    converted, so notes and instruments keep the tune's pitch and speed.");
+    }
+    let calls = calls_in(source.frame(), song.frame_cycles);
     if calls > 1 {
         say(&format!("  - This tune runs its player {calls} times a frame. With PROGRAM on the plugin"));
         say("    does the same. As knobs an instrument steps once a frame and misses");
         say("    what the tune did in between.");
-    } else if (song.frame_cycles as f64 / sid_player::PAL_FRAME_CYCLES as f64 - 1.0).abs() > 0.02 {
-        say(&format!("  - This tune runs its player {:.2} times a frame, on a timer of its own.", sid_player::PAL_FRAME_CYCLES as f64 / song.frame_cycles.max(1) as f64));
+    } else if (song.frame_cycles as f64 / source.frame() - 1.0).abs() > 0.02 {
+        say(&format!("  - This tune runs its player {:.2} times a frame, on a timer of its own.", source.frame() / song.frame_cycles.max(1) as f64));
         say("    With PROGRAM on the plugin does the same. As knobs an instrument steps");
         say("    once a frame and only follows the tune's speed roughly.");
     }
@@ -852,7 +870,7 @@ mod tests {
             plain.extend((body.len() as u32).to_be_bytes());
             plain.extend(body);
         }
-        let mut source = Source { title: "Title".to_string(), author: "Someone".to_string(), released: "1987 A Group".to_string(), kind: "PSID", songs: 1, subsong: 0, file_bytes: 0, model: ChipModel::Mos6581 };
+        let mut source = Source { title: "Title".to_string(), author: "Someone".to_string(), released: "1987 A Group".to_string(), video: sid_player::Video::Pal, kind: "PSID", songs: 1, subsong: 0, file_bytes: 0, model: ChipModel::Mos6581 };
         let text = label(&source);
         assert_eq!(text, "Derived from the tune: Title, by: Someone, released: 1987 A Group. The rights to the tune stay with its original rights holders.");
         let labelled = with_copyright(plain.clone(), &text);
@@ -880,19 +898,19 @@ mod tests {
         // A square wave on the volume nibble for the second half of a tenth of a second.
         let cycles = 98_525u64;
         let writes: Vec<sid_core::trace::RegWrite> = (0..200).map(|step| sid_core::trace::RegWrite { cycle: cycles / 2 + step * 200, addr: 0x18, val: if step % 2 == 0 { 15 } else { 0 } }).collect();
-        let sound = sampled_sound(ChipModel::Mos6581, &writes, cycles);
+        let sound = sampled_sound(ChipModel::Mos6581, &writes, cycles, sid_core::PAL_CLOCK_HZ);
         assert!((sound.len() as i64 - REFERENCE_RATE as i64 / 10).abs() <= 2, "{} samples", sound.len());
         let loud = |part: &[f32]| part.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         let half = sound.len() / 2;
         assert!(loud(&sound[half + 200..]) > 10.0 * loud(&sound[half / 2..half - 200]).max(1e-4), "the samples are not where they were written");
         // A slice at a time gives the same sound as one go.
-        let mut sliced = SoundRender::new(ChipModel::Mos6581, &writes, cycles * 9);
+        let mut sliced = SoundRender::new(ChipModel::Mos6581, &writes, cycles * 9, sid_core::PAL_CLOCK_HZ);
         let mut steps = 1;
         while !sliced.step() {
             steps += 1;
         }
         assert!(steps > 2, "{steps} steps");
-        assert_eq!(sliced.sound, sampled_sound(ChipModel::Mos6581, &writes, cycles * 9));
+        assert_eq!(sliced.sound, sampled_sound(ChipModel::Mos6581, &writes, cycles * 9, sid_core::PAL_CLOCK_HZ));
         assert_eq!((Extras::from_bits(5), Extras::from_bits(2).reaper), (Extras { reference: true, reaper: false, samples: true, ableton: false, replay: false }, true));
         assert!(Extras::from_bits(8).ableton && !Extras::from_bits(7).ableton);
     }

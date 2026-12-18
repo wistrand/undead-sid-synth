@@ -83,6 +83,8 @@ onmessage = (e) => {
   const m = e.data;
   try {
     if (m.module) x = new WebAssembly.Instance(m.module, {}).exports;
+    // The machine the recording is of; the export's wasm has no such call and needs none.
+    if (m.clock && x.lab_clock) x.lab_clock(m.clock);
     if (m.job === 'trace') trace(m);
     else if (m.job === 'notes') notes(m);
     else if (m.original) replay(m);
