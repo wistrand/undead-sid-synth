@@ -10,3 +10,4 @@
 # The page's demo, made from the project's own tune (scripts/build-demo.sh).
 !/docs/demo/*.zip
 !/docs/demo/*.sid
+.idea/
