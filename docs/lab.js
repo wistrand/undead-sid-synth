@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3o';
+const VERSION = '2026.12.3y';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -12,7 +12,7 @@ const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, R
 const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
 $('build').textContent = VERSION;
-const el = Object.fromEntries(['machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+const el = Object.fromEntries(['boxTool', 'groupBar', 'groupText', 'groupDown12', 'groupDown', 'groupUp', 'groupUp12', 'groupOff', 'machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
 const make = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -101,6 +101,7 @@ function setTake(which) {
   take = which;
   ({ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready } = takes[take]);
   mutesChanged();
+  shiftsChanged();
   showNote();
   updateButtons();
   overviewDirty = dirty = true;
@@ -211,7 +212,7 @@ async function open(bytes, name, wanted, as = null) {
   machine = as;
   song = wanted ?? Math.max(0, first);
   cursor = 0; loop = null; selected = -1; instrument = -1; following = true;
-  muted.clear(); mutedVoices = 0;
+  muted.clear(); mutedVoices = 0; group.clear();
   mutesChanged();
   noEdits();
   view = [0, 10 * CLOCK];
@@ -377,6 +378,7 @@ function onNotes(m, it) {
     score.longest = score.notes.reduce((most, note) => Math.max(most, note[END] - note[START]), 0);
     progress.notes = 1;
     mutesChanged();
+    shiftsChanged();
     findNoise();
     showInstruments();
     showNote();
@@ -424,7 +426,7 @@ function findNoise() {
 
 // ---- sound ----
 
-let context = null, node = null, gain = null, analyser = null, starting = null;
+let context = null, node = null, gain = null, analyser = null, spectrum = null, starting = null;
 let playing = false;
 let heard = { cycle: 0, time: 0 };
 let cursor = 0;
@@ -440,6 +442,12 @@ function audio() {
     gain.gain.value = el.volume.value / 100;
     analyser = context.createAnalyser();   // before the volume slider; passes the sound on as it is
     made.connect(analyser).connect(gain).connect(context.destination);
+    // For the spectrum: finer than the waveform needs, and each look on its own.
+    spectrum = context.createAnalyser();
+    spectrum.fftSize = 4096;
+    spectrum.smoothingTimeConstant = 0.5;
+    spectrum.minDecibels = -90; spectrum.maxDecibels = -15;
+    made.connect(spectrum);
     await new Promise((resolve, reject) => {
       made.port.onmessage = (e) => e.data.type === 'ready' ? resolve() : reject(new Error(e.data.text));
       made.port.postMessage({ type: 'wasm', bytes: moduleBytes });
@@ -462,6 +470,7 @@ function sendRecording() {
   node.port.postMessage({ type: 'loop', loop });
   node.port.postMessage({ type: 'mutes', mutes, take });
   node.port.postMessage({ type: 'edit', edit });
+  node.port.postMessage({ type: 'shifts', shifts });
   node.port.postMessage({ type: 'speed', speed });
 }
 
@@ -517,7 +526,60 @@ const holds = new Map();      // a key and what it holds: [[register, mask, bits
 // Those of the filter: its cutoff, its resonance, and the switches of $D417 and $D418 but the volume.
 const FILTER_HOLDS = ['cutoff', 'high23', ...[1, 2, 4, 8].map((bit) => 'bit23.' + bit), ...[16, 32, 64, 128].map((bit) => 'bit24.' + bit)];
 let speed = 1, pitch = 0;     // the pitch in semitones
-const changed = () => holds.size > 0 || pitch !== 0;
+// An instrument played higher or lower, in semitones: the voice it plays on has its frequency
+// changed from the start of each of its notes to the start of that voice's next one, as a
+// muted instrument's voice is left out.
+const transposes = new Map();
+let shifts = [0, 1, 1, 1];    // what that comes to: [cycle, ratio of voice 1, 2, 3, ...]
+const changed = () => holds.size > 0 || pitch !== 0 || shifts.length > 4;
+const byAt = (cycle) => { const i = Math.max(0, after(shifts.length / 4, (k) => shifts[k * 4], cycle) - 1) * 4; return [shifts[i + 1], shifts[i + 2], shifts[i + 3]]; };
+function shiftsChanged() {
+  shifts = [0, 1, 1, 1];
+  if (score && transposes.size) {
+    const by = [1, 1, 1];
+    for (const note of score.notes) {
+      const ratio = 2 ** ((transposes.get(note[PATCH]) || 0) / 12);
+      if (by[note[VOICE]] === ratio) continue;
+      by[note[VOICE]] = ratio;
+      // The extracted notes are played on a fixed grid of frames.
+      const start = take ? Math.floor(note[START] / match.frame) * match.frame + match.shift : note[START];
+      if (shifts[shifts.length - 4] === start) shifts.splice(shifts.length - 3, 3, ...by); else shifts.push(start, ...by);
+    }
+  }
+  if (node) node.port.postMessage({ type: 'shifts', shifts });
+  if (score) score.range = null;   // the timeline makes room for where the notes are now
+  for (const it of rows) it.last = -1;
+  showEdits();
+  dirty = true;
+}
+// Instruments selected together, by a box drawn in the timeline or Ctrl-clicks in the list:
+// the buttons above the list transpose them as one.
+const group = new Set();
+let boxTool = false, boxing = null;   // the box being drawn: [x0, y0, x1, y1] in the timeline
+function showGroup() {
+  el.groupBar.hidden = !group.size || !score;
+  el.groupText.textContent = plural(group.size, 'instrument') + ' selected';
+  items.forEach((item, index) => item.classList.toggle('picked', group.has(index)));
+  dirty = true;
+}
+function transposeGroup(by) {
+  for (const index of group) {
+    const to = Math.max(-24, Math.min(24, (transposes.get(index) || 0) + by));
+    if (to) transposes.set(index, to); else transposes.delete(index);
+  }
+  shiftsChanged();
+  showInstruments();
+}
+el.groupDown12.addEventListener('click', () => transposeGroup(-12));
+el.groupDown.addEventListener('click', () => transposeGroup(-1));
+el.groupUp.addEventListener('click', () => transposeGroup(1));
+el.groupUp12.addEventListener('click', () => transposeGroup(12));
+el.groupOff.addEventListener('click', () => { group.clear(); showGroup(); });
+el.boxTool.addEventListener('click', () => { boxTool = !boxTool; el.boxTool.setAttribute('aria-pressed', String(boxTool)); el.lanes.style.cursor = boxTool ? 'crosshair' : ''; });
+function transpose(index, semitones) {
+  if (semitones) transposes.set(index, semitones); else transposes.delete(index);
+  shiftsChanged();
+}
 function editOf() {
   const keep = new Uint8Array(25).fill(255), set = new Uint8Array(25);
   for (const parts of holds.values()) for (const [register, mask, bits] of parts) { keep[register] &= ~mask; set[register] = set[register] & ~mask | bits; }
@@ -526,23 +588,24 @@ function editOf() {
 let edit = editOf();
 
 // The same as in lab-worklet.js: always change both.
-function edited(shadow, register, edit) {
+function edited(shadow, register, edit, by) {
   const told = (r) => shadow[r] < 0 ? 0 : shadow[r];
   let value = told(register);
-  if (register < 21 && register % 7 < 2 && edit.ratio !== 1) {
+  const ratio = register < 21 ? edit.ratio * (by ? by[Math.floor(register / 7)] : 1) : 1;
+  if (register < 21 && register % 7 < 2 && ratio !== 1) {
     const low = register - register % 7;
-    const frequency = Math.min(65535, Math.round((told(low) | told(low + 1) << 8) * edit.ratio));
+    const frequency = Math.min(65535, Math.round((told(low) | told(low + 1) << 8) * ratio));
     value = register % 7 ? frequency >> 8 : frequency & 255;
   }
   return value & edit.keep[register] | edit.set[register];
 }
 // The registers as the chip has them, from what the tune wrote.
-const heardRegisters = (registers) => changed() ? registers.map((value, register) => edited(registers, register, edit)) : registers;
+const heardRegisters = (registers, cycle = position()) => { if (!changed()) return registers; const by = byAt(cycle); return registers.map((value, register) => edited(registers, register, edit, by)); };
 
 function showEdits() {
   el.speed.value = String(speed);
   el.pitch.value = String(pitch);
-  el.editsOff.hidden = !holds.size && !pitch && speed === 1;
+  el.editsOff.hidden = !holds.size && !pitch && speed === 1 && !transposes.size;
   el.filterFree.hidden = !FILTER_HOLDS.some((key) => holds.has(key));
 }
 function editsChanged() {
@@ -561,6 +624,7 @@ function setSpeed(value) {
 function noEdits() {
   holds.clear();
   pitch = 0;
+  if (transposes.size) { transposes.clear(); shiftsChanged(); if (score) showInstruments(); }
   for (const it of rows) if (it.release) it.release(true);
   editsChanged();
   setSpeed(1);
@@ -790,7 +854,8 @@ function showInstruments() {
     const title = plural(patch.count, 'note') + (use.path ? ', from ' + clock(use.first) + ' to ' + clock(use.last) : '');
     const button = make('button', { type: 'button', className: 'name', title }, swatch, patch.name, make('span', { className: 'count', textContent: patch.count }), useStrip(use));
     button.setAttribute('aria-pressed', String(index === instrument));
-    button.addEventListener('click', () => {
+    button.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey) { if (!group.delete(index)) group.add(index); return showGroup(); }
       instrument = instrument === index ? -1 : index;
       if (selected >= 0 && score.notes[selected][PATCH] !== instrument) selected = -1;
       showInstruments();
@@ -802,12 +867,19 @@ function showInstruments() {
     mute.setAttribute('aria-label', 'Mute ' + patch.name);
     mute.setAttribute('aria-pressed', String(muted.has(index)));
     mute.addEventListener('click', () => muteInstrument(index));
-    const item = make('div', { className: 'item' + (muted.has(index) ? ' muted' : '') }, button, mute);
+    const shift = make('select', { className: 'shift', title: 'Play ' + patch.name + ' higher or lower, in semitones. The timeline shows the notes where they are played; an export keeps the tune\'s own.' });
+    shift.setAttribute('aria-label', 'Transpose ' + patch.name);
+    for (let s = 24; s >= -24; s--) shift.append(make('option', { value: String(s), textContent: s > 0 ? '+' + s : String(s) }));
+    shift.value = String(transposes.get(index) || 0);
+    shift.classList.toggle('set', transposes.has(index));
+    shift.addEventListener('change', () => { transpose(index, Number(shift.value)); shift.classList.toggle('set', transposes.has(index)); });
+    const item = make('div', { className: 'item' + (muted.has(index) ? ' muted' : '') }, button, shift, mute);
     item.style.setProperty('--color', 'var(' + colorName(index) + ')');
     items.push(item);
     el.instruments.append(item);
   });
   if (score.patches.length > COLORS) el.instruments.append(make('p', { className: 'muted fine', textContent: 'The eight most used have a color of their own.' }));
+  showGroup();
   showLegend();
 }
 
@@ -1175,7 +1247,7 @@ buildRegisters();
 
 function drawRegisters(cycle) {
   const { registers: told, lit } = registersAt(cycle);
-  const registers = heardRegisters(told);
+  const registers = heardRegisters(told, cycle);
   el.regTime.textContent = clock(cycle);
   for (const it of rows) {
     const [low, high] = it.registers;
@@ -1226,14 +1298,24 @@ function scopeJob(now) {
     // As the audio thread does it: what is changed is written over the saved state, then
     // every write goes through the changes.
     const start = index * interval, shadow = registersAt(Math.max(0, start - 1)).registers.slice(), out = [];
-    for (let r = 0; r < 25; r++) if (edited(shadow, r, edit) !== shadow[r]) out.push(start, r | edited(shadow, r, edit) << 8);
+    let at = Math.max(0, after(shifts.length / 4, (k) => shifts[k * 4], start) - 1) * 4;
+    const by = [shifts[at + 1], shifts[at + 2], shifts[at + 3]];
+    for (let r = 0; r < 25; r++) if (edited(shadow, r, edit, by) !== shadow[r]) out.push(start, r | edited(shadow, r, edit, by) << 8);
     for (let i = a; i < b; i++) {
       const cycle = writes[i * 2], word = writes[i * 2 + 1], r = word & 255;
+      // A voice that goes over to an instrument with another transposition: its frequency again.
+      for (; at + 4 < shifts.length && shifts[at + 4] <= cycle; at += 4) {
+        for (let v = 0; v < 3; v++) {
+          if (shifts[at + 5 + v] === by[v]) continue;
+          by[v] = shifts[at + 5 + v];
+          out.push(shifts[at + 4], v * 7 | edited(shadow, v * 7, edit, by) << 8, shifts[at + 4], v * 7 + 1 | edited(shadow, v * 7 + 1, edit, by) << 8);
+        }
+      }
       if (r >= 25) { out.push(cycle, word); continue; }
       shadow[r] = word >> 8;
       const low = r - r % 7;
-      if (r < 21 && r % 7 < 2) out.push(cycle, low | edited(shadow, low, edit) << 8, cycle, low + 1 | edited(shadow, low + 1, edit) << 8);
-      else out.push(cycle, r | edited(shadow, r, edit) << 8);
+      if (r < 21 && r % 7 < 2) out.push(cycle, low | edited(shadow, low, edit, by) << 8, cycle, low + 1 | edited(shadow, low + 1, edit, by) << 8);
+      else out.push(cycle, r | edited(shadow, r, edit, by) << 8);
     }
     played = new Uint8Array(Uint32Array.from(out).buffer);
   }
@@ -1285,6 +1367,88 @@ $('scopes').addEventListener('click', () => {
   $('scopes').setAttribute('aria-expanded', String(!card.hidden));
   dirty = true;
 });
+
+// The whole sound's spectrum as it is now: a bar for each sixth of an octave from 40 Hz to
+// 16 kHz, and a mark that stays a while where each bar was highest. Drawn only while its
+// panel is open.
+const SPECTRUM_LOW = 40, SPECTRUM_HIGH = 16000, SPECTRUM_BARS = 52;
+let spectrumDrawn = 0, bins = null, spectrumFlat = false;
+const peaks = new Float32Array(SPECTRUM_BARS);
+function drawSpectrum() {
+  const canvas = $('spectrum');
+  if ($('scopeCard').hidden || (!playing && spectrumFlat)) return;
+  if (playing && performance.now() - spectrumDrawn < 30) return;
+  spectrumDrawn = performance.now();
+  const [g, w, h] = surface(canvas);
+  spectrumFlat = !playing;
+  if (!playing || !spectrum) { peaks.fill(0); return; }
+  bins ??= new Uint8Array(spectrum.frequencyBinCount);
+  spectrum.getByteFrequencyData(bins);
+  const perBin = context.sampleRate / spectrum.fftSize, ratio = Math.log(SPECTRUM_HIGH / SPECTRUM_LOW);
+  const binAt = (share) => SPECTRUM_LOW * Math.exp(ratio * share) / perBin;
+  const top = 14, room = h - top, wide = w / SPECTRUM_BARS;
+  // Whose sound a bar is: each voice's share of it, from where its pitch and overtones lie
+  // and how strong they are for its waveform and envelope, spread a little to the bars beside
+  // them as the measured spectrum is. Known from the registers, since the sound is one mix.
+  const shares = new Float32Array(SPECTRUM_BARS * 3);
+  const now = position(), registers = heardRegisters(registersAt(now).registers, now), silent = mutedAt(now) || 0;
+  const place = (hz) => Math.log(hz / SPECTRUM_LOW) / ratio * SPECTRUM_BARS;
+  const pitches = [];
+  for (let v = 0; v < 3; v++) {
+    const control = registers[v * 7 + 4], hz = registerHz(registers[v * 7] | registers[v * 7 + 1] << 8), level = envelopeAt(v, now);
+    // Sounding: its envelope is up, or where that is not known yet, its gate is on.
+    const loud = level < 0 ? control & 1 : level / 255;
+    if (silent >> v & 1 || !(control & 0xF0) || control & 8 || hz < 1 || loud < 0.02) continue;
+    if (control & 0x80) {
+      // Noise has no overtones: it is everywhere, a little.
+      for (let bar = 0; bar < SPECTRUM_BARS; bar++) shares[bar * 3 + v] += loud * 0.03;
+      continue;
+    }
+    pitches.push([v, hz]);
+    const triangle = (control & 0xF0) === 0x10;
+    for (let k = 1; hz * k < SPECTRUM_HIGH; k += triangle ? 2 : 1) {
+      const at = place(hz * k), strength = loud / (triangle ? k * k : k);
+      for (let bar = Math.max(0, Math.floor(at - 1.5)); bar <= Math.min(SPECTRUM_BARS - 1, Math.floor(at + 1.5)); bar++) {
+        shares[bar * 3 + v] += strength * Math.max(0, 1 - Math.abs(bar + 0.5 - at) / 1.5);
+      }
+    }
+  }
+  for (let bar = 0; bar < SPECTRUM_BARS; bar++) {
+    // The loudest of the bins a bar covers; between two bins, the nearer one.
+    const from = Math.round(binAt(bar / SPECTRUM_BARS)), to = Math.max(from, Math.ceil(binAt((bar + 1) / SPECTRUM_BARS)) - 1);
+    let most = 0;
+    for (let bin = Math.max(0, from); bin <= Math.min(bins.length - 1, to); bin++) most = Math.max(most, bins[bin]);
+    const level = most / 255;
+    peaks[bar] = Math.max(level, peaks[bar] - 0.012);
+    const x0 = Math.round(bar * wide), x1 = Math.round((bar + 1) * wide) - 1, across = Math.max(1, x1 - x0), tall = level * room;
+    const all = shares[bar * 3] + shares[bar * 3 + 1] + shares[bar * 3 + 2];
+    if (all < 0.002) {
+      g.fillStyle = style['--muted']; g.globalAlpha = 0.45;
+      g.fillRect(x0, h - tall, across, tall);
+    } else {
+      // Stacked by share, voice 1 at the bottom.
+      g.globalAlpha = 0.85;
+      let base = h;
+      for (let v = 0; v < 3; v++) {
+        const part = tall * shares[bar * 3 + v] / all;
+        if (part <= 0) continue;
+        g.fillStyle = style['--v' + (v + 1)];
+        g.fillRect(x0, base - part, across, part);
+        base -= part;
+      }
+    }
+    g.globalAlpha = 1;
+    g.fillStyle = style['--muted'];
+    if (peaks[bar] > 0.02) g.fillRect(x0, Math.round(h - peaks[bar] * room), across, 1.5);
+  }
+  // Each voice's own pitch, where it is to the hertz.
+  for (const [v, hz] of pitches) {
+    const xx = Math.log(hz / SPECTRUM_LOW) / ratio * w;
+    if (xx < 0 || xx > w) continue;
+    g.fillStyle = style['--v' + (v + 1)];
+    g.beginPath(); g.moveTo(xx - 4, h); g.lineTo(xx + 4, h); g.lineTo(xx, h - 6); g.fill();
+  }
+}
 
 let scopesDrawn = 0;
 function drawScopes(now) {
@@ -1451,6 +1615,9 @@ function surface(canvas) {
   return [g, w, h];
 }
 
+// A note's MIDI number as its instrument is transposed: where the timeline has it.
+const shiftOf = (note) => transposes.get(note[PATCH]) || 0;
+const heardRoot = (note) => note[ROOT] < 0 ? -1 : note[ROOT] + shiftOf(note);
 const noteColor = (note) => style[byVoice ? '--v' + (note[VOICE] + 1) : colorName(note[PATCH])];
 
 // The lowest and highest MIDI note to make room for.
@@ -1458,7 +1625,7 @@ function pitchRange() {
   if (!score) return [28, 96];
   if (!score.range) {
     let low = 127, high = 0;
-    for (const note of score.notes) if (note[ROOT] >= 0) { low = Math.min(low, note[ROOT]); high = Math.max(high, note[ROOT]); }
+    for (const note of score.notes) if (note[ROOT] >= 0) { low = Math.min(low, heardRoot(note)); high = Math.max(high, heardRoot(note)); }
     if (low > high) [low, high] = [48, 72];
     low -= 3; high += 4;
     if (high - low < 24) { const more = Math.ceil((24 - high + low) / 2); low -= more; high += more; }
@@ -1586,12 +1753,12 @@ function drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink }) {
     const unnamed = note[ROOT] < 0;
     // Of notes too short to tell apart, one for each place: there can be hundreds of thousands.
     if (x1 - x0 < 3 && i !== selected) {
-      const place = Math.round(x0) * 256 + note[ROOT] + 1;
+      const place = Math.round(x0) * 256 + heardRoot(note) + 1;
       if (taken.has(place)) continue;
       taken.add(place);
     }
-    const y0 = unnamed ? bottom + 3 : y(note[ROOT]) - height / 2, tall = unnamed ? strip - 5 : height;
-    const color = noteColor(note), silent = muted.has(note[PATCH]) || mutedVoices >> note[VOICE] & 1, faded = silent || (picked >= 0 && note[PATCH] !== picked);
+    const y0 = unnamed ? bottom + 3 : y(heardRoot(note)) - height / 2, tall = unnamed ? strip - 5 : height;
+    const color = noteColor(note), silent = muted.has(note[PATCH]) || mutedVoices >> note[VOICE] & 1, faded = silent || (picked >= 0 ? note[PATCH] !== picked : group.size > 0 && !group.has(note[PATCH]));
     g.globalAlpha = silent ? 0.06 : faded ? 0.18 : 0.42;
     g.fillStyle = noise[i] ? striped(g, color) : color;
     g.beginPath(); g.roundRect(x0, y0, x1 - x0, tall, Math.min(3, tall / 2)); g.fill();
@@ -1605,7 +1772,7 @@ function drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink }) {
     }
     // Above the box, where the pitch line does not cross it, unless another name is there.
     if (!unnamed && (x1 - Math.max(x0, GUTTER) > 24 || i === selected)) {
-      const room = x1 - Math.max(x0, GUTTER), text = noteName(note[ROOT]) + (room > 44 || i === selected ? ' ' + note[ROOT] : '');
+      const room = x1 - Math.max(x0, GUTTER), text = noteName(heardRoot(note)) + (room > 44 || i === selected ? ' ' + heardRoot(note) : '');
       const at = Math.max(x0, GUTTER) + 2, up = i === selected ? 9 : 6, box = [at, y0 - up - 6, at + g.measureText(text).width + 4, y0 - 1];
       if (!labels.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3])) {
         labels.push(box);
@@ -1617,10 +1784,17 @@ function drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink }) {
     hits.push([x0, y0, x1, y0 + tall, i]);
   }
   g.globalAlpha = 1;
+  if (boxing) {
+    const [a, b, c, d] = boxing;
+    g.save(); g.strokeStyle = ink; g.fillStyle = ink; g.setLineDash([4, 3]);
+    g.globalAlpha = 0.08; g.fillRect(Math.min(a, c), Math.min(b, d), Math.abs(c - a), Math.abs(d - b));
+    g.globalAlpha = 1; g.strokeRect(Math.min(a, c) + 0.5, Math.min(b, d) + 0.5, Math.abs(c - a), Math.abs(d - b));
+    g.restore();
+  }
 }
 
 function drawPitch(g, { x, y, first, last, perCall, top, bottom }) {
-  const step = Math.max(1, Math.floor(0.5 / perCall));
+  const step = Math.max(1, Math.floor(0.5 / perCall)), moved = shifts.length > 4;
   g.save();
   g.beginPath(); g.rect(GUTTER, top, 1e5, bottom - top); g.clip();
   g.lineWidth = score ? 1 : 2;
@@ -1636,7 +1810,8 @@ function drawPitch(g, { x, y, first, last, perCall, top, bottom }) {
       const cycle = frameCycle(f), level = envelopeAt(v, cycle + point);
       const sounds = (control & 0xF0) && !(control & 8) && frequency > 20 && (level < 0 ? control & 1 : level > 6);
       if (!sounds) { before = null; continue; }
-      const midi = registerMidi(frequency), xx = x(cycle), yy = y(midi);
+      // The frequency is what the call left, so the transposition is the one at its end: a note starts inside a call.
+      const midi = registerMidi(frequency) + (moved ? 12 * Math.log2(byAt(f + 1 < frameCount ? frameCycle(f + 1) - 1 : end)[v]) : 0), xx = x(cycle), yy = y(midi);
       const next = f + step < frameCount ? x(frameCycle(Math.min(f + step, frameCount - 1))) : x(end);
       // Less than a semitone and a half on is a slide or vibrato; more is a step.
       if (before !== null && Math.abs(before - midi) < 1.5) g.lineTo(xx, yy); else g.moveTo(xx, yy);
@@ -1864,8 +2039,9 @@ function draw() {
   drawOverview(now);
   drawInstruments(now);
   if (words && (inView.has(el.registers) || inView.has(el.filterRows))) drawRegisters(now);
-  if (inView.has(curve)) drawCurve(heardRegisters(registersAt(now).registers));
+  if (inView.has(curve)) drawCurve(heardRegisters(registersAt(now).registers, now));
   drawScopes(now);
+  drawSpectrum();
   drawMix();
 }
 requestAnimationFrame(frame);
@@ -1922,11 +2098,12 @@ el.lanes.addEventListener('pointerdown', (event) => {
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     drag = { pinch: Math.max(20, Math.abs(a - b)), view: [...view] };
-    selecting = null;
+    selecting = null; boxing = null;
     return;
   }
-  const [, py] = place(event);
-  drag = { x: event.clientX, view: [...view], ruler: py < RULER || event.shiftKey, from: cycleAt(event), moved: false };
+  const [px, py] = place(event);
+  drag = { x: event.clientX, y: event.clientY, view: [...view], ruler: py < RULER || event.shiftKey, from: cycleAt(event), moved: false };
+  if (!drag.ruler && score && (boxTool || event.ctrlKey || event.metaKey)) drag.box = [px, py, px, py];
 });
 el.lanes.addEventListener('pointermove', (event) => {
   if (pointers.has(event.pointerId)) pointers.set(event.pointerId, event.clientX);
@@ -1941,9 +2118,13 @@ el.lanes.addEventListener('pointermove', (event) => {
     setView(at - share * length * factor, at + (1 - share) * length * factor);
     return;
   }
-  if (!drag.moved && Math.abs(event.clientX - drag.x) < 5) return;
+  if (!drag.moved && Math.abs(event.clientX - drag.x) < 5 && !(drag.box && Math.abs(event.clientY - drag.y) >= 5)) return;
   drag.moved = true;
-  if (drag.ruler) {
+  if (drag.box) {
+    [drag.box[2], drag.box[3]] = place(event);
+    boxing = drag.box;
+    dirty = true;
+  } else if (drag.ruler) {
     const to = Math.max(0, Math.min(cycleAt(event), end));
     selecting = [Math.min(drag.from, to), Math.max(drag.from, to)];
     dirty = true;
@@ -1958,7 +2139,15 @@ function release(event) {
   const it = drag;
   if (!it || (it.pinch && pointers.size)) return;
   drag = null;
-  if (selecting) { const range = selecting; selecting = null; setLoop(range); }
+  if (boxing) {
+    // The instruments of the notes the box touches.
+    const [a, b, c, d] = boxing, x0 = Math.min(a, c), x1 = Math.max(a, c), y0 = Math.min(b, d), y1 = Math.max(b, d);
+    boxing = null;
+    group.clear();
+    for (const [hx0, hy0, hx1, hy1, index] of hits) if (hx0 <= x1 && hx1 >= x0 && hy0 <= y1 && hy1 >= y0 && score.notes[index][PATCH] >= 0) group.add(score.notes[index][PATCH]);
+    instrument = -1; selected = -1;
+    showInstruments(); showNote(); updateButtons();
+  } else if (selecting) { const range = selecting; selecting = null; setLoop(range); }
   else if (event.type === 'pointerup' && !it.pinch && !it.moved) {
     const index = clicked = it.ruler ? -1 : noteUnder(event);
     // A note is looked at without moving away from what is heard.
@@ -1979,7 +2168,7 @@ function hover(event) {
     const { lanes, bottom, strip } = layout(el.lanes.clientHeight);
     if (index >= 0) {
       const note = score.notes[index], patch = score.patches[note[PATCH]];
-      text = (note[ROOT] < 0 ? 'No MIDI note' : noteName(note[ROOT]) + ', MIDI ' + note[ROOT] + (note[CENTS] ? ', ' + signed(note[CENTS]) + ' cents' : '')) + (noise[index] ? ' (noise)' : '') + '\n' + (patch ? patch.name : 'no instrument') + ', voice ' + (note[VOICE] + 1) + '\n' + milliseconds(note[END] - note[START]);
+      text = (note[ROOT] < 0 ? 'No MIDI note' : noteName(heardRoot(note)) + ', MIDI ' + heardRoot(note) + (shiftOf(note) ? ' (' + noteName(note[ROOT]) + ' transposed ' + signed(shiftOf(note)) + ')' : '') + (note[CENTS] ? ', ' + signed(note[CENTS]) + ' cents' : '')) + (noise[index] ? ' (noise)' : '') + '\n' + (patch ? patch.name : 'no instrument') + ', voice ' + (note[VOICE] + 1) + '\n' + milliseconds(note[END] - note[START]);
     } else if (py > bottom + strip) {
       const lane = Object.values(lanes).find((it) => py >= it.line && py < it.line + it.height);
       const { registers } = registersAt(cycle), voices = (words) => [0, 1, 2].map((v) => 'voice ' + (v + 1) + ': ' + words(v)).join('\n');
@@ -2000,7 +2189,7 @@ function hover(event) {
       }
     }
   }
-  el.lanes.style.cursor = index >= 0 ? 'pointer' : '';
+  el.lanes.style.cursor = index >= 0 ? 'pointer' : boxTool ? 'crosshair' : '';
   el.tip.hidden = !text;
   if (!text) return;
   el.tip.textContent = text;
@@ -2054,6 +2243,7 @@ document.addEventListener('keydown', (event) => {
   else if (event.key === 'Home' && event.target === el.lanes) jump(0);
   else if (event.key === 'n' || event.key === 'b') stepNote(event.key === 'n' ? 1 : -1);
   else if (event.key === 'l') toggleLoop();
+  else if (event.key === 'Escape' && group.size) { group.clear(); showGroup(); }
   else if (event.key === 'm' && score) {
     const index = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
     if (index >= 0) muteInstrument(index);

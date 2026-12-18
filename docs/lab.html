@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.3o">
-<link rel="stylesheet" href="lab.css?v=2026.12.3o">
+<link rel="stylesheet" href="style.css?v=2026.12.3y">
+<link rel="stylesheet" href="lab.css?v=2026.12.3y">
 </head>
 <body class="lab">
 
@@ -25,6 +25,7 @@
   <symbol id="i-previous" viewBox="0 0 24 24"><path d="M18.5 5.5v13L9 12z"/><path d="M5.5 5v14"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M5.5 5.5v13L15 12z"/><path d="M18.5 5v14"/></symbol>
 <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+<symbol id="i-select" viewBox="0 0 24 24"><path d="M4 4h16v16H4z" stroke-dasharray="3 3"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4"/><path d="M4 9h10a5 5 0 0 1 0 10H9"/></symbol>
   <symbol id="i-remove" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5.5"/><path d="M14 11v5.5"/></symbol>
@@ -99,11 +100,15 @@
     <button type="button" class="primary only" id="play" disabled aria-label="Play" title="Play. Key: Space"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
     <span class="mono time" id="time">0:00.00</span>
     <span class="scopeWrap">
-      <button type="button" id="scopes" aria-expanded="false" aria-controls="scopeCard" aria-label="Waveforms of the voices and the filter" title="The sound while it plays. Click for each voice's waveform and the filter's.">
+      <button type="button" id="scopes" aria-expanded="false" aria-controls="scopeCard" aria-label="Waveforms of the voices and the filter, and the spectrum" title="The sound while it plays. Click for each voice's waveform, the filter's, and the spectrum of the whole.">
         <canvas id="mix" hidden role="img" aria-label="Waveform of the whole sound while it plays"></canvas><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
       </button>
       <section class="card waveforms" id="scopeCard" aria-label="Waveforms at the position" hidden>
         <div id="waveforms"></div>
+        <div class="spectrum">
+          <h3>Spectrum</h3>
+          <div class="spectrumBox"><canvas id="spectrum" aria-label="The sound's spectrum: how loud each frequency is, low ones to the left" title="A bar is colored by the voices whose pitch or overtones lie in or near it, each by its share, as the registers tell; the sound itself is one mix. A triangle marks each voice's pitch. Grey: no voice is near."></canvas><span style="left: 15.3%">100</span><span style="left: 53.7%">1k</span><span style="left: 92.2%">10k</span></div>
+        </div>
       </section>
     </span>
     <button type="button" id="loop" class="only" aria-pressed="false" disabled aria-label="Loop" title="Loop: repeats the range selected by a drag on the ruler or a Shift-drag in the timeline, or what the timeline shows if none is. Key: L"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
@@ -148,6 +153,11 @@
       <div class="segmented" id="muteBar" role="group" aria-label="All instruments" hidden>
         <button type="button" id="muteAll" title="Then turn on the ones you want to hear in the list"><svg class="icon" aria-hidden="true"><use href="#i-silent"/></svg>Mute all</button><button type="button" id="unmute" title="Voices too"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>Unmute all</button>
       </div>
+      <div id="groupBar" role="group" aria-label="Selected instruments" hidden>
+        <span id="groupText"></span>
+        <button type="button" id="groupDown12" title="The selected instruments an octave down">−12</button><button type="button" id="groupDown" title="The selected instruments a semitone down">−1</button><button type="button" id="groupUp" title="The selected instruments a semitone up">+1</button><button type="button" id="groupUp12" title="The selected instruments an octave up">+12</button>
+        <button type="button" id="groupOff" class="only" aria-label="Clear the selection" title="Clear the selection. Key: Escape"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
       <div id="instruments"></div>
     </aside>
 
@@ -160,6 +170,7 @@
           <button type="button" id="zoomOut" class="only" aria-label="Zoom out" title="Zoom out. Key: -"><svg class="icon" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
           <button type="button" id="zoomIn" class="only" aria-label="Zoom in" title="Zoom in. Key: +, or Ctrl and the mouse wheel"><svg class="icon" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
           <button type="button" id="zoomAll" class="only" aria-label="Show the whole recording" title="Show the whole recording. Key: 0"><svg class="icon" aria-hidden="true"><use href="#i-all"/></svg></button>
+          <button type="button" id="boxTool" aria-pressed="false" title="Select: a drag in the timeline draws a box, and the instruments of the notes in it are selected, to transpose them together in the instrument list. Without this, hold Ctrl and drag. Ctrl-click an instrument's name adds or removes it."><svg class="icon" aria-hidden="true"><use href="#i-select"/></svg>Select</button>
           <button type="button" id="follow" aria-pressed="true" title="Keep the playback position in view"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg>Follow</button>
         </span>
       </div>
@@ -203,6 +214,6 @@
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3o" type="module"></script>
+<script src="lab.js?v=2026.12.3y" type="module"></script>
 </body>
 </html>

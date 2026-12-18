@@ -11,14 +11,15 @@ const SWAP_AHEAD = CLOCK * 0.12;       // how far ahead a change of chip model i
 
 // A register's value as the chip gets it, from what the tune wrote ('shadow', below 0 where
 // nothing was written yet) and the changes the page asks for: the voices' frequencies times
-// 'ratio', then bits held ('keep' clears them, 'set' gives them). The same as in lab.js:
-// always change both.
-function edited(shadow, register, edit) {
+// 'ratio' and times the voice's own in 'by' (an instrument's transposition), then bits held
+// ('keep' clears them, 'set' gives them). The same as in lab.js: always change both.
+function edited(shadow, register, edit, by) {
   const told = (r) => shadow[r] < 0 ? 0 : shadow[r];
   let value = told(register);
-  if (register < 21 && register % 7 < 2 && edit.ratio !== 1) {
+  const ratio = register < 21 ? edit.ratio * (by ? by[Math.floor(register / 7)] : 1) : 1;
+  if (register < 21 && register % 7 < 2 && ratio !== 1) {
     const low = register - register % 7;
-    const frequency = Math.min(65535, Math.round((told(low) | told(low + 1) << 8) * edit.ratio));
+    const frequency = Math.min(65535, Math.round((told(low) | told(low + 1) << 8) * ratio));
     value = register % 7 ? frequency >> 8 : frequency & 255;
   }
   return value & edit.keep[register] | edit.set[register];
@@ -31,6 +32,10 @@ class LabProcessor extends AudioWorkletProcessor {
     this.x = null;
     this.edit = UNCHANGED;    // what the page changes in the writes
     this.changes = false;     // whether it changes anything
+    this.editChanges = false; // whether the edit alone does
+    // A voice's pitch times a ratio from a cycle on, for instruments that are transposed:
+    // [cycle, voice 1, voice 2, voice 3, ...], the first at cycle 0.
+    this.shifts = [0, 1, 1, 1];
     this.speed = 1;           // the tune's time against the chip's
     this.reset();
     this.port.onmessage = (e) => {
@@ -107,16 +112,22 @@ class LabProcessor extends AudioWorkletProcessor {
       // written again, as the tune could have done.
       const before = this.edit;
       this.edit = m.edit;
-      this.changes = m.edit.ratio !== 1 || m.edit.keep.some((bits) => bits !== 255) || m.edit.set.some((bits) => bits !== 0);
+      this.editChanges = m.edit.ratio !== 1 || m.edit.keep.some((bits) => bits !== 255) || m.edit.set.some((bits) => bits !== 0);
+      this.changes = this.editChanges || this.shifts.length > 4;
       for (const voice of [this.heard, this.next]) {
         if (!voice || !this.x) continue;
         voice.shadow ??= this.registersBefore(voice.take.parts, voice.part, voice.at);
         const cycle = this.x.chip_cycle(voice.chip);
         for (let r = 0; r < 25; r++) {
-          const now = edited(voice.shadow, r, this.edit);
-          if (now !== edited(voice.shadow, r, before)) this.x.chip_write(voice.chip, cycle, r, now);
+          const now = edited(voice.shadow, r, this.edit, voice.by);
+          if (now !== edited(voice.shadow, r, before, voice.by)) this.x.chip_write(voice.chip, cycle, r, now);
         }
       }
+    } else if (m.type === 'shifts') {
+      // As with mutes: a chip is prepared with them and takes over.
+      this.shifts = m.shifts;
+      this.changes = this.editChanges || this.shifts.length > 4;
+      this.renew();
     } else if (m.type === 'speed') {
       // From where each chip is now.
       for (const voice of [this.heard, this.next]) {
@@ -139,15 +150,35 @@ class LabProcessor extends AudioWorkletProcessor {
   // is changed as one number, so both are written.
   write(voice, cycle, register, value) {
     const x = this.x;
-    if (register >= 25 || (!this.changes && !voice.shadow)) return x.chip_write(voice.chip, cycle, register, value);
+    // A chip keeps the transpositions it was set up with until the next one takes over.
+    const changes = this.editChanges || voice.shifts.length > 4;
+    if (register >= 25 || (!changes && !voice.shadow)) return x.chip_write(voice.chip, cycle, register, value);
     voice.shadow ??= this.registersBefore(voice.take.parts, voice.part, voice.at);
     voice.shadow[register] = value;
-    if (!this.changes) return x.chip_write(voice.chip, cycle, register, value);
-    if (register < 21 && register % 7 < 2 && this.edit.ratio !== 1) {
+    if (!changes) return x.chip_write(voice.chip, cycle, register, value);
+    if (register < 21 && register % 7 < 2) {
       const low = register - register % 7;
-      x.chip_write(voice.chip, cycle, low, edited(voice.shadow, low, this.edit));
-      x.chip_write(voice.chip, cycle, low + 1, edited(voice.shadow, low + 1, this.edit));
-    } else x.chip_write(voice.chip, cycle, register, edited(voice.shadow, register, this.edit));
+      x.chip_write(voice.chip, cycle, low, edited(voice.shadow, low, this.edit, voice.by));
+      x.chip_write(voice.chip, cycle, low + 1, edited(voice.shadow, low + 1, this.edit, voice.by));
+    } else x.chip_write(voice.chip, cycle, register, edited(voice.shadow, register, this.edit, voice.by));
+  }
+
+  // Takes a chip's voices to the transpositions in effect at a cycle of the tune. A voice
+  // whose ratio changes gets its frequency written again there, as its instrument has it.
+  shiftTo(voice, cycle) {
+    const shifts = voice.shifts;
+    while (voice.shift + 4 < shifts.length && shifts[voice.shift + 4] <= cycle) {
+      voice.shift += 4;
+      for (let v = 0; v < 3; v++) {
+        const ratio = shifts[voice.shift + 1 + v];
+        if (ratio === voice.by[v]) continue;
+        voice.by[v] = ratio;
+        voice.shadow ??= this.registersBefore(voice.take.parts, voice.part, voice.at);
+        const at = this.chipAt(voice, shifts[voice.shift]);
+        this.x.chip_write(voice.chip, at, v * 7, edited(voice.shadow, v * 7, this.edit, voice.by));
+        this.x.chip_write(voice.chip, at, v * 7 + 1, edited(voice.shadow, v * 7 + 1, this.edit, voice.by));
+      }
+    }
   }
 
   // Goes on with a chip that has the new model, mutes or recording, where the heard one has come to then.
@@ -185,7 +216,7 @@ class LabProcessor extends AudioWorkletProcessor {
     const take = this.takes[this.take], states = take.states[this.mos8580];
     const start = Math.max(0, to - this.settle);
     const index = Math.min(Math.floor(start / this.interval), states.length - 1);
-    const next = { chip, take, part: 0, at: 0, mos8580: this.mos8580, exact: true, to, swapAt, ready: false, mutes: this.mutes, mute: 0, shadow: null, tBase: 0, cBase: 0, speed: this.speed };
+    const next = { chip, take, part: 0, at: 0, mos8580: this.mos8580, exact: true, to, swapAt, ready: false, mutes: this.mutes, mute: 0, shadow: null, tBase: 0, cBase: 0, speed: this.speed, shifts: this.shifts, shift: 0, by: [1, 1, 1] };
     const muteFrom = (cycle) => {
       while (next.mute + 2 < next.mutes.length && next.mutes[next.mute + 2] <= cycle) next.mute += 2;
       x.chip_mute(chip, cycle, next.mutes[next.mute + 1]);
@@ -213,10 +244,12 @@ class LabProcessor extends AudioWorkletProcessor {
     }
     // A saved state is the tune's own: what the page changes is written over it. The chip
     // then plays a little before it is heard, but an envelope can be off until its next note.
+    while (next.shift + 4 < next.shifts.length && next.shifts[next.shift + 4] <= next.tBase) next.shift += 4;
+    next.by = [1, 2, 3].map((k) => next.shifts[next.shift + k]);
     if (this.changes) {
       next.shadow = this.registersBefore(take.parts, next.part, next.at);
       for (let r = 0; r < 25; r++) {
-        const value = edited(next.shadow, r, this.edit);
+        const value = edited(next.shadow, r, this.edit, next.by);
         if (value !== Math.max(0, next.shadow[r])) x.chip_write(chip, next.cBase, r, value);
       }
     }
@@ -247,6 +280,7 @@ class LabProcessor extends AudioWorkletProcessor {
       const writes = parts[voice.part];
       while (voice.at * 2 < writes.length && writes[voice.at * 2] < to) {
         const word = writes[voice.at * 2 + 1];
+        this.shiftTo(voice, writes[voice.at * 2]);
         voice.at++;
         this.write(voice, this.chipAt(voice, writes[voice.at * 2 - 2]), word & 255, word >> 8);
       }
@@ -254,6 +288,7 @@ class LabProcessor extends AudioWorkletProcessor {
       voice.part++;
       voice.at = 0;
     }
+    this.shiftTo(voice, Math.ceil(to) - 1);
     return x.chip_render(voice.chip, count, fade);
   }
 
