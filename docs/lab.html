@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.3d">
-<link rel="stylesheet" href="lab.css?v=2026.12.3d">
+<link rel="stylesheet" href="style.css?v=2026.12.3e">
+<link rel="stylesheet" href="lab.css?v=2026.12.3e">
 </head>
 <body class="lab">
 
@@ -62,13 +62,13 @@
   <h1 class="sr-only">SID Lab</h1>
 
   <div class="bar" id="tuneBar">
-    <button type="button" id="open"><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>Open a .sid file</button>
+    <button type="button" id="open" title="Open a .sid file. You can also drop one on the page."><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>Open</button>
     <input type="file" id="file" class="sr-only" tabindex="-1" aria-hidden="true">
-    <span class="group">Demos
+    <span class="group" id="demos">Demos
       <button type="button" data-demo="clean_room.sid"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg>Clean Room</button>
       <button type="button" data-demo="kite_circuit.sid"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg>Kite Circuit</button>
     </span>
-    <div class="tune" aria-live="polite"><strong id="title">No tune open</strong> <span id="by" class="muted">Files stay in your browser.</span></div>
+    <div class="tune" aria-live="polite"><strong id="title">No tune open</strong><span id="by" class="muted">Files stay in your browser.</span></div>
     <span class="group" id="songs" hidden>
       <button type="button" id="songBack" class="only" aria-label="Previous song" title="Previous song"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
       <span class="mono" id="song"></span>
@@ -77,8 +77,8 @@
     <label class="group">Length
       <select id="length"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="600">10 min</option></select>
     </label>
-    <button type="button" id="forget" class="only" hidden aria-label="Remove tune" title="Remove the tune from this page and from this tab's storage"><svg class="icon" aria-hidden="true"><use href="#i-remove"/></svg></button>
     <button type="button" id="exportOpen" aria-expanded="false" aria-controls="exportBar" disabled><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Export</button>
+    <button type="button" id="forget" class="only" hidden aria-label="Remove tune" title="Remove the tune from this page and from this tab's storage"><svg class="icon" aria-hidden="true"><use href="#i-remove"/></svg></button>
   </div>
 
   <div class="bar export" id="exportBar" hidden>
@@ -97,22 +97,13 @@
     <span class="mono time" id="time">0:00.00</span>
     <canvas id="mix" hidden role="img" aria-label="Waveform of the whole sound while it plays" title="25 ms of the sound, while it plays"></canvas>
     <button type="button" id="loop" class="only" aria-pressed="false" disabled aria-label="Loop" title="Loop: repeats what is selected on the ruler, or what the timeline shows if nothing is. Key: L"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
-    <span class="group segmented" role="group" aria-label="Chip">
+    <label class="group" title="Volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span class="sr-only">Volume</span><input type="range" id="volume" min="0" max="100" value="70"></label>
+    <span class="group segmented push" role="group" aria-label="Chip">
       <button type="button" id="chip0" aria-pressed="true">6581</button><button type="button" id="chip1" aria-pressed="false">8580</button>
     </span>
     <span class="group segmented" role="group" aria-label="What is played">
       <button type="button" id="take0" aria-pressed="true" title="What the tune itself writes to the chip">Original</button><button type="button" id="take1" aria-pressed="false" disabled title="The analyzer's notes and instruments, played back on the same voices">Extracted</button>
     </span>
-    <span class="group segmented" role="group" aria-label="Color notes by">
-      <button type="button" id="byInstrument" aria-pressed="true" title="Color the notes by instrument"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg>Instruments</button><button type="button" id="byVoice" aria-pressed="false" title="Color the notes by voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>Voices</button>
-    </span>
-    <span class="group">
-      <button type="button" id="zoomOut" class="only" aria-label="Zoom out" title="Zoom out. Key: -"><svg class="icon" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
-      <button type="button" id="zoomIn" class="only" aria-label="Zoom in" title="Zoom in. Key: +, or Ctrl and the mouse wheel"><svg class="icon" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
-      <button type="button" id="zoomAll" class="only" aria-label="Show the whole recording" title="Show the whole recording. Key: 0"><svg class="icon" aria-hidden="true"><use href="#i-all"/></svg></button>
-      <button type="button" id="follow" aria-pressed="true" title="Keep the playback position in view"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg>Follow</button>
-    </span>
-    <label class="group" title="Volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span class="sr-only">Volume</span><input type="range" id="volume" min="0" max="100" value="70"></label>
   </div>
 
   <p class="status" id="status" role="status"></p>
@@ -141,6 +132,17 @@
     </aside>
 
     <section class="card timeline" aria-label="Timeline">
+      <div class="bar small view">
+        <span class="group segmented" role="group" aria-label="Color notes by">
+          <button type="button" id="byInstrument" aria-pressed="true" title="Color the notes by instrument"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg>Instruments</button><button type="button" id="byVoice" aria-pressed="false" title="Color the notes by voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>Voices</button>
+        </span>
+        <span class="group push">
+          <button type="button" id="zoomOut" class="only" aria-label="Zoom out" title="Zoom out. Key: -"><svg class="icon" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
+          <button type="button" id="zoomIn" class="only" aria-label="Zoom in" title="Zoom in. Key: +, or Ctrl and the mouse wheel"><svg class="icon" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
+          <button type="button" id="zoomAll" class="only" aria-label="Show the whole recording" title="Show the whole recording. Key: 0"><svg class="icon" aria-hidden="true"><use href="#i-all"/></svg></button>
+          <button type="button" id="follow" aria-pressed="true" title="Keep the playback position in view"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg>Follow</button>
+        </span>
+      </div>
       <canvas id="overview" height="56" role="img" aria-label="The whole recording. Click to move the view."></canvas>
       <canvas id="lanes" tabindex="0" role="img" aria-label="Notes, envelopes, pulse widths, filter cutoff, volume and register writes over time. Arrow keys move the position, plus and minus zoom, N and B go to the next and previous note."></canvas>
       <div class="tip" id="tip" hidden></div>
@@ -181,6 +183,6 @@
 
 <footer><div class="wide">SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3d" type="module"></script>
+<script src="lab.js?v=2026.12.3e" type="module"></script>
 </body>
 </html>
