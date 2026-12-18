@@ -52,7 +52,20 @@
 .time, #regTime { display: inline-block; contain: strict; width: 5.2em; height: 1.5em; line-height: 1.5em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .time { font-size: 1.05rem; }
 #regTime { vertical-align: bottom; }
-#mix { flex: 1 1 130px; min-width: 110px; max-width: 420px; width: 0; height: 34px; background: var(--key); border: 1px solid var(--border); border-radius: 6px; }
+/* The whole sound, and the way to the voices' waveforms below the bar. */
+.scopeWrap { position: relative; display: flex; flex: 1 1 150px; min-width: 130px; max-width: 440px; }
+.lab #scopes { flex: 1; min-width: 0; padding: 0 6px 0 0; gap: 4px; overflow: hidden; background: var(--key); }
+.scopeWrap:has(#mix[hidden]) { display: none; }
+#scopes[aria-expanded="true"] .icon { transform: rotate(180deg); }
+#mix { display: block; flex: 1; min-width: 0; width: 0; height: 32px; }
+/* Over the page, so opening it moves nothing. */
+.lab .card.waveforms { position: absolute; z-index: 3; top: calc(100% + 6px); left: 0; width: max(100%, 340px); padding: 8px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.35); }
+#waveforms { display: grid; gap: 4px; }
+#waveforms > div { display: grid; grid-template-columns: 7.2em minmax(0, 1fr) 34px; align-items: center; gap: 6px; }
+#waveforms button.mute { min-height: 30px; padding: 2px 0; }
+#waveforms button.mute .icon { width: 16px; height: 16px; }
+#waveforms h3 { margin: 0; font-size: 0.75rem; white-space: nowrap; }
+#waveforms canvas { display: block; width: 100%; height: 46px; background: var(--key); border-radius: 4px; }
 #volume { width: 90px; accent-color: var(--accent); }
 .status { min-height: 1.5em; margin: 0 0 8px; max-width: none; font-size: 0.85rem; color: var(--muted); }
 .status.bad { color: var(--warn); }
@@ -89,12 +102,12 @@
 .empty .choice { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lab main.drag .empty, .lab main.drag .timeline { border-color: var(--accent); }
 
-.bench { display: grid; grid-template-columns: 220px minmax(0, 1fr) 380px; grid-template-areas: "instruments timeline note" "registers registers registers" "waveforms waveforms waveforms"; gap: 12px; align-items: start; }
+.bench { display: grid; grid-template-columns: 220px minmax(0, 1fr) 380px; grid-template-areas: "instruments timeline note" "registers registers registers"; gap: 12px; align-items: start; }
 .lab .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-width: 0; }
 .card.instruments { grid-area: instruments; } .card.timeline { grid-area: timeline; position: relative; }
-.bench .side { grid-area: note; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: 800px; }
+.bench .side { grid-area: note; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: 1000px; align-items: stretch; }   /* stretch: the front page's .side centers */
 .card.match { flex: none; }
-.card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.waveforms { grid-area: waveforms; }
+.card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; }
 .card.instruments { max-height: 800px; overflow: auto; }
 .card.note { min-height: 0; overflow: auto; }
 
@@ -145,22 +158,42 @@
 .note td:first-child, .note td:nth-child(2), .note th { white-space: nowrap; }
 .scroll { max-height: 230px; overflow: auto; }
 
-#registers, #waveforms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+#registers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+#filterRows { margin-top: 6px; }
 #registers h3 { display: flex; align-items: center; margin-bottom: 4px; }
 #registers h3 .mute { margin-left: auto; }
-#registers canvas, #waveforms canvas { display: block; width: 100%; height: 110px; margin-bottom: 6px; background: var(--key); border-radius: 4px; }
-#registers .row { display: grid; grid-template-columns: 5.6em 3.4em minmax(0, 1fr); gap: 8px; align-items: center; padding: 2px 4px; border-radius: 4px; font-size: 0.8rem; min-height: 26px; }
-#registers .row > * { font-variant-numeric: tabular-nums; }
+.card.filtercard { flex: none; }
+.card.filtercard h2 { display: flex; align-items: center; min-height: 30px; }
+.lab .card.filtercard h2 button { margin-left: auto; min-height: 28px; padding: 2px 8px; font-family: var(--sans, inherit); font-size: 0.75rem; font-weight: normal; }
+canvas.curve { display: block; width: 100%; height: 120px; background: var(--key); border-radius: 4px; cursor: crosshair; touch-action: none; }
+#registers .graph { position: relative; margin: 2px 0; }
+#registers .graph.lit canvas { background: var(--panel-2); }
+#registers canvas.adsr { height: 62px; margin: 0; cursor: pointer; touch-action: none; }
+.lab #registers .graph button { position: absolute; top: 3px; right: 3px; min-height: 0; min-width: 0; padding: 1px 3px; }
+#registers .graph .icon { width: 12px; height: 12px; }
+#registers canvas { display: block; width: 100%; height: 110px; margin-bottom: 6px; background: var(--key); border-radius: 4px; }
+.regs .row { display: grid; grid-template-columns: 5.6em 3.4em minmax(0, 1fr); gap: 8px; align-items: center; padding: 2px 4px; border-radius: 4px; font-size: 0.8rem; min-height: 26px; }
+.regs .row > * { font-variant-numeric: tabular-nums; }
 /* Always one line: a value that wraps now and then moves everything below it. */
-#registers .row > :last-child:not(.bits, .meter) { font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#registers .row > .hex, #registers .row > :last-child:not(.bits, .meter) { contain: strict; height: 1.6em; line-height: 1.6em; }
-#registers .row .where, #registers .row .hex { font-family: var(--mono); }
-#registers .row .where { color: var(--muted); }
-#registers .row.lit { background: var(--panel-2); }
-#registers .row.lit .hex { color: var(--accent-2); font-weight: 700; }
+.regs .row > :last-child:not(.bits, .meter, .held) { font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.regs .row > .hex, .regs .row > :last-child:not(.bits, .meter, .held) { contain: strict; height: 1.6em; line-height: 1.6em; }
+.regs .row .where, .regs .row .hex { font-family: var(--mono); }
+.regs .row .where { color: var(--muted); }
+.regs .row.lit { background: var(--panel-2); }
+.regs .row.lit .hex { color: var(--accent-2); font-weight: 700; }
 .bits { display: flex; flex-wrap: wrap; gap: 3px; }
-.bits span { padding: 0 5px; font-size: 0.7rem; line-height: 1.5; border: 1px solid var(--border); border-radius: 3px; color: var(--muted); opacity: 0.7; }
-.bits span.on { color: var(--bg); background: var(--accent-2); border-color: var(--accent-2); opacity: 1; }
+.lab .bits button { min-height: 0; padding: 0 5px; font-size: 0.7rem; line-height: 1.5; border: 1px solid var(--border); border-radius: 3px; color: var(--muted); background: none; opacity: 0.7; }
+.lab .bits button.on { color: var(--bg); background: var(--accent-2); border-color: var(--accent-2); opacity: 1; }
+/* Held: the chip gets this, whatever the tune writes. */
+.lab .bits button.held { opacity: 1; outline: 2px solid var(--warn); outline-offset: 1px; box-shadow: none; }
+.regs .row.changed .hex { color: var(--warn); font-weight: 700; }
+.regs .holdable { cursor: pointer; }
+.regs .holdable:hover { color: var(--accent-2); }
+.regs .editor { display: flex; align-items: center; gap: 6px; height: 1.6em; }
+.regs .editor input { flex: 1 1 0; min-width: 0; height: 16px; margin: 0; accent-color: var(--warn); }
+.lab .regs .editor button { flex: none; min-height: 0; min-width: 0; padding: 1px 3px; }
+.regs .editor .icon { width: 12px; height: 12px; }
+#speed, #pitch { min-height: 30px; padding: 2px 4px; }
 .bits .icon { display: block; width: 14px; height: 1.5em; stroke-width: 2.5; }
 .meter { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
 .meter i { display: block; height: 100%; width: 100%; transform-origin: 0 0; transform: scaleX(0); }
@@ -170,10 +203,10 @@
   #registers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1180px) {
-  .bench { grid-template-columns: 200px minmax(0, 1fr); grid-template-areas: "timeline timeline" "instruments note" "registers registers" "waveforms waveforms"; }
+  .bench { grid-template-columns: 200px minmax(0, 1fr); grid-template-areas: "timeline timeline" "instruments note" "registers registers"; }
   .card.instruments { max-height: 640px; }
-  .bench .side { max-height: 640px; }
-  #registers, #waveforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bench .side { max-height: 740px; }
+  #registers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 700px) {
   #registers { grid-template-columns: minmax(0, 1fr); }
@@ -181,11 +214,15 @@
 @media (max-width: 640px) {
   .wide { padding: 0 10px; }
   .bar .push { margin-left: 0; }
-  .bench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "timeline" "note" "instruments" "registers" "waveforms"; }
+  .bench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "timeline" "note" "instruments" "registers"; }
   .lab .card { padding: 8px; }
   .card.instruments { max-height: 300px; }
   .bench .side { max-height: none; }
   .card.note { max-height: 460px; }
-  #registers, #waveforms { grid-template-columns: minmax(0, 1fr); }
+  #registers { grid-template-columns: minmax(0, 1fr); }
+  /* The bar is narrow: the waveforms take its width. */
+  #transport { position: relative; }
+  .scopeWrap { position: static; }
+  .lab .card.waveforms { width: 100%; }
   #lanes { height: 540px; }
 }

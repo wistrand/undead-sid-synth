@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.3f">
-<link rel="stylesheet" href="lab.css?v=2026.12.3f">
+<link rel="stylesheet" href="style.css?v=2026.12.3h">
+<link rel="stylesheet" href="lab.css?v=2026.12.3h">
 </head>
 <body class="lab">
 
@@ -24,6 +24,9 @@
   <symbol id="i-on" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
   <symbol id="i-previous" viewBox="0 0 24 24"><path d="M18.5 5.5v13L9 12z"/><path d="M5.5 5v14"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M5.5 5.5v13L15 12z"/><path d="M18.5 5v14"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4"/><path d="M4 9h10a5 5 0 0 1 0 10H9"/></symbol>
   <symbol id="i-remove" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5.5"/><path d="M14 11v5.5"/></symbol>
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 14v6h16v-6"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 14v6h16v-6"/></symbol>
@@ -95,9 +98,23 @@
   <div class="bar" id="transport">
     <button type="button" class="primary only" id="play" disabled aria-label="Play" title="Play. Key: Space"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
     <span class="mono time" id="time">0:00.00</span>
-    <canvas id="mix" hidden role="img" aria-label="Waveform of the whole sound while it plays" title="25 ms of the sound, while it plays"></canvas>
+    <span class="scopeWrap">
+      <button type="button" id="scopes" aria-expanded="false" aria-controls="scopeCard" aria-label="Waveforms of the voices and the filter" title="The sound while it plays. Click for each voice's waveform and the filter's.">
+        <canvas id="mix" hidden role="img" aria-label="Waveform of the whole sound while it plays"></canvas><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+      </button>
+      <section class="card waveforms" id="scopeCard" aria-label="Waveforms at the position" hidden>
+        <div id="waveforms"></div>
+      </section>
+    </span>
     <button type="button" id="loop" class="only" aria-pressed="false" disabled aria-label="Loop" title="Loop: repeats what is selected on the ruler, or what the timeline shows if nothing is. Key: L"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
     <label class="group" title="Volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span class="sr-only">Volume</span><input type="range" id="volume" min="0" max="100" value="70"></label>
+    <label class="group" title="How fast the tune's writes reach the chip. The pitch stays.">Speed
+      <select id="speed"></select>
+    </label>
+    <label class="group" title="Every voice's frequency, in semitones. Noise and the filter stay where they are.">Pitch
+      <select id="pitch"></select>
+    </label>
+    <button type="button" id="editsOff" class="only" hidden aria-label="Undo all changes" title="Undo all changes: speed, pitch and every held register"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
     <span class="group segmented push" role="group" aria-label="Chip">
       <button type="button" id="chip0" aria-pressed="true">6581</button><button type="button" id="chip1" aria-pressed="false">8580</button>
     </span>
@@ -150,6 +167,12 @@
     </section>
 
     <div class="side">
+    <section class="card filtercard" aria-label="Filter and volume">
+      <h2>Filter and volume <button type="button" id="filterFree" hidden title="Let the tune set the whole filter again: cutoff, resonance, which voices go through and its outputs"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>Back to the tune</button></h2>
+      <div id="filterCurve"></div>
+      <div id="filterRows" class="regs"></div>
+    </section>
+
     <section class="card match" aria-label="Extracted against original">
       <h2>Extracted against original</h2>
       <dl id="match"></dl>
@@ -169,20 +192,14 @@
 
     <section class="card registers" aria-label="Registers at the position">
       <h2>Registers at <span class="mono" id="regTime">0:00.00</span></h2>
-      <div id="registers"></div>
-      <p class="muted fine">Values the tune has written up to this point. Lit: written during the current call of the tune's player. The bar is the envelope level inside the chip. The filter's curve is for a quiet signal: on the 6581 a loud one moves the cutoff.</p>
-    </section>
-
-    <section class="card waveforms" aria-label="Waveforms at the position">
-      <h2>Waveforms</h2>
-      <div id="waveforms"></div>
-      <p class="muted fine">25 ms of each voice with its envelope, before the filter and the volume, and of what comes out of the filter. Muted voices are drawn faint.</p>
+      <div id="registers" class="regs"></div>
+      <p class="muted fine">Values the tune has written up to this point. Lit: written during the current call of the tune's player. Click a switch to hold it the other way, again to hold it the way it was, and a third time to give it back to the tune; a held switch has an orange outline. Click the words beside a value to hold it with a slider. A drag on a point of a voice's envelope holds its attack, its decay and sustain, or its release. The envelope's times are not drawn to scale. The chip then gets your value in place of the tune's, and the row's number turns orange. The timeline keeps showing the tune as it was recorded, and an export is not changed. The bar is the envelope level inside the chip.</p>
     </section>
   </div>
 </main>
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3f" type="module"></script>
+<script src="lab.js?v=2026.12.3h" type="module"></script>
 </body>
 </html>

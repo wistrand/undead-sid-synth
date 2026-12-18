@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3f';
+const VERSION = '2026.12.3h';
 const CLOCK = 985248;
 const FRAME_WORDS = 9;      // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -12,7 +12,7 @@ const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, R
 const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
 $('build').textContent = VERSION;
-const el = Object.fromEntries(['lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+const el = Object.fromEntries(['filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
 const make = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -184,6 +184,7 @@ async function open(bytes, name, wanted) {
   cursor = 0; loop = null; selected = -1; instrument = -1; following = true;
   muted.clear(); mutedVoices = 0;
   mutesChanged();
+  noEdits();
   view = [0, 10 * CLOCK];
   if (!exporting) exportSay('');
   say('Running the tune.');
@@ -428,6 +429,8 @@ function sendRecording() {
   });
   node.port.postMessage({ type: 'loop', loop });
   node.port.postMessage({ type: 'mutes', mutes, take });
+  node.port.postMessage({ type: 'edit', edit });
+  node.port.postMessage({ type: 'speed', speed });
 }
 
 // ---- muting ----
@@ -471,6 +474,65 @@ function muteInstrument(index) {
 const mutedAt = (cycle) => mutes[after(mutes.length / 2, (index) => mutes[index * 2], cycle) * 2 - 1];
 el.muteAll.addEventListener('click', () => { muted.add(-1); score.patches.forEach((patch, index) => muted.add(index)); mutesChanged(); });
 el.unmute.addEventListener('click', () => { muted.clear(); mutedVoices = 0; mutesChanged(); });
+
+// ---- changes to what is played ----
+
+// Kept apart from the recording: the timeline, the notes and the export stay the tune's own.
+// A hold replaces bits of a register in every write the chip gets, the pitch changes the
+// voices' frequencies, the speed how fast the writes come. The audio thread applies them
+// (lab-worklet.js); here they are applied to what the registers and the waveforms show.
+const holds = new Map();      // a key and what it holds: [[register, mask, bits], ...]
+// Those of the filter: its cutoff, its resonance, and the switches of $D417 and $D418 but the volume.
+const FILTER_HOLDS = ['cutoff', 'high23', ...[1, 2, 4, 8].map((bit) => 'bit23.' + bit), ...[16, 32, 64, 128].map((bit) => 'bit24.' + bit)];
+let speed = 1, pitch = 0;     // the pitch in semitones
+const changed = () => holds.size > 0 || pitch !== 0;
+function editOf() {
+  const keep = new Uint8Array(25).fill(255), set = new Uint8Array(25);
+  for (const parts of holds.values()) for (const [register, mask, bits] of parts) { keep[register] &= ~mask; set[register] = set[register] & ~mask | bits; }
+  return { keep, set, ratio: 2 ** (pitch / 12) };
+}
+let edit = editOf();
+
+// The same as in lab-worklet.js: always change both.
+function edited(shadow, register, edit) {
+  const told = (r) => shadow[r] < 0 ? 0 : shadow[r];
+  let value = told(register);
+  if (register < 21 && register % 7 < 2 && edit.ratio !== 1) {
+    const low = register - register % 7;
+    const frequency = Math.min(65535, Math.round((told(low) | told(low + 1) << 8) * edit.ratio));
+    value = register % 7 ? frequency >> 8 : frequency & 255;
+  }
+  return value & edit.keep[register] | edit.set[register];
+}
+// The registers as the chip has them, from what the tune wrote.
+const heardRegisters = (registers) => changed() ? registers.map((value, register) => edited(registers, register, edit)) : registers;
+
+function showEdits() {
+  el.speed.value = String(speed);
+  el.pitch.value = String(pitch);
+  el.editsOff.hidden = !holds.size && !pitch && speed === 1;
+  el.filterFree.hidden = !FILTER_HOLDS.some((key) => holds.has(key));
+}
+function editsChanged() {
+  edit = editOf();
+  if (node) node.port.postMessage({ type: 'edit', edit });
+  for (const it of rows) it.last = -1;
+  showEdits();
+  dirty = true;
+}
+function setSpeed(value) {
+  if (playing && context) heard = { cycle: position(), time: context.currentTime - outputDelay() };
+  speed = value;
+  if (node) node.port.postMessage({ type: 'speed', speed });
+  showEdits();
+}
+function noEdits() {
+  holds.clear();
+  pitch = 0;
+  for (const it of rows) if (it.release) it.release(true);
+  editsChanged();
+  setSpeed(1);
+}
 
 function onSound(m) {
   if (m.type === 'at') heard = { cycle: m.cycle, time: m.time };
@@ -525,7 +587,7 @@ function outputDelay() {
 // What is heard now.
 function position() {
   if (!playing || !context) return cursor;
-  let at = heard.cycle + (context.currentTime - heard.time - outputDelay()) * CLOCK;
+  let at = heard.cycle + (context.currentTime - heard.time - outputDelay()) * CLOCK * speed;
   if (loop && heard.cycle >= loop[0] && at < loop[0]) at += loop[1] - loop[0];
   return Math.max(0, Math.min(at, end));
 }
@@ -841,24 +903,153 @@ const scopes = [];        // the voices' canvases, then the filter's
 let curve = null;
 function buildRegisters() {
   // 'shown' is the part of the value the row is about, as hex.
-  const row = (where, registers, draw, title, shown) => {
-    const it = { registers, draw, shown, hex: make('span', { className: 'hex' }), what: make('span') , last: -1 };
-    it.node = make('div', { className: 'row', title }, make('span', { className: 'where', textContent: where }), it.hex, it.what);
+  // 'fields' are the numbers in the value that can be held and changed: a click on the
+  // words puts a slider for each in their place.
+  const row = (where, registers, draw, title, shown, fields) => {
+    const it = { registers, draw, shown, fields, hex: make('span', { className: 'hex' }), what: make('span') , last: -1, editor: null };
+    it.node = make('div', { className: 'row', title: fields ? title + ' Click the words to hold the value and change it.' : title }, make('span', { className: 'where', textContent: where }), it.hex, it.what);
+    if (fields) holdable(it, fields);
     rows.push(it);
     return it.node;
+  };
+  const holdable = (it, fields) => {
+    const what = it.what, free = () => { what.classList.add('holdable'); what.tabIndex = 0; what.setAttribute('role', 'button'); };
+    let sliders = [];
+    const hold = (quiet) => {
+      if (it.editor) return;
+      const value = Math.max(0, it.last);
+      sliders = fields.map((field) => {
+        const slider = make('input', { type: 'range', min: 0, max: field.max, title: field.name });
+        slider.value = field.read(value);
+        slider.setAttribute('aria-label', field.name);
+        slider.addEventListener('input', () => { holds.set(field.key, field.parts(Number(slider.value))); editsChanged(); });
+        holds.set(field.key, field.parts(Number(slider.value)));
+        return slider;
+      });
+      const letGo = make('button', { type: 'button', title: 'Let the tune set it again' }, icon('close'));
+      letGo.setAttribute('aria-label', 'Let the tune set it again');
+      letGo.addEventListener('click', (event) => { event.stopPropagation(); it.release(); });
+      it.editor = make('span', { className: 'editor' }, ...sliders, letGo);
+      what.replaceChildren(it.editor);
+      what.classList.replace('holdable', 'held');
+      what.removeAttribute('role');
+      what.removeAttribute('tabindex');
+      if (quiet === true) return;
+      editsChanged();
+      sliders[0].focus();
+    };
+    // Holds the fields at these numbers, as the sliders would: for the filter's curve.
+    it.holdAt = (numbers) => {
+      hold(true);
+      fields.forEach((field, i) => { sliders[i].value = numbers[i]; holds.set(field.key, field.parts(Number(sliders[i].value))); });
+      editsChanged();
+    };
+    it.release = (quiet) => {
+      if (!it.editor) return;
+      for (const field of fields) holds.delete(field.key);
+      it.editor = null;
+      what.replaceChildren();
+      what.classList.remove('held');
+      free();
+      if (!quiet) editsChanged();
+    };
+    free();
+    what.addEventListener('click', () => hold());
+    what.addEventListener('keydown', (event) => {
+      if (it.editor || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hold();
+    });
   };
   const bits = (names) => {
     let cells = null;
     return (it, value) => {
       if (!cells) {
-        cells = names.map(([, name, title, drawing]) => make('span', { title }, drawing ? icon(drawing, name) : name));
+        const register = it.registers[0];
+        cells = names.map(([bit, name, title, drawing]) => {
+          const cell = make('button', { type: 'button', title: title + '. Click to hold it the other way, again to hold it this way, again to let the tune set it.' }, drawing ? icon(drawing, name) : name);
+          cell.key = 'bit' + register + '.' + bit;
+          cell.addEventListener('click', () => {
+            // The first click always changes what is heard: it holds the switch the other way.
+            const held = holds.get(cell.key);
+            if (!held || cell.second === undefined) cell.second = false;
+            if (!held) { holds.set(cell.key, [[register, bit, cell.classList.contains('on') ? 0 : bit]]); }
+            else if (!cell.second) { cell.second = true; holds.set(cell.key, [[register, bit, held[0][2] ? 0 : bit]]); }
+            else holds.delete(cell.key);
+            cell.classList.toggle('held', holds.has(cell.key));
+            editsChanged();
+          });
+          return cell;
+        });
+        it.release = () => { for (const cell of cells) { holds.delete(cell.key); cell.classList.remove('held'); } };
         it.what.className = 'bits';
         it.what.replaceChildren(...cells);
       }
-      names.forEach(([bit], i) => cells[i].classList.toggle('on', Boolean(value & bit)));
+      names.forEach(([bit], i) => { cells[i].classList.toggle('on', Boolean(value & bit)); cells[i].classList.toggle('held', holds.has(cells[i].key)); });
     };
   };
-  const text = (words) => (it, value) => { it.what.textContent = words(value); };
+  // Attack, decay, sustain and release as a drawing with three points to drag: the top of
+  // the attack, the end of the decay (down and up for the sustain level) and the end of the
+  // release. A drag holds what it moves, with the keys of 'nibbles'. The times are not to
+  // scale: each takes as much room as its digit, 0 to 15, since they span 2 ms to 24 s.
+  const envelopeGraph = (v, at) => {
+    const canvas = make('canvas', { className: 'adsr' }), letGo = make('button', { type: 'button', title: 'Let the tune set the envelope again', hidden: true }, icon('close'));
+    canvas.setAttribute('role', 'img');
+    letGo.setAttribute('aria-label', 'Let the tune set the envelope again');
+    const keys = { a: 'high' + (at + 5), d: 'low' + (at + 5), s: 'high' + (at + 6), r: 'low' + (at + 6) };
+    const PAD = 8, TOP = 22, BOTTOM = 6, HELD = 0.16;
+    // Where the points are, from the digits and the canvas's size.
+    const points = (a, d, s, r, w, h) => {
+      const room = (w - 2 * PAD) * (1 - HELD) / 3, y = (level) => TOP + (1 - level / 15) * (h - TOP - BOTTOM);
+      const top = PAD + a / 15 * room, down = top + d / 15 * room, off = down + (w - 2 * PAD) * HELD;
+      return { room, start: [PAD, y(0)], top: [top, y(15)], down: [down, y(s)], off: [off, y(s)], end: [off + r / 15 * room, y(0)] };
+    };
+    let digits = [0, 0, 0, 0];
+    const it = { registers: [at + 5, at + 6], hex: make('span'), last: -1, graph: true, node: make('div', { className: 'graph', title: 'Attack and decay in ' + hex(0xD400 + at + 5, 4) + ', sustain and release in ' + hex(0xD400 + at + 6, 4) + '. Drag a point to hold it: the top of the attack, the end of the decay (up and down for the sustain level) or the end of the release.' }, canvas, letGo) };
+    it.draw = (same, value) => {
+      const ad = value & 255, sr = value >> 8;
+      digits = [ad >> 4, ad & 15, sr >> 4, sr & 15];
+      const [g, w, h] = surface(canvas), p = points(...digits, w, h), color = style['--v' + (v + 1)];
+      g.fillStyle = style['--border'];
+      g.fillRect(0, Math.round(p.start[1]), w, 1);
+      g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = 'round';
+      g.beginPath();
+      for (const [x, y] of [p.start, p.top, p.down, p.off, p.end]) g.lineTo(x, y);
+      g.stroke();
+      for (const [point, held] of [[p.top, holds.has(keys.a)], [p.down, holds.has(keys.d) || holds.has(keys.s)], [p.end, holds.has(keys.r)]]) {
+        g.fillStyle = held ? style['--warn'] : color;
+        g.beginPath(); g.arc(point[0], point[1], 4, 0, 2 * Math.PI); g.fill();
+      }
+      g.fillStyle = style['--text'];
+      g.fillText('A ' + span(ATTACK[digits[0]]) + '  D ' + span(ATTACK[digits[1]] * 3) + '  S ' + digits[2] + '/15  R ' + span(ATTACK[digits[3]] * 3), 4, 9);
+      canvas.setAttribute('aria-label', 'Envelope of voice ' + (v + 1) + ': ' + envelopeText(ad, sr));
+      letGo.hidden = !Object.values(keys).some((key) => holds.has(key));
+    };
+    it.release = (quiet) => { for (const key of Object.values(keys)) holds.delete(key); if (quiet !== true) editsChanged(); };
+    letGo.addEventListener('click', () => it.release());
+    let grabbed = '';
+    const digit = (value) => Math.max(0, Math.min(15, Math.round(value)));
+    const drag = (event) => {
+      const box = canvas.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top, p = points(...digits, box.width, box.height);
+      if (!grabbed) grabbed = [['top', p.top], ['down', p.down], ['end', p.end]].map(([name, [px, py]]) => [name, Math.hypot(px - x, py - y)]).sort((one, other) => one[1] - other[1])[0][0];
+      if (grabbed === 'top') holds.set(keys.a, [[at + 5, 0xF0, digit((x - PAD) / p.room * 15) << 4]]);
+      else if (grabbed === 'end') holds.set(keys.r, [[at + 6, 0x0F, digit((x - p.off[0]) / p.room * 15)]]);
+      else {
+        holds.set(keys.d, [[at + 5, 0x0F, digit((x - p.top[0]) / p.room * 15)]]);
+        holds.set(keys.s, [[at + 6, 0xF0, digit((1 - (y - TOP) / (box.height - TOP - BOTTOM)) * 15) << 4]]);
+      }
+      editsChanged();
+    };
+    canvas.addEventListener('pointerdown', (event) => { if (event.button || !end) return; canvas.setPointerCapture(event.pointerId); event.preventDefault(); grabbed = ''; drag(event); });
+    canvas.addEventListener('pointermove', (event) => { if (canvas.hasPointerCapture(event.pointerId)) drag(event); });
+    rows.push(it);
+    return it.node;
+  };
+  const text = (words) => (it, value) => { if (it.editor) it.editor.title = words(value); else it.what.textContent = words(value); };
+  const nibbles = (register, high, low) => [
+    { key: 'high' + register, name: high, max: 15, read: (value) => value >> 4, parts: (n) => [[register, 0xF0, n << 4]] },
+    { key: 'low' + register, name: low, max: 15, read: (value) => value & 15, parts: (n) => [[register, 0x0F, n]] }];
   for (let v = 0; v < 3; v++) {
     const at = v * 7, address = (register) => hex(0xD400 + at + register, 4);
     const swatch = make('i', { className: 'swatch' });
@@ -876,33 +1067,79 @@ function buildRegisters() {
         const midi = registerMidi(value), near = Math.round(midi);
         return noteName(near) + ' (' + near + ') ' + signed(Math.round((midi - near) * 100)) + ' c, ' + registerHz(value).toFixed(1) + ' Hz';
       }), 'Frequency, 16 bits: the pitch. In brackets the MIDI note, then how many cents it is off.'),
-      row(address(2) + '/' + (at + 3).toString(16).toUpperCase().padStart(2, '0'), [at + 2, at + 3], text((value) => 'pulse width ' + ((value & 0xFFF) / 40.95).toFixed(0) + ' %'), 'Pulse width, 12 bits. Heard with the pulse waveform only.'),
+      row(address(2) + '/' + (at + 3).toString(16).toUpperCase().padStart(2, '0'), [at + 2, at + 3], text((value) => 'pulse width ' + ((value & 0xFFF) / 40.95).toFixed(0) + ' %'), 'Pulse width, 12 bits. Heard with the pulse waveform only.', undefined,
+        [{ key: 'pulse' + v, name: 'Pulse width', max: 4095, read: (value) => value & 0xFFF, parts: (n) => [[at + 2, 0xFF, n & 255], [at + 3, 0x0F, n >> 8]] }]),
       row(address(4), [at + 4], bits([[0x80, 'noise', 'Noise waveform', 'noise'], [0x40, 'pulse', 'Pulse waveform', 'pulse'], [0x20, 'sawtooth', 'Sawtooth waveform', 'saw'], [0x10, 'triangle', 'Triangle waveform', 'triangle'], [0x08, 'test', 'Holds the oscillator still'], [0x04, 'ring', 'Ring modulation by voice ' + [3, 1, 2][v] + ', heard on the triangle'], [0x02, 'sync', 'Restarted by voice ' + [3, 1, 2][v] + ' (hard sync)'], [0x01, 'gate', 'On: attack, decay and sustain. Off: release']]), 'Control: eight switches.'),
-      row(address(5), [at + 5], text((value) => 'attack ' + span(ATTACK[value >> 4]) + ', decay ' + span(ATTACK[value & 15] * 3)), 'Attack in the high digit, decay in the low.'),
-      row(address(6), [at + 6], text((value) => 'sustain ' + (value >> 4) + '/15, release ' + span(ATTACK[value & 15] * 3)), 'Sustain level in the high digit, release in the low.'),
+      envelopeGraph(v, at),
       make('div', { className: 'row', title: 'The level of the envelope inside the chip.' }, make('span', { className: 'where', textContent: 'envelope' }), make('span', { className: 'hex envelope' }), meter)));
   }
   curve = make('canvas', { className: 'curve' });
   curve.setAttribute('role', 'img');
-  el.registers.append(make('div', {}, make('h3', { textContent: 'Filter and volume' }), curve,
-    row('$D415/16', [21, 22], text((value) => 'cutoff ' + ((value & 7) | (value >> 8) << 3) + ' of 2047'), 'Cutoff, 11 bits: the low three in $D415, the rest in $D416.', (value) => hex((value & 7) | (value >> 8) << 3, 3).slice(1)),
+  el.filterCurve.append(curve);
+  el.filterRows.append(
+    row('$D415/16', [21, 22], text((value) => 'cutoff ' + ((value & 7) | (value >> 8) << 3) + ' of 2047'), 'Cutoff, 11 bits: the low three in $D415, the rest in $D416.', (value) => hex((value & 7) | (value >> 8) << 3, 3).slice(1),
+      [{ key: 'cutoff', name: 'Cutoff', max: 2047, read: (value) => (value & 7) | (value >> 8) << 3, parts: (n) => [[21, 0x07, n & 7], [22, 0xFF, n >> 3]] }]),
     row('$D417', [23], bits([[0x01, 'voice 1', 'Voice 1 goes through the filter'], [0x02, 'voice 2', 'Voice 2 goes through the filter'], [0x04, 'voice 3', 'Voice 3 goes through the filter'], [0x08, 'ext', 'The external input goes through the filter']]), 'Which voices go through the filter; the high digit is the resonance.'),
-    row('resonance', [23], text((value) => (value >> 4) + ' of 15'), 'The high digit of $D417.', (value) => (value >> 4).toString(16).toUpperCase()),
+    row('resonance', [23], text((value) => (value >> 4) + ' of 15'), 'The high digit of $D417.', (value) => (value >> 4).toString(16).toUpperCase(), nibbles(23, 'Resonance', '').slice(0, 1)),
     row('$D418', [24], bits([[0x10, 'low-pass', 'Low-pass output', 'low-pass'], [0x20, 'band-pass', 'Band-pass output', 'band-pass'], [0x40, 'high-pass', 'High-pass output', 'high-pass'], [0x80, '3 off', 'Voice 3 is silent unless it goes through the filter']]), 'Filter outputs in the high digit, volume in the low.'),
-    row('volume', [24], text((value) => (value & 15) + ' of 15'), 'The low digit of $D418.', (value) => (value & 15).toString(16).toUpperCase())));
+    row('volume', [24], text((value) => (value & 15) + ' of 15'), 'The low digit of $D418.', (value) => (value & 15).toString(16).toUpperCase(), nibbles(24, '', 'Volume').slice(1)));
   ['Voice 1', 'Voice 2', 'Voice 3', 'Filter output'].forEach((name, trace) => {
     const canvas = make('canvas'), swatch = make('i', { className: 'swatch' });
     swatch.style.background = 'var(' + (trace < 3 ? '--v' + (trace + 1) : '--accent-2') + ')';
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', 'Waveform: ' + name);
     scopes.push(canvas);
-    el.waveforms.append(make('div', {}, make('h3', {}, swatch, name), canvas));
+    const row = make('div', {}, make('h3', {}, swatch, name), canvas);
+    if (trace < 3) {
+      const mute = make('button', { type: 'button', className: 'mute', title: 'Mute: leaves voice ' + (trace + 1) + ' out of the sound. It still syncs and modulates the next voice.', voice: trace }, icon('sound'), icon('silent'));
+      mute.setAttribute('aria-label', 'Mute voice ' + (trace + 1));
+      mute.setAttribute('aria-pressed', 'false');
+      mute.addEventListener('click', () => { mutedVoices ^= 1 << trace; mutesChanged(); });
+      row.append(mute);
+    }
+    el.waveforms.append(row);
   });
 }
 buildRegisters();
 
+// A drag in the filter's curve holds the cutoff (left and right) and the resonance (up and
+// down), as their sliders do. The cutoff is the register value whose frequency is under
+// the pointer: the chip's own curve of them, searched.
+{
+  const cutoffRow = rows.find((it) => it.fields && it.registers[0] === 21), resonanceRow = rows.find((it) => it.fields && it.registers[0] === 23);
+  const drag = (event) => {
+    if (!scope || !end) return;
+    const box = curve.getBoundingClientRect();
+    const hz = 20 * 1000 ** Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+    let low = 0, high = 2047;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (scope.filter_cutoff(mos8580, middle) < hz) low = middle + 1; else high = middle;
+    }
+    cutoffRow.holdAt([low]);
+    resonanceRow.holdAt([Math.round(15 * Math.max(0, Math.min(1, 1 - (event.clientY - box.top) / box.height)))]);
+  };
+  curve.title = 'Drag to hold the filter: left and right for the cutoff, up and down for the resonance. The curve is for a quiet signal: on the 6581 a loud one moves the cutoff.';
+  el.filterFree.addEventListener('click', () => {
+    cutoffRow.release(true);
+    resonanceRow.release(true);
+    for (const key of FILTER_HOLDS) holds.delete(key);
+    editsChanged();
+  });
+  // With no output on, or no voice going through, a drag would change nothing one hears:
+  // then the low-pass output is held on, or all three voices are sent through.
+  const defaults = () => {
+    const registers = heardRegisters(registersAt(position()).registers);
+    if (!(registers[24] & 0x70)) holds.set('bit24.16', [[24, 0x10, 0x10]]);
+    if (!(registers[23] & 7)) for (const bit of [1, 2, 4]) holds.set('bit23.' + bit, [[23, bit, bit]]);
+  };
+  curve.addEventListener('pointerdown', (event) => { if (event.button || !scope || !end) return; curve.setPointerCapture(event.pointerId); event.preventDefault(); defaults(); drag(event); });
+  curve.addEventListener('pointermove', (event) => { if (curve.hasPointerCapture(event.pointerId)) drag(event); });
+}
+
 function drawRegisters(cycle) {
-  const { registers, lit } = registersAt(cycle);
+  const { registers: told, lit } = registersAt(cycle);
+  const registers = heardRegisters(told);
   el.regTime.textContent = clock(cycle);
   for (const it of rows) {
     const [low, high] = it.registers;
@@ -913,6 +1150,7 @@ function drawRegisters(cycle) {
       it.draw(it, value);
     }
     it.node.classList.toggle('lit', Boolean(lit[low] || (high !== undefined && lit[high])));
+    it.node.classList.toggle('changed', registers[low] !== told[low] || (high !== undefined && registers[high] !== told[high]));
   }
   envelopeBars.forEach((bar, voice) => {
     const level = envelopeAt(voice, cycle);
@@ -947,9 +1185,25 @@ function scopeJob(now) {
   const index = Math.floor(from / interval), state = stateAt(mos8580, index);
   if (!state) return null;
   const a = writeAfter(index * interval - 1), b = writeAfter(from + length);
-  const input = new Uint8Array(stateSize + (b - a) * 8);
+  let played = new Uint8Array(writes.buffer, writes.byteOffset + a * 8, (b - a) * 8);
+  if (changed()) {
+    // As the audio thread does it: what is changed is written over the saved state, then
+    // every write goes through the changes.
+    const start = index * interval, shadow = registersAt(Math.max(0, start - 1)).registers.slice(), out = [];
+    for (let r = 0; r < 25; r++) if (edited(shadow, r, edit) !== shadow[r]) out.push(start, r | edited(shadow, r, edit) << 8);
+    for (let i = a; i < b; i++) {
+      const cycle = writes[i * 2], word = writes[i * 2 + 1], r = word & 255;
+      if (r >= 25) { out.push(cycle, word); continue; }
+      shadow[r] = word >> 8;
+      const low = r - r % 7;
+      if (r < 21 && r % 7 < 2) out.push(cycle, low | edited(shadow, low, edit) << 8, cycle, low + 1 | edited(shadow, low + 1, edit) << 8);
+      else out.push(cycle, r | edited(shadow, r, edit) << 8);
+    }
+    played = new Uint8Array(Uint32Array.from(out).buffer);
+  }
+  const input = new Uint8Array(stateSize + played.length);
   input.set(state);
-  input.set(new Uint8Array(writes.buffer, writes.byteOffset + a * 8, (b - a) * 8), stateSize);
+  input.set(played, stateSize);
   return { input, state: stateSize, from, step: SCOPE_STEP, points, traces: TRACES, muted: mutedAt(from) };
 }
 
@@ -983,8 +1237,18 @@ const watch = new IntersectionObserver((entries) => {
 });
 watch.observe(el.waveforms);
 watch.observe(el.registers);
+watch.observe(el.filterRows);
 watch.observe(curve);
 watch.observe(el.mix);
+
+// The voices' waveforms are under the bar, closed until asked for: closed, they are not
+// in view, so nothing is drawn and the chip is not run for them.
+$('scopes').addEventListener('click', () => {
+  const card = $('scopeCard');
+  card.hidden = !card.hidden;
+  $('scopes').setAttribute('aria-expanded', String(!card.hidden));
+  dirty = true;
+});
 
 let scopesDrawn = 0;
 function drawScopes(now) {
@@ -1128,6 +1392,7 @@ const sizes = new Map();
 const sized = new ResizeObserver((entries) => {
   for (const { target } of entries) sizes.set(target, [target.clientWidth, target.clientHeight]);
   mixFlat = false; curveShows = '';
+  for (const it of rows) if (it.graph) it.last = -1;
   overviewDirty = dirty = true;
 });
 
@@ -1549,8 +1814,8 @@ function draw() {
   drawTimeline(now);
   drawOverview(now);
   drawInstruments(now);
-  if (words && inView.has(el.registers)) drawRegisters(now);
-  if (inView.has(curve)) drawCurve(registersAt(now).registers);
+  if (words && (inView.has(el.registers) || inView.has(el.filterRows))) drawRegisters(now);
+  if (inView.has(curve)) drawCurve(heardRegisters(registersAt(now).registers));
   drawScopes(now);
   drawMix();
 }
@@ -1878,6 +2143,12 @@ function forget() {
   updateButtons();
 }
 el.forget.addEventListener('click', forget);
+for (const percent of [50, 75, 100, 125, 150, 200]) el.speed.append(make('option', { value: String(percent / 100), textContent: percent + ' %' }));
+for (let semitones = 12; semitones >= -12; semitones--) el.pitch.append(make('option', { value: String(semitones), textContent: (semitones > 0 ? '+' : '') + semitones }));
+el.speed.addEventListener('change', () => setSpeed(Number(el.speed.value)));
+el.pitch.addEventListener('change', () => { pitch = Number(el.pitch.value); editsChanged(); });
+el.editsOff.addEventListener('click', noEdits);
+showEdits();
 
 async function openFile(file) {
   if (!file) return;
