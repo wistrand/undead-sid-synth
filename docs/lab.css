@@ -27,6 +27,9 @@
 /* The demos are in the empty page too: with a tune open the bar is for that tune. */
 #tuneBar:has(#forget:not([hidden])) #demos { display: none; }
 .bar .push { margin-left: auto; }
+/* Two halves of the transport bar that a phone takes apart: on a wide page they are not there. */
+#transportMain, #settings { display: contents; }
+@media (min-width: 641px) { .lab .phone { display: none !important; } }
 .bar.view { margin-bottom: 8px; }
 .group { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
 .lab button, .lab select {
@@ -47,6 +50,8 @@
 .segmented { gap: 0; }
 .segmented button:first-child { border-radius: 6px 0 0 6px; }
 .segmented button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+/* The chosen one's border lies over its neighbour's, all the way round. */
+.lab .segmented button[aria-pressed="true"] { position: relative; z-index: 1; }
 /* Text that changes while it plays is in boxes of a fixed size, cut off from the page: then
    only the box is laid out again. */
 .time, #regTime { display: inline-block; contain: strict; width: 5.2em; height: 1.5em; line-height: 1.5em; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -87,20 +92,20 @@
 .lab button[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-2); }
 
 #tuneBar { position: relative; }
-#hvsc { position: absolute; z-index: 4; top: calc(100% + 6px); left: 0; width: min(100%, 1100px); box-shadow: 0 8px 30px rgb(0 0 0 / 0.35); }
-#hvsc input { flex: 0 1 320px; min-width: 0; min-height: 34px; padding: 4px 10px; font: inherit; font-size: 0.85rem; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; }
-#hvsc .trail { color: var(--muted); font-size: 0.85rem; }
-#hvsc .trail button { min-height: 28px; padding: 2px 6px; background: none; border-color: transparent; color: var(--accent-2); }
-#hvsc .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 2px 8px; max-height: min(50vh, 420px); overflow: auto; }
-#hvsc .rows button { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 30px; padding: 2px 8px; text-align: left; background: none; border-color: transparent; }
-#hvsc .rows span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#hvsc .rows span:first-child { flex: 0 1 auto; }
-#hvsc .rows .muted { flex: 0 10 auto; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-#hvsc .rows button:hover { border-color: var(--accent); }
-#hvsc .rows button[aria-current] { background: var(--panel-2); border-color: var(--accent); }
-#hvsc .rows .folder span { font-weight: 600; }
-#hvsc .rows .icon { color: var(--muted); }
-#hvsc .rows .icon + span { margin-right: auto; }
+.browse { position: absolute; z-index: 4; top: calc(100% + 6px); left: 0; width: min(100%, 1100px); box-shadow: 0 8px 30px rgb(0 0 0 / 0.35); }
+.browse input { flex: 0 1 320px; min-width: 0; min-height: 34px; padding: 4px 10px; font: inherit; font-size: 0.85rem; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; }
+.browse .trail { color: var(--muted); font-size: 0.85rem; }
+.browse .trail button { min-height: 28px; padding: 2px 6px; background: none; border-color: transparent; color: var(--accent-2); }
+.browse .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 2px 8px; max-height: min(50vh, 420px); overflow: auto; }
+.browse .rows button { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 30px; padding: 2px 8px; text-align: left; background: none; border-color: transparent; }
+.browse .rows span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse .rows span:first-child { flex: 0 1 auto; }
+.browse .rows .muted { flex: 0 10 auto; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.browse .rows button:hover { border-color: var(--accent); }
+.browse .rows button[aria-current] { background: var(--panel-2); border-color: var(--accent); }
+.browse .rows .folder span { font-weight: 600; }
+.browse .rows .icon { color: var(--muted); }
+.browse .rows .icon + span { margin-right: auto; }
 
 .empty { border: 2px dashed var(--border); border-radius: 10px; padding: 48px 24px; text-align: center; }
 .empty p { max-width: 60ch; margin: 0 auto 12px; }
@@ -110,10 +115,11 @@
 .bench { display: grid; grid-template-columns: 220px minmax(0, 1fr) 380px; grid-template-areas: "instruments timeline note" "registers registers registers"; gap: 12px; align-items: start; }
 .lab .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-width: 0; }
 .card.instruments { grid-area: instruments; } .card.timeline { grid-area: timeline; position: relative; }
-.bench .side { grid-area: note; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: 1000px; align-items: stretch; }   /* stretch: the front page's .side centers */
+.bench .side { grid-area: note; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: var(--tall, 1000px); align-items: stretch; }   /* stretch: the front page's .side centers */
 .card.match { flex: none; }
 .card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; }
-.card.instruments { max-height: 800px; overflow: auto; }
+/* As tall as the timeline beside it at most (--tall, set by the page), then it scrolls. */
+.card.instruments { max-height: var(--tall, 800px); overflow: auto; }
 .card.note { min-height: 0; overflow: auto; }
 
 #overview, #lanes { display: block; width: 100%; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
@@ -231,13 +237,46 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
   .bar .push { margin-left: 0; }
   .bench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "timeline" "note" "instruments" "registers"; }
   .lab .card { padding: 8px; }
-  .card.instruments { max-height: 300px; }
-  .bench .side { max-height: none; }
-  .card.note { max-height: 460px; }
   #registers { grid-template-columns: minmax(0, 1fr); }
   /* The bar is narrow: the waveforms take its width. */
   #transport { position: relative; }
   .scopeWrap { position: static; }
   .lab .card.waveforms { width: 100%; }
-  #lanes { height: 580px; }
+  /* A phone. What plays stays in view at the bottom; the rest of the head is behind one button. */
+  .lab nav { padding: 8px 0; }
+  .lab:not(.more) nav .links, .lab:not(.more) #tuneBar .more, .lab:not(.more) #settings { display: none; }
+  #settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  #transport { position: static; margin-bottom: 0; }
+  .lab.more #transport { margin-bottom: 10px; }
+  #transportMain {
+    position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--border);
+  }
+  .lab .card.waveforms { top: auto; bottom: calc(100% + 6px); left: 6px; width: calc(100% - 12px); }
+  .scopeWrap { max-width: none; }
+  .lab main { padding-bottom: 90px; }
+  #tuneBar { gap: 8px; margin-bottom: 6px; }
+  .bar .tune { flex-basis: 100px; }
+  .lab #tuneBar > button { padding: 4px 8px; }
+  /* One line each; all of it with the settings open. */
+  .lab:not(.more) .tune #title, .lab:not(.more) .tune #by { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tune #title { font-size: 1rem; }
+  .tune #by { font-size: 0.8rem; }
+  .status { margin-bottom: 4px; }
+  /* The timeline with its bar fits the screen above the transport. */
+  #lanes { height: clamp(260px, calc(100dvh - 200px), 580px); }
+  .bar.view .word { display: none; }
+  .bar.view, .bar.view .group { gap: 4px; flex-wrap: nowrap; }
+  .lab .bar.view button { min-width: 0; padding: 4px 7px; }
+  /* One of the cards below the timeline at a time. */
+  .bench { grid-template-areas: "timeline" "tabs" "panel"; grid-template-rows: auto auto 1fr; }
+  .tabs.phone { grid-area: tabs; display: flex; overflow-x: auto; }
+  .lab .tabs button { flex: 1 0 auto; border-radius: 0; margin-left: -1px; }
+  .lab .tabs button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .lab .tabs button:last-child { border-radius: 0 6px 6px 0; }
+  .lab .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent); position: relative; }
+  .bench .side { display: contents; }
+  .bench > .card:not(.timeline), .bench .side > .card { grid-area: panel; max-height: none; }
+  .bench:not([data-tab="instruments"]) .card.instruments, .bench:not([data-tab="filter"]) .card.filtercard, .bench:not([data-tab="note"]) .card.note,
+  .bench:not([data-tab="registers"]) .card.registers, .bench:not([data-tab="match"]) .card.match { display: none; }
 }

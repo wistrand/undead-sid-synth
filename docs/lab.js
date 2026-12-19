@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3y';
+const VERSION = '2026.12.3zo';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -347,8 +347,8 @@ function onReplay(m) {
 }
 
 function showMatch() {
-  el.matchNote.textContent = match ? 'The registers are compared fifty times a second; the sound is not. Extracted plays the notes and instruments of the export on one chip, without any samples that the tune plays through the volume register.'
-    : progress.noNotes || progress.noReplay ? 'There is nothing to compare.' : 'Compared when the notes are found.';
+  el.matchNote.hidden = Boolean(match);
+  el.matchNote.textContent = progress.noNotes || progress.noReplay ? 'There is nothing to compare.' : 'Compared when the notes are found.';
   if (!match) return el.match.replaceChildren();
   const share = (value) => value === null ? null : (value * 100).toFixed(value > 0.9995 || value < 0.1 ? 0 : 1) + ' %';
   const off = (value) => 'off ' + (value * 100).toFixed(1) + ' %';
@@ -739,6 +739,7 @@ function tell() {
 function updateButtons() {
   const has = end > 0;
   el.play.disabled = !has;
+  $('restart').disabled = !has;
   const does = playing ? 'Pause' : 'Play';
   if (el.play.getAttribute('aria-label') !== does) {
     el.play.setAttribute('aria-label', does);
@@ -1634,10 +1635,33 @@ function pitchRange() {
   return score.range;
 }
 
+// On a phone the two lowest lanes are left out until they are asked for: they are laid out
+// below the canvas, where nothing of them shows.
+const narrow = matchMedia('(max-width: 640px)');
+let fewLanes = narrow.matches;
+narrow.addEventListener('change', () => { fewLanes = narrow.matches; el.bench.style.minHeight = ''; $('lanesAll').setAttribute('aria-pressed', 'false'); dirty = true; });
+$('lanesAll').addEventListener('click', () => { fewLanes = !fewLanes; $('lanesAll').setAttribute('aria-pressed', String(!fewLanes)); dirty = true; });
+$('moreOpen').addEventListener('click', () => $('moreOpen').setAttribute('aria-expanded', String(document.body.classList.toggle('more'))));
+for (const tab of $('tabs').children) tab.addEventListener('click', () => {
+  // A shorter card must not make the page shorter: the browser would scroll to fit, and the tabs would move under the finger.
+  const top = $('tabs').getBoundingClientRect().top;
+  el.bench.style.minHeight = Math.max(parseFloat(el.bench.style.minHeight) || 0, el.bench.offsetHeight) + 'px';
+  el.bench.dataset.tab = tab.dataset.tab;
+  scrollBy(0, $('tabs').getBoundingClientRect().top - top);
+  for (const other of $('tabs').children) other.setAttribute('aria-selected', String(other === tab));
+  dirty = true;
+});
+// The instrument list beside the timeline is no taller than it.
+new ResizeObserver(([entry]) => el.bench.style.setProperty('--tall', Math.round(entry.target.offsetHeight) + 'px')).observe(document.querySelector('.card.timeline'));
 function layout(h) {
   const lanes = {};
-  let at = h;
+  let at = h, below = h;
   for (const lane of [...LANES].reverse()) {
+    if (fewLanes && (lane.key === 'cpu' || lane.key === 'writes')) {
+      lanes[lane.key] = { ...lane, top: below + 14, bottom: below + lane.height - 3, line: below };
+      below += lane.height;
+      continue;
+    }
     at -= lane.height;
     lanes[lane.key] = { ...lane, top: at + 14, bottom: at + lane.height - 3, line: at };
   }
@@ -2385,9 +2409,10 @@ function forget() {
   updateButtons();
 }
 el.forget.addEventListener('click', forget);
-for (const percent of [50, 75, 100, 125, 150, 200]) el.speed.append(make('option', { value: String(percent / 100), textContent: percent + ' %' }));
+for (const percent of [25, 50, 75, 90, 100, 110, 125, 150, 200, 300, 400]) el.speed.append(make('option', { value: String(percent / 100), textContent: percent + ' %' }));
 for (let semitones = 12; semitones >= -12; semitones--) el.pitch.append(make('option', { value: String(semitones), textContent: (semitones > 0 ? '+' : '') + semitones }));
 el.speed.addEventListener('change', () => setSpeed(Number(el.speed.value)));
+$('restart').addEventListener('click', () => { setFollow(true); jump(0); });
 el.pitch.addEventListener('change', () => { pitch = Number(el.pitch.value); editsChanged(); });
 el.editsOff.addEventListener('click', noEdits);
 showEdits();
@@ -2405,7 +2430,7 @@ async function openDemo(name) {
   } catch (err) { say(name + ' could not be fetched: ' + err.message, true); }
 }
 el.open.addEventListener('click', () => el.file.click());
-el.file.addEventListener('change', () => { openFile(el.file.files[0]); el.file.value = ''; });
+el.file.addEventListener('change', () => { if (!folder?.file(el.file.files[0])) openFile(el.file.files[0]); el.file.value = ''; });
 for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => { button.blur(); openDemo(button.dataset.demo); });
 el.songBack.addEventListener('click', () => open(tune.bytes, tune.name, song - 1, machine));
 el.songOn.addEventListener('click', () => open(tune.bytes, tune.name, song + 1, machine));
@@ -2416,7 +2441,13 @@ for (const [button, ntsc] of [[el.machine0, false], [el.machine1, true]]) {
 el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.name, song, machine); });
 for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); el.lab.classList.add('drag'); });
 for (const type of ['dragleave', 'drop']) document.addEventListener(type, (event) => { event.preventDefault(); if (type === 'drop' || !event.relatedTarget) el.lab.classList.remove('drag'); });
-document.addEventListener('drop', (event) => openFile(event.dataTransfer.files[0]));
+document.addEventListener('drop', (event) => { if (!folder?.dropped(event.dataTransfer)) openFile(event.dataTransfer.files[0]); });
+
+// Tunes in a folder or a .zip on this computer.
+let folder = null;
+import('./lab-folder.js?v=' + VERSION)
+  .then((made) => { folder = made.start({ make, icon, after: el.open, bar: $('tuneBar'), open }); })
+  .catch((err) => say('The folder browser could not be loaded: ' + err.message, true));
 
 // Waiting for approval from the HVSC team, so not public yet: the button needs a
 // parameter in the address.

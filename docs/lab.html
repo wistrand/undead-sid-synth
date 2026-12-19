@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.3y">
-<link rel="stylesheet" href="lab.css?v=2026.12.3y">
+<link rel="stylesheet" href="style.css?v=2026.12.3zo">
+<link rel="stylesheet" href="lab.css?v=2026.12.3zo">
 </head>
 <body class="lab">
 
@@ -68,6 +68,7 @@
   <div class="bar" id="tuneBar">
     <button type="button" id="open" title="Open a .sid file. You can also drop one on the page."><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>Open</button>
     <input type="file" id="file" class="sr-only" tabindex="-1" aria-hidden="true">
+    <button type="button" id="moreOpen" class="only phone" aria-expanded="false" aria-label="Settings" title="Length, export, volume, speed, pitch, chip and machine"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg></button>
     <span class="group" id="demos">Demos
       <button type="button" data-demo="clean_room.sid"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg>Clean Room</button>
       <button type="button" data-demo="kite_circuit.sid"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg>Kite Circuit</button>
@@ -78,11 +79,11 @@
       <span class="mono" id="song"></span>
       <button type="button" id="songOn" class="only" aria-label="Next song" title="Next song"><svg class="icon" aria-hidden="true"><use href="#i-on"/></svg></button>
     </span>
-    <label class="group">Length
+    <label class="group more">Length
       <select id="length"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="600">10 min</option></select>
     </label>
-    <button type="button" id="exportOpen" aria-expanded="false" aria-controls="exportBar" disabled><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Export</button>
-    <button type="button" id="forget" class="only" hidden aria-label="Remove tune" title="Remove the tune from this page and from this tab's storage"><svg class="icon" aria-hidden="true"><use href="#i-remove"/></svg></button>
+    <button type="button" id="exportOpen" class="more" aria-expanded="false" aria-controls="exportBar" disabled><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Export</button>
+    <button type="button" id="forget" class="only more" hidden aria-label="Remove tune" title="Remove the tune from this page and from this tab's storage"><svg class="icon" aria-hidden="true"><use href="#i-remove"/></svg></button>
   </div>
 
   <div class="bar export" id="exportBar" hidden>
@@ -97,6 +98,8 @@
   </div>
 
   <div class="bar" id="transport">
+    <div id="transportMain">
+    <button type="button" class="only" id="restart" disabled aria-label="To the start" title="To the start of the tune. Key: Home, with the timeline in focus"><svg class="icon" aria-hidden="true"><use href="#i-previous"/></svg></button>
     <button type="button" class="primary only" id="play" disabled aria-label="Play" title="Play. Key: Space"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
     <span class="mono time" id="time">0:00.00</span>
     <span class="scopeWrap">
@@ -112,6 +115,9 @@
       </section>
     </span>
     <button type="button" id="loop" class="only" aria-pressed="false" disabled aria-label="Loop" title="Loop: repeats the range selected by a drag on the ruler or a Shift-drag in the timeline, or what the timeline shows if none is. Key: L"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
+    <button type="button" id="editsOff" class="only" hidden aria-label="Undo all changes" title="Undo all changes: speed, pitch and every held register"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+    </div>
+    <div id="settings">
     <label class="group" title="Volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span class="sr-only">Volume</span><input type="range" id="volume" min="0" max="100" value="70"></label>
     <label class="group" title="How fast the tune's writes reach the chip. The pitch stays.">Speed
       <select id="speed"></select>
@@ -119,7 +125,6 @@
     <label class="group" title="Every voice's frequency, in semitones. Noise and the filter stay where they are.">Pitch
       <select id="pitch"></select>
     </label>
-    <button type="button" id="editsOff" class="only" hidden aria-label="Undo all changes" title="Undo all changes: speed, pitch and every held register"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
     <span class="group segmented push" role="group" aria-label="Chip">
       <button type="button" id="chip0" aria-pressed="true">6581</button><button type="button" id="chip1" aria-pressed="false">8580</button>
     </span>
@@ -129,6 +134,7 @@
     <span class="group segmented" role="group" aria-label="What is played">
       <button type="button" id="take0" aria-pressed="true" title="What the tune itself writes to the chip">Original</button><button type="button" id="take1" aria-pressed="false" disabled title="The analyzer's notes and instruments, played back on the same voices">Extracted</button>
     </span>
+    </div>
   </div>
 
   <p class="status" id="status" role="status"></p>
@@ -147,7 +153,7 @@
     </div>
   </div>
 
-  <div class="bench" id="bench" hidden>
+  <div class="bench" id="bench" data-tab="instruments" hidden>
     <aside class="card instruments">
       <h2>Instruments</h2>
       <div class="segmented" id="muteBar" role="group" aria-label="All instruments" hidden>
@@ -164,14 +170,15 @@
     <section class="card timeline" aria-label="Timeline">
       <div class="bar small view">
         <span class="group segmented" role="group" aria-label="Color notes by">
-          <button type="button" id="byInstrument" aria-pressed="true" title="Color the notes by instrument"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg>Instruments</button><button type="button" id="byVoice" aria-pressed="false" title="Color the notes by voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>Voices</button>
+          <button type="button" id="byInstrument" aria-label="Instruments" aria-pressed="true" title="Color the notes by instrument"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg><span class="word">Instruments</span></button><button type="button" id="byVoice" aria-label="Voices" aria-pressed="false" title="Color the notes by voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><span class="word">Voices</span></button>
         </span>
         <span class="group push">
           <button type="button" id="zoomOut" class="only" aria-label="Zoom out" title="Zoom out. Key: -"><svg class="icon" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
           <button type="button" id="zoomIn" class="only" aria-label="Zoom in" title="Zoom in. Key: +, or Ctrl and the mouse wheel"><svg class="icon" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
           <button type="button" id="zoomAll" class="only" aria-label="Show the whole recording" title="Show the whole recording. Key: 0"><svg class="icon" aria-hidden="true"><use href="#i-all"/></svg></button>
-          <button type="button" id="boxTool" aria-pressed="false" title="Select: a drag in the timeline draws a box, and the instruments of the notes in it are selected, to transpose them together in the instrument list. Without this, hold Ctrl and drag. Ctrl-click an instrument's name adds or removes it."><svg class="icon" aria-hidden="true"><use href="#i-select"/></svg>Select</button>
-          <button type="button" id="follow" aria-pressed="true" title="Keep the playback position in view"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg>Follow</button>
+          <button type="button" id="boxTool" aria-label="Select" aria-pressed="false" title="Select: a drag in the timeline draws a box, and the instruments of the notes in it are selected, to transpose them together in the instrument list. Without this, hold Ctrl and drag. Ctrl-click an instrument's name adds or removes it."><svg class="icon" aria-hidden="true"><use href="#i-select"/></svg><span class="word">Select</span></button>
+          <button type="button" id="lanesAll" class="phone" aria-pressed="false" title="Show the CPU time and the register writes too">Lanes</button>
+          <button type="button" id="follow" aria-label="Follow" aria-pressed="true" title="Keep the playback position in view"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg><span class="word">Follow</span></button>
         </span>
       </div>
       <canvas id="overview" height="56" role="img" aria-label="The whole recording. Click to move the view."></canvas>
@@ -180,17 +187,15 @@
       <p class="legend" id="legend"></p>
     </section>
 
+    <div class="tabs phone" id="tabs" role="tablist" aria-label="What is shown below the timeline">
+      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
+    </div>
+
     <div class="side">
     <section class="card filtercard" aria-label="Filter and volume">
       <h2>Filter and volume <button type="button" id="filterFree" hidden title="Let the tune set the whole filter again: cutoff, resonance, which voices go through and its outputs"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>Back to the tune</button></h2>
       <div id="filterCurve"></div>
       <div id="filterRows" class="regs"></div>
-    </section>
-
-    <section class="card match" aria-label="Extracted against original">
-      <h2>Extracted against original</h2>
-      <dl id="match"></dl>
-      <p class="muted fine" id="matchNote">Compared when the notes are found.</p>
     </section>
 
     <section class="card note" aria-label="Selected note">
@@ -201,6 +206,12 @@
         <button type="button" id="noteLoop" disabled><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg>Loop note</button>
       </div>
       <div id="note" aria-live="polite"><p class="muted">Click a note on the timeline.</p></div>
+    </section>
+
+    <section class="card match" aria-label="Extracted against original">
+      <h2 title="The registers are compared fifty times a second; the sound is not. Extracted plays the notes and instruments of the export on one chip, without any samples that the tune plays through the volume register.">Extracted against original</h2>
+      <dl id="match"></dl>
+      <p class="muted fine" id="matchNote">Compared when the notes are found.</p>
     </section>
     </div>
 
@@ -214,6 +225,6 @@
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3y" type="module"></script>
+<script src="lab.js?v=2026.12.3zo" type="module"></script>
 </body>
 </html>

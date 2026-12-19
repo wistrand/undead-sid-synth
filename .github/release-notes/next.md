@@ -7,5 +7,7 @@ Early test build.
 - The lab page shows how much CPU time a tune's player takes.
 - The lab page's waveform panel has a spectrum analyzer of the sound.
 - The lab page can transpose each instrument of a tune, or several selected by a box drawn in the timeline, and the timeline shows it.
+- The lab page has a layout for phones, a button back to the start and speeds from 25 to 400 %.
+- The lab page browses a folder of tunes on your computer, or a .zip of one.
 
 The Windows build has not been run in a DAW.
