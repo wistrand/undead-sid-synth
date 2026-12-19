@@ -11,6 +11,9 @@ const RESTART_CALLS: u64 = 3;
 /// which on a single such call is enough: a few changes now and then are a player's own.
 const SAMPLE_CHANGES: u32 = 4;
 const SAMPLE_SURE: u32 = 16;
+/// Writes a second to the voices' registers from which on they are taken for sampled sound.
+/// A player called eight times a frame that writes every one of them each time makes 8,400.
+const VOICE_SAMPLE_RATE: f64 = 12_000.0;
 /// How long a release takes at each of its sixteen settings, in milliseconds (the chip's data sheet).
 const RELEASE_MS: [u64; 16] = [6, 24, 48, 72, 114, 168, 204, 240, 300, 750, 1500, 2400, 3000, 9000, 15000, 24000];
 
@@ -47,6 +50,8 @@ pub struct Findings {
     own_time: bool,
     /// Whether anything but zero was ever written to the filter's registers or its outputs.
     filter_set: bool,
+    /// Writes to the three voices' registers.
+    voice_writes: u64,
     clock: u32,
     call_cycles: u32,
     video_cycles: u32,
@@ -107,6 +112,7 @@ impl Findings {
         Findings {
             own_time,
             filter_set: false,
+            voice_writes: 0,
             clock,
             call_cycles: call_cycles.max(1),
             video_cycles: video_cycles.max(1),
@@ -177,6 +183,7 @@ impl Findings {
                 self.idle_cutoff_moves += 1;
             }
             if register < 21 {
+                self.voice_writes += 1;
                 let voice = &mut self.voices[index / 7];
                 match index % 7 {
                     4 => {
@@ -330,6 +337,15 @@ impl Findings {
             told.push(("player.lead", format!("The first note starts {:.1} s in.", first as f64 / self.clock as f64), Some(first)));
         }
 
+        // Sound made by writing the voices' registers at the rate of a sample. What is read
+        // as notes and waveforms below is then that stream, not a tune's notes.
+        let seconds = (calls * self.call_cycles as f64 / self.clock as f64).max(0.02);
+        let voice_rate = self.voice_writes as f64 / seconds;
+        let voice_samples = voice_rate >= VOICE_SAMPLE_RATE;
+        if voice_samples {
+            told.push(("player.voice_samples", format!("The voices' registers are written about {:.0} times a second, the rate of sampled sound: the notes and waveforms told here are a reading of that stream.", (voice_rate / 1000.0).round() * 1000.0), None));
+        }
+
         // The voices.
         for (number, voice) in self.voices.iter().enumerate() {
             starts[number] = told.len();
@@ -441,7 +457,7 @@ impl Findings {
             })
             .collect();
         let facts = format!(
-            "\"calls\":{},\"ownTime\":{},\"rate\":{rate:.2},\"perFrame\":{per_frame},\"callCycles\":{},\"writes\":{},\"same\":{},\"busy\":{},\"busiest\":{},\"busiestAt\":{},\"firstNote\":{},\"voices\":[{}],\"filter\":{{\"writes\":{},\"set\":{},\"routedCalls\":{},\"modeCalls\":{},\"heardCalls\":{},\"firstHeard\":{},\"modes\":{},\"voices\":{},\"cutoffValues\":{},\"cutoffLow\":{},\"cutoffHigh\":{},\"idleMoves\":{},\"threeOff\":{}}},\"volume\":{{\"steps\":{},\"sampled\":{sampled},\"sampleCalls\":{},\"firstSample\":{},\"mostChanges\":{}}}",
+            "\"calls\":{},\"voiceSamples\":{voice_samples},\"voiceRate\":{voice_rate:.0},\"ownTime\":{},\"rate\":{rate:.2},\"perFrame\":{per_frame},\"callCycles\":{},\"writes\":{},\"same\":{},\"busy\":{},\"busiest\":{},\"busiestAt\":{},\"firstNote\":{},\"voices\":[{}],\"filter\":{{\"writes\":{},\"set\":{},\"routedCalls\":{},\"modeCalls\":{},\"heardCalls\":{},\"firstHeard\":{},\"modes\":{},\"voices\":{},\"cutoffValues\":{},\"cutoffLow\":{},\"cutoffHigh\":{},\"idleMoves\":{},\"threeOff\":{}}},\"volume\":{{\"steps\":{},\"sampled\":{sampled},\"sampleCalls\":{},\"firstSample\":{},\"mostChanges\":{}}}",
             self.calls,
             self.own_time,
             self.call_cycles,

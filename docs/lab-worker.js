@@ -5,7 +5,12 @@
 let x = null;
 
 // The call may grow the memory, which replaces its buffer: so it comes first.
-const put = (bytes) => { const at = x.lab_input(bytes.length); new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes); };
+// lab_input gives no place for more than it takes (INPUT_MAX in crates/sid-lab/src/lib.rs).
+const put = (bytes) => {
+  const at = x.lab_input(bytes.length);
+  if (!at) throw new Error('it is ' + (bytes.length / 1048576).toFixed(0) + ' MB, more than the page takes in one piece');
+  new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
+};
 const text = () => new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.lab_text(), x.lab_text_length()).slice());
 const words = (at, length) => new Uint32Array(x.memory.buffer, at, length).slice();
 const bytes = (at, length) => new Uint8Array(x.memory.buffer, at, length).slice();

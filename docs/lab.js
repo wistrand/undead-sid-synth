@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zze';
+const VERSION = '2026.12.3zzf';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -342,7 +342,8 @@ function showFindings() {
     facts.ownTime && cpu > 99.5 ? stat('CPU', 'busy all the time', bar(100)) : facts.busy ? stat('CPU', cpu.toFixed(1) + ' %, ' + (most > 100 ? 'longest call ' + (most / 100).toFixed(1) + ' times its turn' : 'at most ' + most.toFixed(1) + ' %'), bar(cpu / full * 100, '', most / full * 100), facts.busiestAt) : '',
     stat('Writes', 'about ' + Math.round(facts.writes / calls) + (facts.ownTime ? ' in a frame' : ' in a call')),
     stat('Idle', share(facts.same, facts.writes).toFixed(0) + ' % change nothing', bar(share(facts.same, facts.writes), 'var(--muted)')),
-    facts.firstNote > CLOCK ? stat('First note', clock(facts.firstNote), null, facts.firstNote) : '');
+    facts.firstNote > CLOCK ? stat('First note', clock(facts.firstNote), null, facts.firstNote) : '',
+    facts.voiceSamples ? make('div', { className: 'chips' }, chip('voices written at sample rate')) : '');
 
   // The voices.
   const voices = facts.voices.map((voice, v) => {
@@ -394,7 +395,7 @@ function showFindings() {
 
 function onTrace(m, it) {
   if (m.type === 'failed') return cannotPlay(m.text);
-  if (m.type === 'findings') { found = m.found; return showFindings(); }
+  if (m.type === 'findings') { found = m.found; showFindings(); return tell(); }
   if (m.type === 'about') {
     about = m.about;
     CLOCK = about.clock || 985248;
@@ -428,10 +429,19 @@ function onTrace(m, it) {
 }
 
 // The notes' worker plays them back once the whole tune is there to compare them with.
+const REPLAY_WRITES = 2e6;
+
 function askReplay() {
   const it = workers.find((other) => other.song);
   if (!it || !complete) return;
   it.song = false;
+  // The comparison takes the whole recording in one piece, 8 bytes a write (INPUT_MAX in
+  // crates/sid-lab/src/lib.rs). A tune past that plays samples, and has no notes to compare.
+  if (takes[0].writeCount > REPLAY_WRITES) {
+    progress.noReplay = 'the recording has ' + (takes[0].writeCount / 1e6).toFixed(1) + ' million register writes, too many to compare';
+    showMatch();
+    return tell();
+  }
   it.busy = true;
   it.heard = performance.now();
   const original = takes[0].writes.slice(0, takes[0].writeCount * 2);
@@ -846,6 +856,7 @@ function tell() {
     const unnamed = score.unnamed;
     parts.push(plural(score.notes.length, 'note') + ' by ' + plural(score.patches.length, 'instrument') + (unnamed ? ', ' + unnamed + ' without a MIDI note' : ''));
   }
+  if (found?.facts.voiceSamples && score) parts.push('The tune writes the voices at the rate of sampled sound, so these are a reading of that stream and not notes that were written');
   if (progress.stopped) parts.push('The recording ends at ' + clock(end) + ': ' + progress.stopped);
   if (progress.states) parts.push('Exact jumps are not available: ' + progress.states);
   if (progress.noReplay) parts.push('The extracted notes cannot be played: ' + progress.noReplay);
