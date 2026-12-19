@@ -196,8 +196,8 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
 .regs .row { display: grid; grid-template-columns: 5.6em 3.4em minmax(0, 1fr); gap: 8px; align-items: center; padding: 2px 4px; border-radius: 4px; font-size: 0.8rem; min-height: 26px; }
 .regs .row > * { font-variant-numeric: tabular-nums; }
 /* Always one line: a value that wraps now and then moves everything below it. */
-.regs .row > :last-child:not(.bits, .meter, .held) { font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.regs .row > .hex, .regs .row > :last-child:not(.bits, .meter, .held) { contain: strict; height: 1.6em; line-height: 1.6em; }
+.regs .row > :last-child:not(.bits, .held) { font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.regs .row > .hex, .regs .row > :last-child:not(.bits, .held) { contain: strict; height: 1.6em; line-height: 1.6em; }
 .regs .row .where, .regs .row .hex { font-family: var(--mono); }
 .regs .row .where { color: var(--muted); }
 .regs .row.lit { background: var(--panel-2); }
@@ -216,8 +216,11 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
 .regs .editor .icon { width: 12px; height: 12px; }
 #speed, #pitch { min-height: 30px; padding: 2px 4px; }
 .bits .icon { display: block; width: 14px; height: 1.5em; stroke-width: 2.5; }
-.meter { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
-.meter i { display: block; height: 100%; width: 100%; transform-origin: 0 0; transform: scaleX(0); }
+/* Whole pixels for each lamp and each gap, or they come out uneven. */
+.leds { display: flex; flex: none; gap: 2px; margin-left: 12px; contain: layout; }
+.leds i { flex: none; width: 6px; height: 10px; border-radius: 1px; background: var(--panel-2); }
+.leds i.on { background: var(--color); }
+.leds.silent i.on { background: var(--muted); opacity: 0.6; }   /* the voice is muted there: it plays on unheard */
 .fine { font-size: 0.8rem; margin: 10px 0 0 !important; max-width: none !important; }
 
 @media (max-width: 1320px) {

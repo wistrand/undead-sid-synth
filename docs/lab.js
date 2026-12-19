@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zo';
+const VERSION = '2026.12.3zr';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -1010,6 +1010,7 @@ const rows = [];
 let envelopeBars = [];
 const scopes = [];        // the voices' canvases, then the filter's
 let curve = null;
+const LEDS = 16;
 function buildRegisters() {
   // 'shown' is the part of the value the row is about, as hex.
   // 'fields' are the numbers in the value that can be held and changed: a click on the
@@ -1163,14 +1164,17 @@ function buildRegisters() {
     const at = v * 7, address = (register) => hex(0xD400 + at + register, 4);
     const swatch = make('i', { className: 'swatch' });
     swatch.style.background = 'var(--v' + (v + 1) + ')';
-    const meter = make('div', { className: 'meter' }, make('i'));
-    meter.firstChild.style.background = 'var(--v' + (v + 1) + ')';
-    envelopeBars.push(meter.firstChild);
+    // The level of the envelope inside the chip, as a row of lamps.
+    const leds = make('span', { className: 'leds', title: 'The level of the envelope inside the chip: how loud the voice is now, before the filter and the volume.' }, ...Array.from({ length: LEDS }, () => make('i')));
+    leds.setAttribute('role', 'img');
+    leds.style.setProperty('--color', 'var(--v' + (v + 1) + ')');
+    leds.lit = 0;
+    envelopeBars.push(leds);
     const mute = make('button', { type: 'button', className: 'mute', title: 'Mute: leaves voice ' + (v + 1) + ' out of the sound. It still syncs and modulates the next voice.', voice: v }, icon('sound'), icon('silent'));
     mute.setAttribute('aria-label', 'Mute voice ' + (v + 1));
     mute.setAttribute('aria-pressed', 'false');
     mute.addEventListener('click', () => { mutedVoices ^= 1 << v; mutesChanged(); });
-    el.registers.append(make('div', {}, make('h3', {}, swatch, 'Voice ' + (v + 1), mute),
+    el.registers.append(make('div', {}, make('h3', {}, swatch, 'Voice ' + (v + 1), leds, mute),
       row(address(0) + '/' + (at + 1).toString(16).toUpperCase().padStart(2, '0'), [at, at + 1], text((value) => {
         if (value < 137) return value ? registerHz(value).toFixed(1) + ' Hz' : 'no frequency';
         const midi = registerMidi(value), near = Math.round(midi);
@@ -1179,8 +1183,7 @@ function buildRegisters() {
       row(address(2) + '/' + (at + 3).toString(16).toUpperCase().padStart(2, '0'), [at + 2, at + 3], text((value) => 'pulse width ' + ((value & 0xFFF) / 40.95).toFixed(0) + ' %'), 'Pulse width, 12 bits. Heard with the pulse waveform only.', undefined,
         [{ key: 'pulse' + v, name: 'Pulse width', max: 4095, read: (value) => value & 0xFFF, parts: (n) => [[at + 2, 0xFF, n & 255], [at + 3, 0x0F, n >> 8]] }]),
       row(address(4), [at + 4], bits([[0x80, 'noise', 'Noise waveform', 'noise'], [0x40, 'pulse', 'Pulse waveform', 'pulse'], [0x20, 'sawtooth', 'Sawtooth waveform', 'saw'], [0x10, 'triangle', 'Triangle waveform', 'triangle'], [0x08, 'test', 'Holds the oscillator still'], [0x04, 'ring', 'Ring modulation by voice ' + [3, 1, 2][v] + ', heard on the triangle'], [0x02, 'sync', 'Restarted by voice ' + [3, 1, 2][v] + ' (hard sync)'], [0x01, 'gate', 'On: attack, decay and sustain. Off: release']]), 'Control: eight switches.'),
-      envelopeGraph(v, at),
-      make('div', { className: 'row', title: 'The level of the envelope inside the chip.' }, make('span', { className: 'where', textContent: 'envelope' }), make('span', { className: 'hex envelope' }), meter)));
+      envelopeGraph(v, at)));
   }
   curve = make('canvas', { className: 'curve' });
   curve.setAttribute('role', 'img');
@@ -1262,9 +1265,11 @@ function drawRegisters(cycle) {
     it.node.classList.toggle('changed', registers[low] !== told[low] || (high !== undefined && registers[high] !== told[high]));
   }
   envelopeBars.forEach((bar, voice) => {
-    const level = envelopeAt(voice, cycle);
-    bar.style.transform = 'scaleX(' + Math.max(0, level) / 255 + ')';
-    bar.parentNode.previousSibling.textContent = level < 0 ? '' : String(level);
+    const lit = Math.ceil(Math.max(0, envelopeAt(voice, cycle)) / 255 * LEDS), silent = Boolean((mutedAt(cycle) || 0) >> voice & 1);
+    if (silent !== bar.silent) { bar.silent = silent; bar.classList.toggle('silent', silent); }
+    if (lit === bar.lit) return;
+    for (let i = Math.min(lit, bar.lit); i < Math.max(lit, bar.lit); i++) bar.children[i].classList.toggle('on', i < lit);
+    bar.lit = lit;
   });
 }
 
