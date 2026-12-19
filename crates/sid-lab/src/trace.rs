@@ -62,7 +62,7 @@ impl Recorder {
             header.video == sid_player::Video::Ntsc,
         );
         let target = (seconds.clamp(1.0, MAX_SECONDS) * clock as f64) as u64;
-        let findings = crate::findings::Findings::new(clock, tune.frame_cycles().min(u32::MAX as u64) as u32, header.video.frame_cycles() as u32);
+        let findings = crate::findings::Findings::new(clock, tune.frame_cycles().min(u32::MAX as u64) as u32, header.video.frame_cycles() as u32, matches!(tune, Tune::Rsid(_)));
         Ok((Recorder { findings, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), stopped: None }, about))
     }
 

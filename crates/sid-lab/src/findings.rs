@@ -7,8 +7,19 @@
 
 /// How close before a note a hard restart's preparation lies, in calls of the player.
 const RESTART_CALLS: u64 = 3;
-/// Volume changes in one call from which on they are taken for sampled sound.
+/// Volume changes in one call from which on they are taken for sampled sound, and from
+/// which on a single such call is enough: a few changes now and then are a player's own.
 const SAMPLE_CHANGES: u32 = 4;
+const SAMPLE_SURE: u32 = 16;
+/// How long a release takes at each of its sixteen settings, in milliseconds (the chip's data sheet).
+const RELEASE_MS: [u64; 16] = [6, 24, 48, 72, 114, 168, 204, 240, 300, 750, 1500, 2400, 3000, 9000, 15000, 24000];
+
+/// How long a voice is taken to be heard after its gate went off, in cycles: a release falls
+/// fast at first and is faint for most of its time, so a third of it is counted, and less
+/// from a low sustain. An estimate: the level of the envelope is not known here.
+fn fade(envelope: u8, clock: u64) -> u64 {
+    RELEASE_MS[(envelope & 15) as usize] * clock / 1000 * (envelope >> 4) as u64 / 15 / 3
+}
 
 #[derive(Default)]
 struct Voice {
@@ -27,9 +38,15 @@ struct Voice {
     last_test: Option<u64>,
     restarts_envelope: u32,
     restarts_test: u32,
+    /// With the gate off: the cycle its release has run out by. Many players gate a note for
+    /// one call and let it sound in its release.
+    fading_until: u64,
 }
 
 pub struct Findings {
+    own_time: bool,
+    /// Whether anything but zero was ever written to the filter's registers or its outputs.
+    filter_set: bool,
     clock: u32,
     call_cycles: u32,
     video_cycles: u32,
@@ -67,6 +84,15 @@ fn at(cycle: Option<u64>) -> String {
     cycle.map_or("-1".to_string(), |cycle| cycle.to_string())
 }
 
+/// A share in percent as it is said: none of the calls is not "0 %" of them.
+fn percent(share: f64) -> String {
+    if share > 0.0 && share < 1.0 {
+        "under 1 %".to_string()
+    } else {
+        format!("{share:.0} %")
+    }
+}
+
 fn waveform(nibble: u8) -> String {
     let names = [(8, "noise"), (4, "pulse"), (2, "sawtooth"), (1, "triangle")];
     names.iter().filter(|(bit, _)| nibble & bit != 0).map(|(_, name)| *name).collect::<Vec<_>>().join("+")
@@ -75,8 +101,12 @@ fn waveform(nibble: u8) -> String {
 impl Findings {
     /// call_cycles: between two calls of the player. video_cycles: in a frame of
     /// the machine's picture, for telling a player that is called several times a frame.
-    pub fn new(clock: u32, call_cycles: u32, video_cycles: u32) -> Findings {
+    /// own_time: the tune runs its own code in its own time (RSID), so that a "call" is only
+    /// the step it is looked at in.
+    pub fn new(clock: u32, call_cycles: u32, video_cycles: u32, own_time: bool) -> Findings {
         Findings {
+            own_time,
+            filter_set: false,
             clock,
             call_cycles: call_cycles.max(1),
             video_cycles: video_cycles.max(1),
@@ -124,6 +154,7 @@ impl Findings {
     pub fn call(&mut self, began: u64, writes: impl Iterator<Item = (u64, u8, u8)>, busy: u64) {
         let window = RESTART_CALLS * self.call_cycles as u64;
         let mut changes = 0u32;
+        let clock = self.clock as u64;
         // Notes of this call that began soon after the sustain and release were zeroed.
         let mut zeroed = [0u32; 3];
         let mut struck = [false; 3];
@@ -137,7 +168,9 @@ impl Findings {
             self.written[index] = true;
             if (21..=23).contains(&register) {
                 self.filter_writes += 1;
+                self.filter_set |= value != 0;
             }
+            self.filter_set |= register == 24 && value & 0x70 != 0;
             let cutoff = self.cutoff();
             self.registers[index] = value;
             if (21..=22).contains(&register) && self.cutoff() != cutoff && !self.filter_heard() {
@@ -157,12 +190,24 @@ impl Findings {
                             zeroed[index / 7] += near(voice.last_release_zero) as u32;
                             voice.restarts_test += near(voice.last_test) as u32;
                         }
+                        if value & 1 == 0 && old & 1 != 0 {
+                            // From a sustain of zero there is nothing left to release.
+                            voice.fading_until = cycle + fade(self.registers[index - index % 7 + 6], clock);
+                        }
                         if value & 8 != 0 {
                             voice.test.get_or_insert(cycle);
                             voice.last_test = Some(cycle);
                         }
                     }
-                    6 if value == 0 => voice.last_release_zero = Some(cycle),
+                    6 => {
+                        if value == 0 {
+                            voice.last_release_zero = Some(cycle);
+                        }
+                        // A release that is changed on its way goes on at the new speed.
+                        if cycle < voice.fading_until {
+                            voice.fading_until = voice.fading_until.min(cycle + fade(value, clock).max(fade(value | 0xF0, clock) / 15));
+                        }
+                    }
                     _ => {}
                 }
             } else if register == 24 {
@@ -184,8 +229,9 @@ impl Findings {
                 voice.last_release_zero = None;
             }
             let control = self.registers[number * 7 + 4];
-            // Sounding as far as the registers tell: gate on, a waveform, the oscillator not held.
-            if control & 1 == 0 || control & 0xF0 == 0 || control & 8 != 0 {
+            // Sounding as far as the registers tell: gate on or the release not run out yet, a
+            // waveform, the oscillator not held. The level of the envelope is not known here.
+            if (control & 1 == 0 && began >= voice.fading_until) || control & 0xF0 == 0 || control & 8 != 0 {
                 continue;
             }
             voice.sounding += 1;
@@ -249,20 +295,34 @@ impl Findings {
         let per_frame = (self.video_cycles as f64 / self.call_cycles as f64).round() as u32;
 
         // The player.
-        let times = if per_frame >= 2 { format!(", {per_frame} times for each frame of the picture") } else { String::new() };
-        told.push(("player.rate", format!("The player is called {rate:.0} times a second{times}."), None));
-        if self.busy > 0 {
-            let whole = self.call_cycles as f64;
+        // Only where it is a whole number of times: a timer of the tune's own gives any rate.
+        let exact = self.video_cycles as f64 / self.call_cycles as f64;
+        let per_frame = if (exact - per_frame as f64).abs() < 0.03 { per_frame } else { 1 };
+        if self.own_time {
+            told.push(("player.own_time", "The tune runs its own code in its own time, with no player that is called at a set rate.".to_string(), None));
+        } else {
+            let times = if per_frame >= 2 { format!(", {per_frame} times for each frame of the picture") } else { String::new() };
+            told.push(("player.rate", format!("The player is called {rate:.0} times a second{times}."), None));
+        }
+        let whole = self.call_cycles as f64;
+        if self.own_time && self.busy as f64 / calls / whole > 0.995 {
+            told.push(("player.cpu", "It keeps the processor busy all the time.".to_string(), None));
+        } else if self.busy > 0 {
             told.push((
                 "player.cpu",
-                format!("Its code takes {:.1} % of the processor's time on average and {:.1} % in its busiest call.", self.busy as f64 * 100.0 / calls / whole, self.busiest as f64 * 100.0 / whole),
+                if self.busiest as f64 > whole {
+                    // A call may run past the next one's time: a share of over 100 % says that badly.
+                    format!("Its code takes {:.1} % of the processor's time on average; its longest call runs for {:.1} times the time between two calls.", self.busy as f64 * 100.0 / calls / whole, self.busiest as f64 / whole)
+                } else {
+                    format!("Its code takes {:.1} % of the processor's time on average and {:.1} % in its busiest call.", self.busy as f64 * 100.0 / calls / whole, self.busiest as f64 * 100.0 / whole)
+                },
                 Some(self.busiest_at),
             ));
         }
         if self.writes > 0 {
             told.push((
                 "player.writes",
-                format!("It makes about {:.0} register writes in a call; {:.0} % of them put in the value that was there already.", self.writes as f64 / calls, self.same as f64 * 100.0 / self.writes as f64),
+                format!("It makes about {:.0} register writes {}; {:.0} % of them put in the value that was there already.", self.writes as f64 / calls, if self.own_time { "in a frame" } else { "in a call" }, self.same as f64 * 100.0 / self.writes as f64),
                 None,
             ));
         }
@@ -319,6 +379,8 @@ impl Findings {
             };
             let text = if self.filter_writes == 0 {
                 "The filter is not used: its registers are never written.".to_string()
+            } else if !self.filter_set {
+                format!("The filter is not used: its registers are written {} {}, always with zero.", self.filter_writes, if self.filter_writes == 1 { "time" } else { "times" })
             } else if self.idle_cutoff_moves > 1 {
                 format!("The filter is never heard: its cutoff is moved {} times, but {why}.", self.idle_cutoff_moves)
             } else {
@@ -335,7 +397,7 @@ impl Findings {
             };
             told.push((
                 "filter.heard",
-                format!("The filter is heard in {:.0} % of the calls: {}, on voice {}; {cutoff}.", share(self.heard_calls), modes.join(" and "), voices.join(" and ")),
+                format!("The filter is heard in {} of the calls: {}, on voice {}; {cutoff}.", percent(share(self.heard_calls)), modes.join(" and "), voices.join(" and ")),
                 self.first_heard,
             ));
         }
@@ -344,10 +406,11 @@ impl Findings {
         }
 
         // The volume register.
-        if self.sample_calls > 0 {
+        let sampled = self.most_changes >= SAMPLE_SURE || self.sample_calls as f64 >= calls * 0.02;
+        if self.sample_calls > 0 && sampled {
             told.push((
                 "volume.samples",
-                format!("Sampled sound is played through the volume register in {:.0} % of the calls, with up to {} volume changes in one.", share(self.sample_calls), self.most_changes),
+                format!("Sampled sound is played through the volume register in {} of the calls, with up to {} volume changes in one.", percent(share(self.sample_calls)), self.most_changes),
                 self.first_sample,
             ));
         } else if self.volumes.count_ones() >= 6 {
@@ -378,8 +441,9 @@ impl Findings {
             })
             .collect();
         let facts = format!(
-            "\"calls\":{},\"rate\":{rate:.2},\"perFrame\":{per_frame},\"callCycles\":{},\"writes\":{},\"same\":{},\"busy\":{},\"busiest\":{},\"busiestAt\":{},\"firstNote\":{},\"voices\":[{}],\"filter\":{{\"writes\":{},\"routedCalls\":{},\"modeCalls\":{},\"heardCalls\":{},\"firstHeard\":{},\"modes\":{},\"voices\":{},\"cutoffValues\":{},\"cutoffLow\":{},\"cutoffHigh\":{},\"idleMoves\":{},\"threeOff\":{}}},\"volume\":{{\"steps\":{},\"sampleCalls\":{},\"firstSample\":{},\"mostChanges\":{}}}",
+            "\"calls\":{},\"ownTime\":{},\"rate\":{rate:.2},\"perFrame\":{per_frame},\"callCycles\":{},\"writes\":{},\"same\":{},\"busy\":{},\"busiest\":{},\"busiestAt\":{},\"firstNote\":{},\"voices\":[{}],\"filter\":{{\"writes\":{},\"set\":{},\"routedCalls\":{},\"modeCalls\":{},\"heardCalls\":{},\"firstHeard\":{},\"modes\":{},\"voices\":{},\"cutoffValues\":{},\"cutoffLow\":{},\"cutoffHigh\":{},\"idleMoves\":{},\"threeOff\":{}}},\"volume\":{{\"steps\":{},\"sampled\":{sampled},\"sampleCalls\":{},\"firstSample\":{},\"mostChanges\":{}}}",
             self.calls,
+            self.own_time,
             self.call_cycles,
             self.writes,
             self.same,
@@ -389,6 +453,7 @@ impl Findings {
             at(self.first_note),
             voices.join(","),
             self.filter_writes,
+            self.filter_set,
             self.routed_calls,
             self.mode_calls,
             self.heard_calls,
@@ -425,7 +490,7 @@ mod tests {
     /// and a voice that is never gated is told as silent.
     #[test]
     fn a_filter_that_is_written_but_never_heard_is_told() {
-        let mut findings = Findings::new(985_248, 19_656, 19_656);
+        let mut findings = Findings::new(985_248, 19_656, 19_656, false);
         for call in 0..100u64 {
             let began = call * 19_656;
             let writes = [(began + 10, 22u8, (call % 50) as u8), (began + 20, 23, 0x00), (began + 30, 24, 0x0F), (began + 40, 0, 0x51), (began + 41, 1, 0x07), (began + 50, 4, if call % 10 < 8 { 0x41 } else { 0x40 })];

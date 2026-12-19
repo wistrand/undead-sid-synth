@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.4a';
+const VERSION = '2026.12.3zze';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -305,6 +305,7 @@ function showFindings() {
   if (!found) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
   const { facts, findings } = found, calls = Math.max(1, facts.calls);
   const share = (part, whole = calls) => whole ? Math.min(100, part / whole * 100) : 0;
+  const percent = (value) => value > 0 && value < 1 ? 'under 1 %' : value.toFixed(0) + ' %';
   const said = (test) => findings.filter(test).map((finding) => finding.text).join('\n');
   const go = (node, at) => {
     if (at < 0) return node;
@@ -337,9 +338,9 @@ function showFindings() {
   // The player.
   const cpu = facts.busy / calls / facts.callCycles * 100, most = facts.busiest / facts.callCycles * 100, full = Math.min(100, Math.max(5, most * 1.15));
   const player = tile('Player', '', (finding) => finding.key.startsWith('player.'),
-    stat('Called', Math.round(facts.rate) + ' times a second' + (facts.perFrame >= 2 ? ', ' + facts.perFrame + ' a frame' : '')),
-    facts.busy ? stat('CPU', cpu.toFixed(1) + ' %, at most ' + most.toFixed(1) + ' %', bar(cpu / full * 100, '', most / full * 100), facts.busiestAt) : '',
-    stat('Writes', 'about ' + Math.round(facts.writes / calls) + ' in a call'),
+    facts.ownTime ? stat('Runs', 'in its own time, with no player that is called') : stat('Called', Math.round(facts.rate) + ' times a second' + (facts.perFrame >= 2 ? ', ' + facts.perFrame + ' a frame' : '')),
+    facts.ownTime && cpu > 99.5 ? stat('CPU', 'busy all the time', bar(100)) : facts.busy ? stat('CPU', cpu.toFixed(1) + ' %, ' + (most > 100 ? 'longest call ' + (most / 100).toFixed(1) + ' times its turn' : 'at most ' + most.toFixed(1) + ' %'), bar(cpu / full * 100, '', most / full * 100), facts.busiestAt) : '',
+    stat('Writes', 'about ' + Math.round(facts.writes / calls) + (facts.ownTime ? ' in a frame' : ' in a call')),
     stat('Idle', share(facts.same, facts.writes).toFixed(0) + ' % change nothing', bar(share(facts.same, facts.writes), 'var(--muted)')),
     facts.firstNote > CLOCK ? stat('First note', clock(facts.firstNote), null, facts.firstNote) : '');
 
@@ -368,14 +369,14 @@ function showFindings() {
   let filter;
   if (!f.heardCalls) {
     const why = findings.find((finding) => finding.key === 'filter.unheard');
-    filter = tile('Filter', '', about, make('p', { className: 'big warn', textContent: f.writes ? 'Never heard' : 'Not used' }), modes,
+    filter = tile('Filter', '', about, make('p', { className: f.set ? 'big warn' : 'big muted', textContent: f.set ? 'Never heard' : 'Not used' }), modes,
       make('p', { className: 'why', textContent: why ? why.text.replace(/^The filter is (never heard|not used): /, '').replace(/^./, (letter) => letter.toUpperCase()) : '' }));
   } else {
     const span = make('i');
     span.style.left = f.cutoffLow / 2047 * 100 + '%';
     span.style.width = Math.max(2, (f.cutoffHigh - f.cutoffLow) / 2047 * 100) + '%';
     filter = tile('Filter', '', about, modes,
-      go(stat('Heard', share(f.heardCalls).toFixed(0) + ' % of the time', bar(share(f.heardCalls))), f.firstHeard),
+      go(stat('Heard', percent(share(f.heardCalls)) + ' of the time', bar(share(f.heardCalls))), f.firstHeard),
       stat('Cutoff', f.cutoffValues > 1 ? f.cutoffLow + ' to ' + f.cutoffHigh + ', ' + f.cutoffValues + ' values' : 'stays at ' + f.cutoffLow, make('span', { className: 'range' }, span)),
       make('div', { className: 'chips' }, ...[0, 1, 2].filter((v) => f.voices >> v & 1).map((v) => chip('voice ' + (v + 1))), f.threeOff >= 0 ? chip('voice 3 cut at times', f.threeOff) : ''));
   }
@@ -385,8 +386,8 @@ function showFindings() {
   const count = steps.reduce((sum, on) => sum + on, 0);
   const sound = tile('Volume register', '', (finding) => finding.key.startsWith('volume.'),
     make('div', { className: 'steps', title: 'The volume steps the tune uses, 0 to 15' }, ...steps.map((on) => make('i', { className: on ? 'on' : '' }))),
-    stat('Steps', count + ' of 16' + (!volume.sampleCalls && count >= 6 ? ', faded' : '')),
-    volume.sampleCalls ? stat('Samples', share(volume.sampleCalls).toFixed(0) + ' % of the calls, up to ' + volume.mostChanges + ' changes in one', bar(share(volume.sampleCalls), 'var(--warn)'), volume.firstSample) : '');
+    stat('Steps', count + ' of 16' + (!volume.sampled && count >= 6 ? ', faded' : '')),
+    volume.sampled ? stat('Samples', percent(share(volume.sampleCalls)) + ' of the calls, up to ' + volume.mostChanges + ' changes in one', bar(share(volume.sampleCalls), 'var(--warn)'), volume.firstSample) : '');
 
   box.replaceChildren(player, ...voices, filter, sound);
 }
