@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.3zs">
-<link rel="stylesheet" href="lab.css?v=2026.12.3zs">
+<link rel="stylesheet" href="style.css?v=2026.12.4a">
+<link rel="stylesheet" href="lab.css?v=2026.12.4a">
 </head>
 <body class="lab">
 
@@ -119,6 +119,7 @@
     </div>
     <div id="settings">
     <label class="group" title="Volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span class="sr-only">Volume</span><input type="range" id="volume" min="0" max="100" value="70"></label>
+    <label class="group" title="Wide: spreads the chip's one output to the left and the right for listening. The waveforms, the spectrum and an export are not changed, and both sides together are still the chip's own sound.">Wide<input type="range" id="wide" min="0" max="100" step="5" value="0"></label>
     <label class="group" title="How fast the tune's writes reach the chip. The pitch stays.">Speed
       <select id="speed"></select>
     </label>
@@ -188,7 +189,7 @@
     </section>
 
     <div class="tabs phone" id="tabs" role="tablist" aria-label="What is shown below the timeline">
-      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
+      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="findings" aria-selected="false">Findings</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
     </div>
 
     <div class="side">
@@ -220,11 +221,17 @@
       <div id="registers" class="regs"></div>
       <p class="muted fine">Values the tune has written up to this point. Lit: written during the current call of the tune's player. Click a switch to hold it the other way, again to hold it the way it was, and a third time to give it back to the tune; a held switch has an orange outline. Click the words beside a value to hold it with a slider. A drag on a point of a voice's envelope holds its attack, its decay and sustain, or its release. The envelope's times are not drawn to scale. The chip then gets your value in place of the tune's, and the row's number turns orange. The timeline keeps showing the tune as it was recorded, and an export is not changed. The lamps beside a voice's name show the envelope level inside the chip.</p>
     </section>
+
+    <section class="card findings" aria-label="Findings">
+      <h2>Findings</h2>
+      <div id="findings"><p class="muted">Told when the recording is complete.</p></div>
+      <p class="muted fine">Read from the register writes of the length recorded, not from the sound. Hover a tile for it in words; a part in the accent color takes you to its place in the tune.</p>
+    </section>
   </div>
 </main>
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3zs" type="module"></script>
+<script src="lab.js?v=2026.12.4a" type="module"></script>
 </body>
 </html>

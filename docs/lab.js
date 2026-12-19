@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zs';
+const VERSION = '2026.12.4a';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -64,6 +64,7 @@ const modeText = (mode) => [[0x10, 'low-pass'], [0x20, 'band-pass'], [0x40, 'hig
 // hold the one that is heard and drawn; 'takes' has both, as objects of the same names.
 let tune = null;          // {bytes, name}
 let about = null;
+let found = null;   // what the recording says about the tune: crates/sid-lab/src/findings.rs
 let song = 0;
 let writes, writeCount, frames, frameCount, end, complete;
 let points, pointCount, states, stateSize, ready;   // by chip, 6581 and 8580
@@ -81,7 +82,7 @@ let progress = {};
 function clearRecording() {
   for (const worker of workers) worker.terminate();
   workers = [];
-  about = null; score = null; noise = [];
+  about = null; score = null; noise = []; found = null;
   writes = new Uint32Array(1 << 16); writeCount = 0;
   frames = new Uint32Array(1 << 14); frameCount = 0;
   end = 0; complete = false;
@@ -197,7 +198,9 @@ function forMachine(bytes, ntsc) {
 let machine = null;       // true NTSC, false PAL, when the user chose; null for the file's own
 
 let opening = 0;
-async function open(bytes, name, wanted, as = null) {
+// start: play it as soon as there is something to play. Only where the visitor has acted on
+// the page: a browser gives no sound before that, as after a reload.
+async function open(bytes, name, wanted, as = null, start = true) {
   const mine = ++opening;
   const magic = String.fromCharCode(...bytes.subarray(0, 4));
   if (bytes.length < 0x76 || bytes.length > 131072 || !/^[PR]SID$/.test(magic)) return say(name + ' is not a .sid tune.', true);
@@ -208,6 +211,7 @@ async function open(bytes, name, wanted, as = null) {
   if (mine !== opening) return;
   pause();
   clearRecording();
+  autoplay = start && (navigator.userActivation?.hasBeenActive ?? true);
   tune = { bytes, name };
   machine = as;
   song = wanted ?? Math.max(0, first);
@@ -293,8 +297,103 @@ function cannotPlay(text) {
   say('This tune cannot be played: ' + text, true);
 }
 
+// The findings as tiles: the player, each voice, the filter and the volume register, drawn
+// from the figures. The sentences are each tile's tooltip; a part with a place in the tune
+// goes there when clicked.
+function showFindings() {
+  const box = $('findings');
+  if (!found) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
+  const { facts, findings } = found, calls = Math.max(1, facts.calls);
+  const share = (part, whole = calls) => whole ? Math.min(100, part / whole * 100) : 0;
+  const said = (test) => findings.filter(test).map((finding) => finding.text).join('\n');
+  const go = (node, at) => {
+    if (at < 0) return node;
+    const act = () => { setFollow(true); jump(at); };
+    node.classList.add('go');
+    node.tabIndex = 0;
+    node.setAttribute('role', 'button');
+    node.title = 'Go to ' + clock(at);
+    node.addEventListener('click', act);
+    node.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.stopPropagation(); act(); } });
+    return node;
+  };
+  const bar = (percent, color, mark) => {
+    const fill = make('i');
+    fill.style.width = percent + '%';
+    if (color) fill.style.background = color;
+    const node = make('span', { className: 'fbar' }, fill);
+    if (mark !== undefined) { const most = make('b'); most.style.left = 'calc(' + mark + '% - 1px)'; node.append(most); }
+    return node;
+  };
+  const stat = (label, value, drawing, at = -1) => go(make('div', { className: 'stat' }, make('span', { className: 'what', textContent: label }), make('span', { textContent: value }), drawing || ''), at);
+  const chip = (text, at = -1) => go(make('span', { className: 'chip', textContent: text }), at);
+  const lamps = (names, lit) => make('div', { className: 'fwaves' }, ...names.map(([name, label], index) => { const node = make('span', { title: label, className: lit(index) ? 'on' : '' }, icon(name)); node.setAttribute('aria-label', label + (lit(index) ? '' : ', not used')); return node; }));
+  const tile = (title, color, test, ...parts) => {
+    const mark = make('i', { className: 'swatch' });
+    if (color) mark.style.background = color;
+    return make('div', { className: 'tile', title: said(test) }, make('h3', {}, ...(color ? [mark] : []), title), ...parts);
+  };
+
+  // The player.
+  const cpu = facts.busy / calls / facts.callCycles * 100, most = facts.busiest / facts.callCycles * 100, full = Math.min(100, Math.max(5, most * 1.15));
+  const player = tile('Player', '', (finding) => finding.key.startsWith('player.'),
+    stat('Called', Math.round(facts.rate) + ' times a second' + (facts.perFrame >= 2 ? ', ' + facts.perFrame + ' a frame' : '')),
+    facts.busy ? stat('CPU', cpu.toFixed(1) + ' %, at most ' + most.toFixed(1) + ' %', bar(cpu / full * 100, '', most / full * 100), facts.busiestAt) : '',
+    stat('Writes', 'about ' + Math.round(facts.writes / calls) + ' in a call'),
+    stat('Idle', share(facts.same, facts.writes).toFixed(0) + ' % change nothing', bar(share(facts.same, facts.writes), 'var(--muted)')),
+    facts.firstNote > CLOCK ? stat('First note', clock(facts.firstNote), null, facts.firstNote) : '');
+
+  // The voices.
+  const voices = facts.voices.map((voice, v) => {
+    const color = 'var(--v' + (v + 1) + ')', from = [3, 1, 2][v], mine = (finding) => finding.voice === v;
+    if (!voice.sounding) return tile('Voice ' + (v + 1), color, mine, make('p', { className: 'big muted', textContent: 'Never sounds' }));
+    const used = (bit) => { for (let nibble = 1; nibble < 16; nibble++) if (voice.waves >> nibble & 1 && nibble & bit) return true; return false; };
+    const chips = [
+      voice.pulseValues > 8 ? chip('pulse sweep, ' + voice.pulseValues + ' widths') : '',
+      voice.combined >= 0 ? chip('combined waveforms', voice.combined) : '',
+      voice.ring >= 0 ? chip('ring by voice ' + from, voice.ring) : '',
+      voice.sync >= 0 ? chip('sync to voice ' + from, voice.sync) : '',
+      voice.restarts ? chip((voice.restartBy === 'test' ? 'test bit before ' : 'hard restart, ') + voice.restarts + ' of ' + voice.notes) : '',
+    ].filter(Boolean);
+    return tile('Voice ' + (v + 1), color, mine,
+      lamps([['noise', 'Noise'], ['pulse', 'Pulse'], ['saw', 'Sawtooth'], ['triangle', 'Triangle']], (index) => used(8 >> index)),
+      stat('Notes', voice.notes.toLocaleString('en')),
+      stat('Sounds', share(voice.sounding).toFixed(0) + ' % of the time', bar(share(voice.sounding), color)),
+      chips.length ? make('div', { className: 'chips' }, ...chips) : '');
+  });
+
+  // The filter.
+  const f = facts.filter, about = (finding) => finding.key.startsWith('filter.');
+  const modes = lamps([['low-pass', 'Low-pass'], ['band-pass', 'Band-pass'], ['high-pass', 'High-pass']], (index) => Boolean(f.modes >> index & 1));
+  let filter;
+  if (!f.heardCalls) {
+    const why = findings.find((finding) => finding.key === 'filter.unheard');
+    filter = tile('Filter', '', about, make('p', { className: 'big warn', textContent: f.writes ? 'Never heard' : 'Not used' }), modes,
+      make('p', { className: 'why', textContent: why ? why.text.replace(/^The filter is (never heard|not used): /, '').replace(/^./, (letter) => letter.toUpperCase()) : '' }));
+  } else {
+    const span = make('i');
+    span.style.left = f.cutoffLow / 2047 * 100 + '%';
+    span.style.width = Math.max(2, (f.cutoffHigh - f.cutoffLow) / 2047 * 100) + '%';
+    filter = tile('Filter', '', about, modes,
+      go(stat('Heard', share(f.heardCalls).toFixed(0) + ' % of the time', bar(share(f.heardCalls))), f.firstHeard),
+      stat('Cutoff', f.cutoffValues > 1 ? f.cutoffLow + ' to ' + f.cutoffHigh + ', ' + f.cutoffValues + ' values' : 'stays at ' + f.cutoffLow, make('span', { className: 'range' }, span)),
+      make('div', { className: 'chips' }, ...[0, 1, 2].filter((v) => f.voices >> v & 1).map((v) => chip('voice ' + (v + 1))), f.threeOff >= 0 ? chip('voice 3 cut at times', f.threeOff) : ''));
+  }
+
+  // The volume register.
+  const volume = facts.volume, steps = Array.from({ length: 16 }, (unused, step) => volume.steps >> step & 1);
+  const count = steps.reduce((sum, on) => sum + on, 0);
+  const sound = tile('Volume register', '', (finding) => finding.key.startsWith('volume.'),
+    make('div', { className: 'steps', title: 'The volume steps the tune uses, 0 to 15' }, ...steps.map((on) => make('i', { className: on ? 'on' : '' }))),
+    stat('Steps', count + ' of 16' + (!volume.sampleCalls && count >= 6 ? ', faded' : '')),
+    volume.sampleCalls ? stat('Samples', share(volume.sampleCalls).toFixed(0) + ' % of the calls, up to ' + volume.mostChanges + ' changes in one', bar(share(volume.sampleCalls), 'var(--warn)'), volume.firstSample) : '');
+
+  box.replaceChildren(player, ...voices, filter, sound);
+}
+
 function onTrace(m, it) {
   if (m.type === 'failed') return cannotPlay(m.text);
+  if (m.type === 'findings') { found = m.found; return showFindings(); }
   if (m.type === 'about') {
     about = m.about;
     CLOCK = about.clock || 985248;
@@ -319,6 +418,7 @@ function onTrace(m, it) {
   if (node) node.port.postMessage({ type: 'trace', take: 0, writes: m.writes, end, complete });
   if (complete && m.stopped) progress.stopped = m.stopped;
   if (early) { updateButtons(); }
+  if (autoplay && end > 0) { autoplay = false; play(); }
   feedStates();
   if (score && complete) { findNoise(); findUses(); showInstruments(); }
   askReplay();
@@ -426,8 +526,11 @@ function findNoise() {
 
 // ---- sound ----
 
+const wideGain = () => $('wide').value / 100 * 0.8;
+let wide = null;
 let context = null, node = null, gain = null, analyser = null, spectrum = null, starting = null;
 let playing = false;
+let autoplay = false;   // the tune being opened plays when its recording begins
 let heard = { cycle: 0, time: 0 };
 let cursor = 0;
 let loop = null;
@@ -441,7 +544,21 @@ function audio() {
     gain = context.createGain();
     gain.gain.value = el.volume.value / 100;
     analyser = context.createAnalyser();   // before the volume slider; passes the sound on as it is
-    made.connect(analyser).connect(gain).connect(context.destination);
+    made.connect(analyser).connect(gain);
+    // Wide: the chip has one output. The left side gets it plus a little of itself 13 ms late and
+    // without its bass, the right side gets it minus the same, so the two together are still
+    // the chip's own sound. At no width both sides are that alone.
+    const sides = context.createChannelMerger(2), late = context.createDelay(0.05), high = context.createBiquadFilter(), other = context.createGain();
+    late.delayTime.value = 0.013;
+    high.type = 'highpass'; high.frequency.value = 250;
+    wide = context.createGain();
+    wide.gain.value = wideGain();
+    other.gain.value = -1;
+    for (const part of [gain, high, late, wide, other]) { part.channelCount = 1; part.channelCountMode = 'explicit'; }
+    gain.connect(sides, 0, 0); gain.connect(sides, 0, 1);
+    gain.connect(high).connect(late).connect(wide);
+    wide.connect(sides, 0, 0); wide.connect(other).connect(sides, 0, 1);
+    sides.connect(context.destination);
     // For the spectrum: finer than the waveform needs, and each look on its own.
     spectrum = context.createAnalyser();
     spectrum.fftSize = 4096;
@@ -778,6 +895,7 @@ function show() {
   el.songOn.disabled = !about || song >= about.songs - 1;
   showInstruments();
   showMatch();
+  showFindings();
   showNote();
   updateButtons();
   overviewDirty = dirty = true;
@@ -2294,6 +2412,7 @@ el.zoomOut.addEventListener('click', () => zoom(1 / 0.6));
 el.zoomAll.addEventListener('click', () => { setFollow(false); setView(0, overviewLength()); });
 el.follow.addEventListener('click', () => { setFollow(!following); if (following) reveal(position()); });
 el.volume.addEventListener('input', () => { if (gain) gain.gain.value = el.volume.value / 100; });
+$('wide').addEventListener('input', () => { if (wide) wide.gain.setTargetAtTime(wideGain(), context.currentTime, 0.02); });
 el.noteBack.addEventListener('click', () => stepNote(-1));
 el.noteOn.addEventListener('click', () => stepNote(1));
 el.noteLoop.addEventListener('click', () => {
@@ -2391,7 +2510,7 @@ function recall() {
       if ([...el.length.options].some((option) => option.value === was.length)) el.length.value = was.length;
       if (Number.isInteger(was.song) && was.song >= 0) wanted = was.song;
     }
-    open(bytes, kept.name, wanted);
+    open(bytes, kept.name, wanted, null, false);
   } catch (err) { /* nothing kept, or not readable: start as a fresh page */ }
 }
 
@@ -2441,9 +2560,9 @@ el.songBack.addEventListener('click', () => open(tune.bytes, tune.name, song - 1
 el.songOn.addEventListener('click', () => open(tune.bytes, tune.name, song + 1, machine));
 // Another machine is another run of the tune's code: the recording is made again.
 for (const [button, ntsc] of [[el.machine0, false], [el.machine1, true]]) {
-  button.addEventListener('click', () => { if (tune && (machine ?? fileNtsc(tune.bytes)) !== ntsc) open(tune.bytes, tune.name, song, ntsc); });
+  button.addEventListener('click', () => { if (tune && (machine ?? fileNtsc(tune.bytes)) !== ntsc) open(tune.bytes, tune.name, song, ntsc, playing); });
 }
-el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.name, song, machine); });
+el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.name, song, machine, playing); });
 for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); el.lab.classList.add('drag'); });
 for (const type of ['dragleave', 'drop']) document.addEventListener(type, (event) => { event.preventDefault(); if (type === 'drop' || !event.relatedTarget) el.lab.classList.remove('drag'); });
 document.addEventListener('drop', (event) => { if (!folder?.dropped(event.dataTransfer)) openFile(event.dataTransfer.files[0]); });

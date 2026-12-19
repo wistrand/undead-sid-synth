@@ -1,7 +1,8 @@
 //! The lab page's C ABI. One wasm file, instantiated once per job: three kinds of worker
 //! and the audio thread each use their own part (docs/lab-worker.js, docs/lab-worklet.js).
 //!
-//! - `trace_*`: runs a tune's code and gives its register writes, each with its chip cycle.
+//! - `trace_*`: runs a tune's code and gives its register writes, each with its chip cycle,
+//!   and what those say about the tune (`trace_findings`).
 //! - `notes_*`: the analyzer's notes and instruments, as JSON. The same analysis as the
 //!   MIDI export's, so both name the same notes for the same song and length.
 //! - `replay_*`: those notes played back as register writes, compared with the tune's.
@@ -16,6 +17,7 @@
 
 use core::ptr::addr_of_mut;
 
+pub mod findings;
 pub mod notes;
 pub mod play;
 pub mod replay;
@@ -127,6 +129,16 @@ pub extern "C" fn trace_frames() -> *const u32 {
 #[no_mangle]
 pub extern "C" fn trace_frames_length() -> u32 {
     global!(TRACE).as_ref().map_or(0, |recorder| recorder.frames.len() as u32)
+}
+
+/// What the recording so far says about the tune, as JSON in the text ([findings::Findings::json]).
+/// Returns 1, or 0 if nothing is being recorded.
+#[no_mangle]
+pub extern "C" fn trace_findings() -> i32 {
+    match global!(TRACE) {
+        Some(recorder) => answer(Ok(recorder.findings.json())),
+        None => answer(Err("nothing was recorded".to_string())),
+    }
 }
 
 /// The cycle the recording reaches to: every write before it has been given.

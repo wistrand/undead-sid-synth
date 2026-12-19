@@ -21,6 +21,8 @@ function trace(m) {
     const frames = words(x.trace_frames(), x.trace_frames_length());
     postMessage({ type: 'trace', writes, frames, end: x.trace_end(), progress, stopped: progress < 1 ? '' : text() }, [writes.buffer, frames.buffer]);
   }
+  // What the whole recording says about the tune.
+  if (x.trace_findings && x.trace_findings()) postMessage({ type: 'findings', found: JSON.parse(text()) });
 }
 
 function notes(m) {

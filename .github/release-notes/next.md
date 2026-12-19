@@ -9,5 +9,8 @@ Early test build.
 - The lab page can transpose each instrument of a tune, or several selected by a box drawn in the timeline, and the timeline shows it.
 - The lab page has a layout for phones, a button back to the start and speeds from 25 to 400 %.
 - The lab page browses a folder of tunes on your computer, or a .zip of one.
+- The lab page has a Wide slider that spreads the sound to the left and the right for listening.
+- The lab page lists findings about a tune, such as a filter that is written but never heard.
+- The lab page plays a tune as soon as it is opened.
 
 The Windows build has not been run in a DAW.

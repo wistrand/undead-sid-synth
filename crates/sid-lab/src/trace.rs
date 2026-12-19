@@ -21,6 +21,8 @@ pub struct Recorder {
     total: u32,
     last: u64,
     over: bool,
+    /// What can be said of the tune from its writes, so far.
+    pub findings: crate::findings::Findings,
     /// What the last step recorded.
     pub writes: Vec<u32>,
     pub frames: Vec<u32>,
@@ -60,7 +62,8 @@ impl Recorder {
             header.video == sid_player::Video::Ntsc,
         );
         let target = (seconds.clamp(1.0, MAX_SECONDS) * clock as f64) as u64;
-        Ok((Recorder { tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), stopped: None }, about))
+        let findings = crate::findings::Findings::new(clock, tune.frame_cycles().min(u32::MAX as u64) as u32, header.video.frame_cycles() as u32);
+        Ok((Recorder { findings, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), stopped: None }, about))
     }
 
     pub fn end(&self) -> u64 {
@@ -118,7 +121,9 @@ impl Recorder {
         tail[25..].copy_from_slice(&[changes, low, high]);
         self.frames.extend([began as u32, before]);
         self.frames.extend(tail.chunks_exact(4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])));
-        self.frames.push(self.tune.busy_cycles().min(u32::MAX as u64) as u32);
+        let busy = self.tune.busy_cycles();
+        self.frames.push(busy.min(u32::MAX as u64) as u32);
+        self.findings.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8, write.val)), busy);
         if self.total >= MAX_WRITES {
             self.stopped = Some(format!("the tune writes so much that the recording ends at {} writes", self.total));
             self.over = true;
