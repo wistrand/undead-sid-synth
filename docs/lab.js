@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzf';
+const VERSION = '2026.12.3zzg';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -2585,12 +2585,7 @@ import('./lab-folder.js?v=' + VERSION)
   .then((made) => { folder = made.start({ make, icon, after: el.open, bar: $('tuneBar'), open }); })
   .catch((err) => say('The folder browser could not be loaded: ' + err.message, true));
 
-// Waiting for approval from the HVSC team, so not public yet: the button needs a
-// parameter in the address.
-if (location.search.slice(1).split('&').some((part) => btoa(part) === 'aHZzYz0x')) {
-  import('./hvsc.js?v=' + VERSION)
-    .then((hvsc) => hvsc.start({ make, icon, after: el.open, bar: $('tuneBar'), open }))
-    .catch((err) => say('The HVSC browser could not be loaded: ' + err.message, true));
-}
+// The list an earlier, never public way of browsing kept in this browser.
+try { caches.delete('undead-sid.hvsc').catch(() => {}); } catch (err) { /* no cache storage here */ }
 
 recall();

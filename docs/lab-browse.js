@@ -1,6 +1,5 @@
 // A panel that browses a collection of tunes by folder and by search. Where the tunes come
-// from is the caller's: lab-folder.js reads a folder or a .zip on the visitor's computer,
-// hvsc.js the High Voltage SID Collection's own server.
+// from is the caller's: lab-folder.js reads a folder or a .zip on the visitor's computer.
 const SHOWN = 300;                    // rows drawn at a time
 
 export const spoken = (name) => name.replace(/\.sid$/i, '').replaceAll('_', ' ');
