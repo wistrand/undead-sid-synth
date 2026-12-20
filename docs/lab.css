@@ -210,7 +210,7 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 #activity .tgroups { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: start; }
 #activity .tgroup { display: block; padding: 6px 10px 8px; }
 #activity .tgroup h3 { display: flex; justify-content: space-between; margin: 0 0 2px; }
-#activity .techtop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; }
+#activity .techtop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 32px; }
 #activity .lead { flex: 0 1 320px; display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
 #activity .score { display: flex; align-items: center; gap: 10px; }
 #activity .score .number { white-space: nowrap; }
@@ -221,6 +221,12 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 #activity .world { flex: 1 1 260px; max-width: 460px; }
 #activity .world svg { width: 100%; height: 56px; display: block; }
 #activity .world .axis { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--muted); }
+#activity .erabox { flex: 0 1 250px; font-size: 0.8rem; display: flex; flex-direction: column; gap: 4px; }
+#activity .erabox svg { width: 100%; height: auto; display: block; }
+#activity svg.eras rect.era { fill: var(--accent); opacity: 0.4; }
+#activity svg.eras rect.best { fill: var(--accent-2); }
+#activity svg.eras rect.own { stroke: var(--warn); stroke-width: 1.5; }
+#activity svg.eras text { font-size: 9px; fill: var(--muted); }
 #activity .shapebox svg { width: 150px; height: 118px; display: block; }
 #activity svg .world { fill: var(--accent); opacity: 0.35; }
 #activity svg line.tune { stroke: var(--accent-2); stroke-width: 2.5; vector-effect: non-scaling-stroke; }

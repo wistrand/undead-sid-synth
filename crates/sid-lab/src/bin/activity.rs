@@ -3,7 +3,12 @@
 //! table and charts of docs/activity.html between its "activity:" marks. Counts only: no tune,
 //! name or per-tune result is written anywhere.
 //!
-//! cargo run --release -p sid-lab --bin activity -- C64MUSIC [DOCS] [--raw FILE]
+//! cargo run --release -p sid-lab --bin activity -- C64MUSIC [DOCS] [--raw FILE] [--from-raw FILE]
+//!
+//! --from-raw takes the figures from a raw file an earlier run wrote instead of playing the
+//! tunes (seconds instead of half an hour), with the release years from the collection's
+//! headers where the file has none: for a change in how the figures are summed or drawn, not
+//! in what is counted.
 //!
 //! --raw writes each tune's figures, by its path in the collection, to FILE as tab-separated
 //! text, in the order the tunes finish and flushed every RAW_BATCH of them, so that it can be
@@ -28,6 +33,11 @@ const UNKNOWN: f64 = 180.0;
 const SHORTEST: f64 = 5.0;
 /// What one tune may cost before it is cut short: a broken tune can loop without end.
 const MAX_CALLS: u64 = 3_000_000;
+/// The eras the page compares, by release year: first years, each to the next.
+const ERAS: [u32; 9] = [1982, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020];
+const LAST_YEAR: u32 = 2030;
+/// Each figure is cut into this many bands of the collection's tunes for the card's era likeness.
+const ERA_BANDS: usize = 12;
 /// The --raw file is flushed after this many tunes.
 const RAW_BATCH: usize = 500;
 /// How the score folds its sum into 0 to 10: 10 s / (s + FOLD).
@@ -101,6 +111,25 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+/// The release year from a SID header's "released" field: its first year from 1980 to
+/// LAST_YEAR, if any.
+fn released(bytes: &[u8]) -> Option<u32> {
+    let field = bytes.get(0x56..0x76)?;
+    field.windows(4).find_map(|w| {
+        let year = std::str::from_utf8(w).ok()?.parse::<u32>().ok()?;
+        (1980..=LAST_YEAR).contains(&year).then_some(year)
+    })
+}
+
+fn era(year: u32) -> Option<usize> {
+    (year >= ERAS[0]).then(|| ERAS.iter().rposition(|first| year >= *first).unwrap())
+}
+
+fn era_name(i: usize) -> String {
+    let last = ERAS.get(i + 1).map_or(LAST_YEAR, |next| next - 1).min(2026);
+    format!("{}-{:02}", ERAS[i], last % 100)
 }
 
 /// One tune's figures, or None when it cannot be played or plays too briefly.
@@ -349,6 +378,68 @@ fn names(count: &[(usize, usize)], top: usize) -> String {
     s + "</svg>"
 }
 
+/// One small chart per figure: the share of each era's tunes past its common level, on one scale
+/// for all, with the era where it was most common named.
+fn era_charts(share: &dyn Fn(usize, usize) -> f64) -> String {
+    let most = (0..15).flat_map(|i| (0..ERAS.len()).map(move |e| (e, i))).map(|(e, i)| share(e, i)).fold(0.05, f64::max);
+    let (w, h, top, bottom) = (220.0, 64.0, 16.0, 14.0);
+    let n = ERAS.len() as f64;
+    let xs = |e: usize| 8.0 + e as f64 * (w - 16.0) / (n - 1.0);
+    let ys = |v: f64| top + (1.0 - v / most) * (h - top - bottom) ;
+    let mut out = String::from("      <div class=\"erachart\">\n");
+    for key in TABLE {
+        let i = FIGURES.iter().position(|f| f.0 == key).unwrap();
+        let values: Vec<f64> = (0..ERAS.len()).map(|e| share(e, i)).collect();
+        let peak = (0..ERAS.len()).fold(0, |a, e| if values[e] > values[a] { e } else { a });
+        let line: Vec<String> = values.iter().enumerate().map(|(e, v)| format!("{},{}", n1(xs(e)), n1(ys(*v)))).collect();
+        let area = format!("{},{} {} {},{}", n1(xs(0)), n1(ys(0.0)), line.join(" "), n1(xs(ERAS.len() - 1)), n1(ys(0.0)));
+        // The label keeps inside the chart: from the dot rightward near the left, leftward near the right.
+        let at = xs(peak);
+        let (anchor, label_x) = if at < w * 0.35 { ("start", (at - 4.0).max(2.0)) } else if at > w * 0.65 { ("end", (at + 4.0).min(w - 2.0)) } else { ("middle", at) };
+        out += &format!(
+            "        <figure><svg viewBox=\"0 0 {w} {h}\" role=\"img\" aria-label=\"{name} by era: most common in {era}, {pct} %\"><line class=\"axis\" x1=\"{x0}\" x2=\"{x1}\" y1=\"{yb}\" y2=\"{yb}\"/><polygon class=\"era\" points=\"{area}\"/><polyline class=\"curve\" points=\"{line}\"/><circle class=\"dot rare\" cx=\"{px}\" cy=\"{py}\" r=\"3.5\"/><text class=\"note\" x=\"{lx}\" y=\"{ty}\" text-anchor=\"{anchor}\">{era} {pct} %</text><text class=\"tick\" x=\"{x0}\" y=\"{h}\" text-anchor=\"start\">{first}</text><text class=\"tick\" x=\"{x1}\" y=\"{h}\" text-anchor=\"end\">{last}</text></svg><figcaption>{name}</figcaption></figure>\n",
+            name = FIGURES[i].1,
+            era = era_name(peak),
+            pct = (values[peak] * 100.0).round(),
+            x0 = n1(xs(0)),
+            x1 = n1(xs(ERAS.len() - 1)),
+            yb = n1(ys(0.0)),
+            px = n1(xs(peak)),
+            lx = n1(label_x),
+            py = n1(ys(values[peak])),
+            ty = n1((ys(values[peak]) - 6.0).max(10.0)),
+            first = ERAS[0],
+            last = 2026,
+            line = line.join(" "),
+        );
+    }
+    out + "      </div>"
+}
+
+/// Eras against figures as a table whose cells are shaded by the share of each era's tunes past
+/// the figure's common level.
+fn era_table(tunes: &[usize], share: &dyn Fn(usize, usize) -> f64) -> String {
+    let mut s = String::from("      <table class=\"eras\">\n        <tr><th>Figure</th>");
+    for e in 0..ERAS.len() {
+        s += &format!("<th>{}</th>", era_name(e));
+    }
+    s += "</tr>\n";
+    for key in TABLE {
+        let i = FIGURES.iter().position(|f| f.0 == key).unwrap();
+        s += &format!("        <tr><td>{}</td>", FIGURES[i].1);
+        for e in 0..ERAS.len() {
+            let v = share(e, i);
+            s += &format!("<td style=\"background: color-mix(in srgb, var(--accent) {}%, transparent)\">{} %</td>", ((v * 250.0).min(80.0)).round(), (v * 100.0).round());
+        }
+        s += "</tr>\n";
+    }
+    s += "        <tr class=\"count\"><td>Tunes</td>";
+    for n in tunes {
+        s += &format!("<td>{}</td>", thousands(*n));
+    }
+    s + "</tr>\n      </table>"
+}
+
 /// Puts `content` between every "<!-- activity:NAME -->" and "<!-- /activity:NAME -->".
 fn fill(page: &mut String, name: &str, content: &str) {
     let (open, close) = (format!("<!-- activity:{name} -->"), format!("<!-- /activity:{name} -->"));
@@ -363,21 +454,10 @@ fn fill(page: &mut String, name: &str, content: &str) {
     assert!(found, "{open} is missing from the page");
 }
 
-fn main() {
-    let mut args: Vec<String> = std::env::args().collect();
-    let raw = args.iter().position(|a| a == "--raw").map(|at| {
-        let path = args.get(at + 1).cloned().unwrap_or_else(|| {
-            eprintln!("--raw needs a file");
-            std::process::exit(2);
-        });
-        args.drain(at..at + 2);
-        PathBuf::from(path)
-    });
-    let Some(root) = args.get(1).map(PathBuf::from) else {
-        eprintln!("usage: activity C64MUSIC [DOCS] [--raw FILE]   (DOCS defaults to docs)");
-        std::process::exit(2);
-    };
-    let docs = PathBuf::from(args.get(2).map_or("docs", String::as_str));
+/// Plays every tune of the collection and counts its figures, with its release year; with a raw
+/// file, writes each tune's row to it as it finishes.
+fn measure_all(root: &Path, raw: Option<PathBuf>) -> Vec<([f64; 15], Option<u32>)> {
+    let root = root.to_path_buf();
     let songs = Arc::new(lengths(&root.join("DOCUMENTS/Songlengths.md5")));
     let mut list = Vec::new();
     files(&root, &mut list);
@@ -388,7 +468,7 @@ fn main() {
         let file = std::fs::File::create(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let mut out = std::io::BufWriter::new(file);
         let head: Vec<&str> = FIGURES.iter().map(|f| f.0).collect();
-        writeln!(out, "path\t{}", head.join("\t")).expect("the --raw file");
+        writeln!(out, "path\treleased\t{}", head.join("\t")).expect("the --raw file");
         eprintln!("writing {}", path.display());
         Arc::new(Mutex::new((out, 0usize)))
     });
@@ -407,18 +487,19 @@ fn main() {
                 let name = path.strip_prefix(&root).unwrap_or(path).to_string_lossy().replace('\\', "/");
                 let start = Psid::parse_any(&bytes).map_or(0, |h| h.start_song.max(1) as usize - 1);
                 let known = songs.get(name.trim_start_matches('/')).and_then(|l| l.get(start).copied());
+                let year = released(&bytes);
                 if let Ok(Some(values)) = std::panic::catch_unwind(|| measure(&bytes, known)) {
                     if let Some(raw) = &raw {
                         let cells: Vec<String> = values.iter().map(|v| if v.is_nan() { String::new() } else { prec(*v, 6).to_string() }).collect();
                         let mut raw = raw.lock().unwrap();
                         let (out, rows) = &mut *raw;
-                        writeln!(out, "{name}\t{}", cells.join("\t")).expect("the --raw file");
+                        writeln!(out, "{name}\t{}\t{}", year.map_or(String::new(), |y| y.to_string()), cells.join("\t")).expect("the --raw file");
                         *rows += 1;
                         if *rows % RAW_BATCH == 0 {
                             out.flush().expect("the --raw file");
                         }
                     }
-                    found.lock().unwrap().push(values);
+                    found.lock().unwrap().push((values, year));
                 }
             })
         })
@@ -429,11 +510,68 @@ fn main() {
     if let Some(raw) = &raw {
         raw.lock().unwrap().0.flush().expect("the --raw file");
     }
-    let measured: Vec<[f64; 15]> = std::mem::take(&mut *found.lock().unwrap());
+    let measured = std::mem::take(&mut *found.lock().unwrap());
+    measured
+}
+
+/// The figures and years a raw file holds. A file without a "released" column (written before
+/// it had one) gets the years from the collection's headers.
+fn read_raw(file: &Path, root: &Path) -> Vec<([f64; 15], Option<u32>)> {
+    let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let column = |key: &str| head.iter().position(|h| *h == key);
+    let at: Vec<usize> = FIGURES.iter().map(|f| column(f.0).unwrap_or_else(|| panic!("{} has no column {}", file.display(), f.0))).collect();
+    let year_at = column("released");
+    let out: Vec<_> = lines
+        .map(|line| {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let mut values = [0.0; 15];
+            for (value, i) in values.iter_mut().zip(&at) {
+                *value = cells.get(*i).and_then(|c| c.parse().ok()).unwrap_or(f64::NAN);
+            }
+            let year = match year_at {
+                Some(i) => cells.get(i).and_then(|c| c.parse().ok()),
+                None => std::fs::read(root.join(cells[0])).ok().and_then(|bytes| released(&bytes)),
+            };
+            (values, year)
+        })
+        .collect();
+    eprintln!("{} tunes read from {}", out.len(), file.display());
+    out
+}
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().collect();
+    let raw = args.iter().position(|a| a == "--raw").map(|at| {
+        let path = args.get(at + 1).cloned().unwrap_or_else(|| {
+            eprintln!("--raw needs a file");
+            std::process::exit(2);
+        });
+        args.drain(at..at + 2);
+        PathBuf::from(path)
+    });
+    let from_raw = args.iter().position(|a| a == "--from-raw").map(|at| {
+        let path = args.get(at + 1).cloned().unwrap_or_else(|| {
+            eprintln!("--from-raw needs a file");
+            std::process::exit(2);
+        });
+        args.drain(at..at + 2);
+        PathBuf::from(path)
+    });
+    let Some(root) = args.get(1).map(PathBuf::from) else {
+        eprintln!("usage: activity C64MUSIC [DOCS] [--raw FILE] [--from-raw FILE]   (DOCS defaults to docs)");
+        std::process::exit(2);
+    };
+    let docs = PathBuf::from(args.get(2).map_or("docs", String::as_str));
+    let measured = match from_raw {
+        Some(file) => read_raw(&file, &root),
+        None => measure_all(&root, raw),
+    };
     let tunes = measured.len();
     eprintln!("{tunes} tunes measured");
 
-    let tables: Vec<Vec<f64>> = (0..15).map(|i| percentiles(measured.iter().map(|v| v[i]).collect())).collect();
+    let tables: Vec<Vec<f64>> = (0..15).map(|i| percentiles(measured.iter().map(|(v, _)| v[i]).collect())).collect();
     let levels: Vec<Levels> = FIGURES
         .iter()
         .enumerate()
@@ -443,7 +581,54 @@ fn main() {
             Levels { common: prec(common, 3), rare: prec(rare, 3), weight: f.4 }
         })
         .collect();
-    let sums: Vec<[f64; 5]> = measured.iter().map(|v| parts(v, &levels)).collect();
+    let sums: Vec<[f64; 5]> = measured.iter().map(|(v, _)| parts(v, &levels)).collect();
+    // For each era: its tunes, and for each figure the share of them past its common level.
+    let mut era_tunes = [0usize; ERAS.len()];
+    let mut era_past = [[0usize; 15]; ERAS.len()];
+    for (values, year) in &measured {
+        let Some(e) = year.and_then(era) else { continue };
+        era_tunes[e] += 1;
+        for (i, level) in levels.iter().enumerate() {
+            if values[i] > level.common {
+                era_past[e][i] += 1;
+            }
+        }
+    }
+    // For the card's era likeness: each figure's band edges (at the collection's percentiles,
+    // repeats dropped), and per era the share of its tunes in each band, one added to each count.
+    let edges: Vec<Vec<f64>> = tables
+        .iter()
+        .map(|t| {
+            let mut e: Vec<f64> = (1..ERA_BANDS).map(|j| t[(j * 100 + ERA_BANDS / 2) / ERA_BANDS]).collect();
+            e.dedup();
+            e
+        })
+        .collect();
+    let band = |i: usize, x: f64| edges[i].iter().filter(|edge| x > **edge).count();
+    let mut in_band: Vec<Vec<Vec<f64>>> = edges.iter().map(|e| vec![vec![1.0; e.len() + 1]; ERAS.len()]).collect();
+    for (values, year) in &measured {
+        let Some(e) = year.and_then(era) else { continue };
+        for (i, v) in values.iter().enumerate() {
+            if !v.is_nan() {
+                in_band[i][e][band(i, *v)] += 1.0;
+            }
+        }
+    }
+    let bands_json: Vec<String> = FIGURES
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let eras: Vec<String> = in_band[i]
+                .iter()
+                .map(|counts| {
+                    let total: f64 = counts.iter().sum();
+                    format!("[{}]", counts.iter().map(|c| prec(c / total, 3).to_string()).collect::<Vec<_>>().join(","))
+                })
+                .collect();
+            format!("\"{}\":{{\"edges\":[{}],\"eras\":[{}]}}", f.0, joined(&edges[i]), eras.join(","))
+        })
+        .collect();
+    let era_share = |e: usize, i: usize| if era_tunes[e] > 0 { era_past[e][i] as f64 / era_tunes[e] as f64 } else { 0.0 };
     let score_table = percentiles(sums.iter().map(|p| score(p.iter().sum())).collect());
     // The groups that name the tunes in the top 1 %: those giving a quarter of the sum or more.
     let cut = score_table[99];
@@ -466,11 +651,26 @@ fn main() {
 
     let level_json: Vec<String> = FIGURES.iter().zip(&levels).map(|(f, l)| format!("\"{}\":[{},{},{}]", f.0, l.common, l.rare, l.weight)).collect();
     let table_json: Vec<String> = FIGURES.iter().zip(&tables).map(|(f, t)| format!("\"{}\":[{}]", f.0, joined(t))).collect();
+    // Per era: its name, its tunes, and per figure the share past the common level.
+    let era_names: Vec<String> = (0..ERAS.len()).map(|e| format!("\"{}\"", era_name(e))).collect();
+    let shares: Vec<String> = FIGURES
+        .iter()
+        .enumerate()
+        .map(|(i, f)| format!("\"{}\":[{}]", f.0, (0..ERAS.len()).map(|e| prec(era_share(e, i), 3).to_string()).collect::<Vec<_>>().join(",")))
+        .collect();
+    let eras_json = format!(
+        "{{\"names\":[{}],\"tunes\":[{}],\"share\":{{{}}},\"bands\":{{{}}}}}",
+        era_names.join(","),
+        era_tunes.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","),
+        shares.join(","),
+        bands_json.join(","),
+    );
     let script = format!(
-        "// What the lab's Chip activity card measures a tune against: for each of its figures, the value at\n// each percentile from 0 to 100 over the tunes of the High Voltage SID Collection, the levels its\n// score starts and reaches its mark at with each figure's weight, and the score's own percentiles.\n// Counts only, no tune or name. Made {made} from {tunes} tunes, each played from its start song\n// for its listed length (at most 15 minutes, 3 when none is listed), all chips together, by\n// crates/sid-lab/src/bin/activity.rs; never edit it by hand.\nexport default {{\"tunes\":{tunes},\"made\":\"{made}\",\"levels\":{{{}}},\"tables\":{{{}}},\"score\":[{}]}};\n",
+        "// What the lab's Chip activity card measures a tune against: for each of its figures, the value at\n// each percentile from 0 to 100 over the tunes of the High Voltage SID Collection, the levels its\n// score starts and reaches its mark at with each figure's weight, and the score's own percentiles.\n// Counts only, no tune or name. Made {made} from {tunes} tunes, each played from its start song\n// for its listed length (at most 15 minutes, 3 when none is listed), all chips together, by\n// crates/sid-lab/src/bin/activity.rs; never edit it by hand.\nexport default {{\"tunes\":{tunes},\"made\":\"{made}\",\"levels\":{{{}}},\"tables\":{{{}}},\"score\":[{}],\"eras\":{}}};\n",
         level_json.join(","),
         table_json.join(","),
         joined(&score_table),
+        eras_json,
     );
     std::fs::write(docs.join("lab-activity.js"), script).expect("docs/lab-activity.js");
 
@@ -487,6 +687,9 @@ fn main() {
     fill(&mut page, "spread", &score_spread(&score_table));
     fill(&mut page, "names", &names(&named, top));
     fill(&mut page, "top", &top.to_string());
+    fill(&mut page, "eracharts", &format!("\n{}\n    ", era_charts(&|e, i| era_share(e, i))));
+    fill(&mut page, "eras", &format!("\n{}\n      ", era_table(&era_tunes, &|e, i| era_share(e, i))));
+    fill(&mut page, "dated", &thousands(era_tunes.iter().sum()));
     std::fs::write(&page_path, page).expect("docs/activity.html");
     eprintln!("wrote {} and {}", docs.join("lab-activity.js").display(), page_path.display());
 }

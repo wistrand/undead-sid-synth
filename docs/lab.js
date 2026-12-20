@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.4j';
+const VERSION = '2026.12.4k';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -449,6 +449,42 @@ function radar(parts) {
   const spokes = parts.map((_, i) => { const [x, y] = point(i, 1); return '<line x1="' + c + '" y1="' + c + '" x2="' + x.toFixed(1) + '" y2="' + y.toFixed(1) + '"/>'; }).join('');
   return '<svg viewBox="-16 0 ' + (size + 32) + ' ' + size + '" class="radar"><g class="grid"><polygon points="' + ring(1) + '"/><polygon points="' + ring(0.5) + '"/>' + spokes + '</g><polygon points="' + shape + '" class="shape"/>' + labels + '</svg>';
 }
+// How alike the tune's figures are to each era's: each figure falls in one of the collection's
+// bands, and each era has the share of its tunes in that band; those are multiplied over the
+// figures, with each era weighed by how many tunes it has. Returns each era's share of the whole,
+// summing to 1. Tried on half the collection against the other half, it names the release era
+// of 45 % of the tunes and is within one era of 76 %.
+function eraLikeness(values) {
+  const eras = STATS.eras;
+  if (!eras?.bands) return null;
+  const logs = eras.names.map((_, e) => {
+    let sum = Math.log(eras.tunes[e] || 1);
+    for (const [key, { edges, eras: shares }] of Object.entries(eras.bands)) {
+      const value = values[key];
+      if (!Number.isFinite(value)) continue;
+      sum += Math.log(shares[e][edges.filter((edge) => value > edge).length]);
+    }
+    return sum;
+  });
+  const most = Math.max(...logs);
+  const weights = logs.map((l) => Math.exp(l - most));
+  const total = weights.reduce((a, b) => a + b, 0);
+  return weights.map((w) => w / total);
+}
+function eraBars(likeness, released) {
+  const names = STATS.eras.names;
+  const width = 240, height = 70, bar = width / names.length;
+  const best = likeness.indexOf(Math.max(...likeness));
+  const year = parseInt((String(released || '').match(/(19|20)\d\d/) || [])[0]);
+  const own = names.findIndex((n) => { const [a, b] = n.split('-').map(Number); const last = Math.floor(a / 100) * 100 + b; return year >= a && year <= (last < a ? last + 100 : last); });
+  let s = '<svg viewBox="0 0 ' + width + ' ' + (height + 14) + '" class="eras" role="img" aria-label="How alike the tune is to each era">';
+  names.forEach((n, e) => {
+    const h = Math.max(1, likeness[e] * (height - 4));
+    s += '<rect x="' + (e * bar + 2).toFixed(1) + '" y="' + (height - h).toFixed(1) + '" width="' + (bar - 4).toFixed(1) + '" height="' + h.toFixed(1) + '" class="' + (e === best ? 'best' : 'era') + (e === own ? ' own' : '') + '"/>';
+    s += '<text x="' + (e * bar + bar / 2).toFixed(1) + '" y="' + (height + 11) + '" text-anchor="middle">' + "'" + n.slice(2, 4) + '</text>';
+  });
+  return [s + '</svg>', names[best], own >= 0 ? names[own] : null];
+}
 function showActivity() {
   const box = $('activity');
   const t = found?.activity;
@@ -480,6 +516,11 @@ function showActivity() {
     const drawing = make('span', { className: 'fbar spreadbox' });
     drawing.innerHTML = spreadBars(spread(STATS.tables[key], x, 40), 200, 22, x(value), value >= level);
     title += ' ' + (value > STATS.tables[key][0] ? 'Higher than in ' + Math.floor(share) + ' % of tunes.' : 'As low as in most tunes.');
+    const eras = STATS.eras?.share?.[key];
+    if (eras) {
+      const most = eras.indexOf(Math.max(...eras));
+      title += ' Most common in ' + STATS.eras.names[most] + ', where ' + Math.round(eras[most] * 100) + ' % of the tunes pass the level one in ten passes overall.';
+    }
     const where = make('span', { className: 'where' + (value >= level ? ' warm' : ''), textContent: share >= 75 ? 'top ' + Math.max(1, Math.ceil(100 - share)) + ' %' : '' });
     return make('div', { className: 'stat', title }, make('span', { className: 'what', textContent: label }), where, make('span', { className: 'value', textContent: text(value) }), drawing);
   });
@@ -491,11 +532,20 @@ function showActivity() {
   const scoreAxis = (v) => v / 10;
   const world = make('div', { className: 'world', title: 'How the ' + STATS.tunes.toLocaleString('en') + ' tunes of the collection score, and where this one is (the line). Bars are drawn by the square root of their count, so the few high scores show.' });
   world.innerHTML = spreadBars(spread(STATS.score, scoreAxis, 50), 300, 60, scoreAxis(score), score >= STATS.score[99]) + '<div class="axis"><span>0</span><span>5</span><span>10</span></div>';
+  const like = eraLikeness(t.ownTime ? { ...values, speed: NaN } : values);
+  let eraBox = null;
+  if (like) {
+    const [svg, best, own] = eraBars(like, about?.released);
+    eraBox = make('div', { className: 'erabox', title: 'How alike the tune\'s figures are to those of each era\'s tunes (by the years of release), weighed by how many tunes each era has. Its own era, from its header, is outlined. A likeness of figures, not a dating: it names the release era of about half the tunes, and is within one era of three in four.' });
+    const graph = make('div');
+    graph.innerHTML = svg;
+    eraBox.append(make('span', { className: 'muted', textContent: 'Most like ' + best + (own ? '; released ' + String(about.released).match(/(19|20)\d\d/)[0] : '') }), graph);
+  }
   const shape = make('div', { className: 'shapebox', title: 'How much of the score each group gives.' });
   shape.innerHTML = radar(parts);
   const lead = make('div', { className: 'lead' }, head);
   if (rare.length) lead.append(make('span', { className: 'rare', textContent: 'Top 1 %: ' + rare.map(([, label]) => label.toLowerCase()).join(', ') + '.' }));
-  const top = make('div', { className: 'techtop' }, lead, world, shape);
+  const top = make('div', { className: 'techtop' }, lead, world, ...(eraBox ? [eraBox] : []), shape);
   box.replaceChildren(top, make('div', { className: 'tgroups' }, ...groups), code);
 }
 

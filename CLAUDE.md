@@ -66,7 +66,7 @@ scripts/package-macos.sh                                 # on macOS, universal, 
 scripts/package-windows.ps1                              # on Windows x64
 scripts/build-web.sh                                     # sid-web -> docs/undead_sid.wasm, sid-lab -> docs/sid_lab.wasm; rerun after any panel, parameter, patch, lab, extractor or chip change
 scripts/build-demo.sh                                    # docs/demo/: clean_room.sid, its sound, the export's sound and the export; needs lame; rerun after an extractor, instrument or export change
-cargo run --release -p sid-lab --bin activity -- C64MUSIC docs --raw target/activity.tsv   # docs/lab-activity.js and docs/activity.html's tables and charts from a local HVSC, each tune's figures in target/activity.tsv (never commit it); user-run, about 25 minutes; rerun after a change to what activity.rs counts
+cargo run --release -p sid-lab --bin activity -- C64MUSIC docs --raw target/activity.tsv   # docs/lab-activity.js and docs/activity.html's tables and charts from a local HVSC, each tune's figures in target/activity.tsv (never commit it); user-run, about 25 minutes; rerun after a change to what activity.rs counts; add `--from-raw target/activity.tsv` to remake the pages in a second when only the sums or drawings change
 scripts/build-shots.sh                                   # the page's panel pictures, docs/screenshot.png and docs/panel-*.png; needs ImageMagick; rerun after a panel change
 scripts/dep-review.sh [--editor]                         # crates and licenses per target
 scripts/validate.sh dist/linux/UndeadSID.vst3            # Steinberg's VST 3 validator on a packaged plugin; downloads and builds it the first time
