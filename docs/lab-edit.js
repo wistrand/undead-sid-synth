@@ -186,8 +186,9 @@ function plot(W, H, render, changed, done) {
       svg.append(node);
       return node;
     },
-    handle(x, y, drag, title) {
-      handles.push({ x, y, drag });
+    // start(x, y), if given, is told where a drag of it begins.
+    handle(x, y, drag, title, start) {
+      handles.push({ x, y, drag, start });
       const node = api.el('circle', { cx: x, cy: y, r: 6, class: 'handle' + (handles.length - 1 === active ? ' held' : '') });
       if (title) node.append(Object.assign(document.createElementNS(SVG, 'title'), { textContent: title }));
     },
@@ -201,6 +202,7 @@ function plot(W, H, render, changed, done) {
     if (best < 0) return;
     event.preventDefault();
     active = best;
+    handles[best].start?.(x, y);
     svg.setPointerCapture(event.pointerId);
     draw();
   });
@@ -337,7 +339,37 @@ function pitchPlot(t, changed, done) {
 }
 
 // The filter: cutoff along, resonance up; the shape is the mode's, drawn, not measured.
-function filterPlot(f, changed, done) {
+// With chip (lab.js's filterChip): the chip's own response, as the Filter card draws it, its
+// frequency along on a log scale from 20 Hz to 20 kHz and its gain up from -48 to +24 dB; the
+// handle is the cutoff's frequency along and the resonance up. Without: a sketch.
+const MODE_BITS = { lp: 0x10, bp: 0x20, hp: 0x40 };
+function filterPlot(f, changed, done, chip) {
+  let grab = { x: 0, cutoff: f.cutoff };
+  if (chip && chip.hz(0) > 0) return plot(PW, PH, (api) => {
+    const LOW = 20, HIGH = 20000, TOP = 24, BOTTOM = -48, room = PW - LEFT - RIGHT;
+    const x = (hz) => LEFT + Math.log(hz / LOW) / Math.log(HIGH / LOW) * room, y = (db) => PT + (TOP - Math.max(BOTTOM, Math.min(TOP, db))) / (TOP - BOTTOM) * (PB - PT);
+    axes(api, '+24', '-48', 'Hz along, dB and resonance up');
+    for (const [hz, name] of [[100, '100'], [1000, '1k'], [10000, '10k']]) {
+      api.el('line', { x1: x(hz), x2: x(hz), y1: PT, y2: PB, class: 'grid' });
+      api.el('text', { x: x(hz) + 2, y: PT + 9, class: 'label' }, name);
+    }
+    api.el('line', { x1: LEFT, x2: PW - RIGHT, y1: y(0), y2: y(0), class: 'grid' });
+    const mode = f.modes.reduce((bits, m) => bits | (MODE_BITS[m] || 0), 0);
+    const count = Math.round(room / 2) + 1;
+    const gains = mode ? chip.curve(f.cutoff, f.resonance, mode, count) : null;
+    if (gains) line(api, gains.map((gain, i) => [LEFT + i / (count - 1) * room, y(gain)]));
+    const hz = chip.hz(f.cutoff);
+    api.el('line', { x1: x(hz), x2: x(hz), y1: PT, y2: PB, class: 'grid' });
+    // Dragged along by the register, the width for all of 0 to 2047, from where the drag
+    // began: the 6581 gives most of its low values nearly the same frequency, so the handle
+    // there moves little while the cutoff moves much (a search by frequency stuck at 0).
+    api.handle(x(hz), PB - f.resonance / 15 * (PB - PT), (px, py) => {
+      const cutoff = clamp(grab.cutoff + (px - grab.x) / room * 2047, 0, 2047);
+      const resonance = clamp((PB - py) / (PB - PT) * 15, 0, 15);
+      if (cutoff === f.cutoff && resonance === f.resonance) return false;
+      f.cutoff = cutoff; f.resonance = resonance; return true;
+    }, 'Cutoff ' + f.cutoff + ' of 2047, ' + (hz < 1000 ? hz.toFixed(0) + ' Hz' : (hz / 1000).toFixed(1) + ' kHz') + ': drag left and right for the cutoff, up and down for the resonance', (px) => { grab = { x: px, cutoff: f.cutoff }; });
+  }, changed, done);
   return plot(PW, PH, (api) => {
     const x = (c) => LEFT + c / 2047 * (PW - LEFT - RIGHT), y = (g) => PB - g * (PB - PT);
     axes(api, 15, 0, 'cutoff 0 to 2047 along, resonance up');
@@ -393,7 +425,7 @@ function wavePlot(p, changed, done) {
 
 // p: the parsed line, changed in place; changed(): after every change. original: the tune's.
 // icon(name, title): the lab's icons, so the waveforms and filter modes look as elsewhere on the page.
-export function form(make, p, changed, original, icon) {
+export function form(make, p, changed, original, icon, chip = null) {
   const box = make('div', { className: 'patchEdit' });
   const row = (label, ...nodes) => make('div', { className: 'editRow' }, make('span', { className: 'editLabel', textContent: label }), ...nodes);
   const number = (value, min, max, title, set, step = 1) => {
@@ -510,7 +542,7 @@ export function form(make, p, changed, original, icon) {
     });
     const filter = [...modes];
     if (f) filter.push(number(f.cutoff, 0, 2047, 'Cutoff, 0 to 2047', (v) => { f.cutoff = clamp(v, 0, 2047); }), number(f.resonance, 0, 15, 'Resonance, 0 to 15', (v) => { f.resonance = clamp(v, 0, 15); }));
-    if (f) box.append(row('Filter', filterPlot(f, changed, draw)), row('', ...filter));
+    if (f) box.append(row('Filter', filterPlot(f, changed, draw, chip)), row('', ...filter));
     else box.append(row('Filter', ...filter));
     // The cut after the note-off.
     const cutOn = make('input', { type: 'checkbox', checked: Boolean(p.cut), title: 'Set the envelope registers some calls after the note-off, as some players end a note' });

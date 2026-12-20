@@ -18,6 +18,7 @@ Early test build.
 - The web pages have a button for dark or light colors.
 - The front page shows the lab, with a link that opens it on Kite Circuit.
 - The lab page says when an instrument's filter cutoff moves or its voice is ring modulated or synced, which its exported instrument does not keep.
+- The lab page remembers the instrument chosen in each tune.
 - The lab records a tune from a High Voltage SID Collection folder for its song's length, says when a tune is made for more chips than one or for PlaySID, and shows "either chip" for tunes made for both.
 - The standalone's `--subsong` counts from 1, as the lab and the panel do.
 

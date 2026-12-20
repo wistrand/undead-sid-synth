@@ -159,6 +159,8 @@
 /* The editor's window, over the timeline; the keyboard on the right stays in reach. */
 dialog.editWindow { position: fixed; z-index: 30; left: max(16px, calc(50vw - 560px)); top: 130px; margin: 0; width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 150px); overflow: auto;
   padding: 16px 20px; color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+.editWindow .editHead { cursor: move; user-select: none; touch-action: none; }
+.editWindow .editHead button { cursor: pointer; }
 .editWindow .editHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .editWindow .editHead h2 { margin: 0; }
 .editWindow .editLabel { flex-basis: 7.5em; }

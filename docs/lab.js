@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzzzp';
+const VERSION = '2026.12.3zzzzx';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -578,6 +578,7 @@ function onNotes(m, it) {
   }
   else if (m.type === 'notes') {
     score = m.song;
+    recallChosen();
     score.unnamed = score.notes.filter((note) => note[ROOT] < 0).length;
     score.longest = score.notes.reduce((most, note) => Math.max(most, note[END] - note[START]), 0);
     progress.notes = 1;
@@ -1089,6 +1090,7 @@ function showInstruments() {
   el.instruments.replaceChildren();
   items = []; lit = new Set(); dirty = true;
   if (!score) return void el.instruments.append(make('p', { className: 'muted', textContent: 'Listed when the notes are found.' }));
+  keepChosen();
   if (!score.uses) findUses();
   score.patches.forEach((patch, index) => {
     const use = score.uses[index];
@@ -1199,6 +1201,33 @@ function playLine(line) {
 }
 const lineOf = (index) => edits[index]?.line ?? instrumentsMade?.lines[index];
 // Takes an edited line: the keyboard plays it, the list marks it, the browser keeps it.
+// The instrument chosen in the list, kept in this browser by tune and song, with its name so
+// that another analysis of the tune does not choose another instrument in its place.
+const CHOSEN_KEY = 'undead-sid.lab.chosen', CHOSEN_MOST = 200;
+function chosenKey() {
+  if (!tune || !md5Of) return '';
+  tune.md5 ??= md5Of(tune.bytes);
+  return tune.md5 + ':' + song;
+}
+function readChosen() {
+  try { return JSON.parse(localStorage.getItem(CHOSEN_KEY) || '{}') || {}; } catch { return {}; }
+}
+function recallChosen() {
+  const kept = readChosen()[chosenKey()];
+  if (kept && score.patches[kept.index]?.name === kept.name) instrument = kept.index;
+}
+function keepChosen() {
+  const key = chosenKey();
+  if (!key || !score) return;
+  const all = readChosen(), now = instrument >= 0 ? { index: instrument, name: score.patches[instrument]?.name, at: Date.now() } : null;
+  if (all[key]?.index === now?.index && all[key]?.name === now?.name) return;
+  if (now) all[key] = now; else delete all[key];
+  // The most recent only.
+  const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at);
+  for (const old of keys.slice(CHOSEN_MOST)) delete all[old];
+  try { localStorage.setItem(CHOSEN_KEY, JSON.stringify(all)); } catch { /* no storage, or full */ }
+}
+
 function setLine(index, line) {
   const original = instrumentsMade.lines[index];
   if (line === original) return resetLine(index);
@@ -1283,6 +1312,27 @@ function openEditor(index, focus = true) {
       event.stopImmediatePropagation();
       closeEditor();
     }, true);
+    // Dragged by its head (not its buttons), kept inside the window; where it was left it
+    // opens again until the page is reloaded.
+    let from = null;
+    const place = (left, top) => {
+      const box = editWindow.getBoundingClientRect();
+      left = Math.max(0, Math.min(innerWidth - Math.min(box.width, 120), left));
+      top = Math.max(0, Math.min(innerHeight - 40, top));
+      Object.assign(editWindow.style, { left: left + 'px', top: top + 'px', maxHeight: 'calc(100vh - ' + Math.round(top + 16) + 'px)' });
+    };
+    editWindow.addEventListener('pointerdown', (event) => {
+      if (event.button || !event.target.closest('.editHead') || event.target.closest('button, input, select, a')) return;
+      const box = editWindow.getBoundingClientRect();
+      from = { x: event.clientX - box.left, y: event.clientY - box.top };
+      editWindow.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    editWindow.addEventListener('pointermove', (event) => { if (from && editWindow.hasPointerCapture(event.pointerId)) place(event.clientX - from.x, event.clientY - from.y); });
+    const drop = () => { from = null; };
+    editWindow.addEventListener('pointerup', drop);
+    editWindow.addEventListener('pointercancel', drop);
+    addEventListener('resize', () => { if (editWindow.style.left) place(parseFloat(editWindow.style.left), parseFloat(editWindow.style.top)); });
     document.body.append(editWindow);
   }
   showEditor();
@@ -1317,13 +1367,23 @@ function showEditor() {
     back.hidden = !edits[index];
     title.textContent = 'Instrument ' + name + (edits[index] ? ', changed' : '');
     showNote();
-  }, null, icon) : make('p', { className: 'warn', textContent: 'This line cannot be edited here.' });
+  }, null, icon, filterChip) : make('p', { className: 'warn', textContent: 'This line cannot be edited here.' });
   editWindow.replaceChildren(
     make('div', { className: 'editHead' }, title, close),
     make('p', { className: 'muted fine', textContent: 'The keys play it as changed. Save bank writes every instrument of the tune, in the order of an export\'s tracks.' }),
     fields, problem, line,
     make('div', { className: 'bar small' }, back, save));
 }
+
+// The chip's filter for the editor's drawing, as the Filter card draws it: on the chip chosen.
+const filterChip = {
+  hz: (cutoff) => scope ? scope.filter_cutoff(mos8580, cutoff) : 0,
+  curve(cutoff, resonance, mode, count) {
+    if (!scope) return null;
+    const at = scope.filter_curve(mos8580, cutoff, resonance, mode, count);
+    return Array.from(new Float32Array(scope.memory.buffer, at, count));
+  },
+};
 
 // What the recording shows the instrument doing that its patch cannot hold, and so neither
 // can the export (crates/sid-lab/src/moves.rs): known once the notes are compared.

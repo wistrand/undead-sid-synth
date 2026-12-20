@@ -424,7 +424,7 @@ export function start({ els, model, volume, chip, first, step }) {
   // User Port as well, which would play each note twice.
   const OWN = /^(webmidi|input connection|output connection)/i;
   function heardInputs() {
-    const all = [...midi.inputs.values()].filter((input) => !OWN.test(input.name || ''));
+    const all = [...midi.inputs.values()].filter((input) => !OWN.test(input.name || '') && input.state !== 'disconnected');
     const live = all.some((input) => isPush(input) && /live port/i.test(input.name));
     return all.filter((input) => !live || !isPush(input) || /live port/i.test(input.name));
   }
@@ -437,9 +437,25 @@ export function start({ els, model, volume, chip, first, step }) {
     }
     // The Push's output of the same name as an input of it, for the lights.
     const pushInputs = heard.filter(isPush).map((input) => input.name);
-    const out = midiOn && !echoes ? [...midi.outputs.values()].find((output) => isPush(output) && pushInputs.includes(output.name)) ?? null : null;
-    if (out !== pushOut) { if (pushOut) lights(true); pushOut = out; shown.fill(-1); for (const cc in buttonsShown) delete buttonsShown[cc]; if (pushOut) boot(); }
+    const out = midiOn && !echoes ? [...midi.outputs.values()].find((output) => isPush(output) && output.state !== 'disconnected' && pushInputs.includes(output.name)) ?? null : null;
+    if (out !== pushOut) {
+      if (pushOut) lights(true);
+      pushOut = out;
+      shown.fill(-1);
+      for (const cc in buttonsShown) delete buttonsShown[cc];
+      // Opened at once: Firefox opens an output on its first message otherwise, and one kept
+      // from before the Push was switched off and on was seen to send nowhere (aconnect,
+      // 2026-12-20).
+      if (pushOut) { pushOut.open?.().catch?.(() => {}); boot(); }
+    }
     if (els.push) els.push.hidden = !(midiOn && pushInputs.length);
+    // A Push heard but not reached says so, with the outputs the browser gives.
+    if (midiOn && !echoes && pushInputs.length && !pushOut) {
+      const outputs = [...midi.outputs.values()].map((output) => (output.name || '?') + ' (' + output.state + ', ' + output.connection + ')');
+      // Firefox on Linux lost the Push's output once it was switched off and on, and found it
+      // again only when Firefox itself was restarted (2026-12-20).
+      say('The Push is heard but its lights cannot be reached; restarting the browser may help. Outputs: ' + (outputs.join(', ') || 'none') + '.');
+    }
     els.midi.title = midiOn ? (names.length ? 'Playing from ' + names.join(', ') + '. Click to stop.' : 'No MIDI keyboard is connected; one connected now is heard.') : 'Play the keys from a MIDI keyboard connected to this computer. The browser asks first.';
   }
   // Notes held from the pads are let go when their pads are to play others.
@@ -496,7 +512,12 @@ export function start({ els, model, volume, chip, first, step }) {
         // in later (Firefox on Linux, inferred) finds it then.
         forget();
         midi = await navigator.requestMIDIAccess();
-        midi.onstatechange = () => listen();
+        midi.onstatechange = (event) => {
+          // A Push switched off and on is found again as new: its lights start over.
+          const port = event?.port;
+          if (port && isPush(port) && port.state === 'disconnected' && pushOut) { booting = 0; pushOut = null; }
+          listen();
+        };
         setMidi(true);
       } catch (err) {
         say('MIDI is not available: ' + (err.message || err.name) + '.');
