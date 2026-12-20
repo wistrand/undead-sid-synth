@@ -394,8 +394,9 @@ function filterPlot(f, changed, done, chip) {
 
 // The waveform steps along the calls: each a block in the colors of its waveforms; the right
 // edge of a block drags its length.
-function wavePlot(p, changed, done) {
-  const COLORS = { 16: 'var(--v1)', 32: 'var(--v2)', 64: 'var(--v3)', 128: 'var(--muted)' };
+// In the instrument's own color, as the list shows it (not the voices': an instrument plays on
+// any of them), each waveform named by the lab's icon.
+function wavePlot(p, changed, done, color = 'var(--accent-2)') {
   // Fewer calls than the other drawings: most steps last one or two.
   const H = 44, SHOWN = 24, scale = (PW - LEFT - RIGHT) / SHOWN;
   return plot(PW, H, (api) => {
@@ -407,7 +408,12 @@ function wavePlot(p, changed, done) {
       const x0 = LEFT + call * scale, x1 = Math.min(PW - RIGHT, LEFT + (call + length) * scale);
       const waves = WAVES.filter(([bit]) => step.control & bit);
       const band = (H - 14) / Math.max(1, waves.length);
-      waves.forEach(([bit], k) => api.el('rect', { x: x0, y: 4 + k * band, width: Math.max(1, x1 - x0 - 1), height: band, fill: COLORS[bit], opacity: step.control & 1 ? 0.9 : 0.4 }));
+      waves.forEach(([, name], k) => {
+        const top = 4 + k * band, width = Math.max(1, x1 - x0 - 1);
+        api.el('rect', { x: x0, y: top, width, height: Math.max(1, band - 1), fill: color, opacity: step.control & 1 ? 0.9 : 0.4 });
+        const size = Math.min(14, band - 2);
+        if (width >= size + 4 && size >= 7) api.el('use', { href: '#i-' + name, x: x0 + 2, y: top + (band - 1 - size) / 2, width: size, height: size, class: 'waveIcon' });
+      });
       if (!waves.length) api.el('rect', { x: x0, y: 4, width: Math.max(1, x1 - x0 - 1), height: H - 14, class: 'silent' });
       api.el('text', { x: x0 + 3, y: H - 1, class: 'label' }, String(i + 1));
       if (!(last && p.loop === null)) api.handle(x1, (H - 10) / 2 + 2, (px) => {
@@ -423,7 +429,7 @@ function wavePlot(p, changed, done) {
 
 // p: the parsed line, changed in place; changed(): after every change. original: the tune's.
 // icon(name, title): the lab's icons, so the waveforms and filter modes look as elsewhere on the page.
-export function form(make, p, changed, original, icon, chip = null) {
+export function form(make, p, changed, original, icon, chip = null, color) {
   const box = make('div', { className: 'patchEdit' });
   const row = (label, ...nodes) => make('div', { className: 'editRow' }, make('span', { className: 'editLabel', textContent: label }), ...nodes);
   const number = (value, min, max, title, set, step = 1) => {
@@ -495,7 +501,7 @@ export function form(make, p, changed, original, icon, chip = null) {
     add.disabled = p.wave.length >= 8;
     add.addEventListener('click', () => { const last = p.wave[p.wave.length - 1]; p.wave.push({ control: last.control, calls: 1 }); changed(); draw(); });
     const loop = choice(p.loop === null ? '' : String(p.loop), [['', 'last step held'], ...p.wave.map((_, i) => [String(i), 'then back to step ' + (i + 1)])], 'After the last step', (v) => { p.loop = v === '' ? null : Number(v); });
-    box.append(row('Waveform', wavePlot(p, changed, draw)), row('', steps), row('', add, loop));
+    box.append(row('Waveform', wavePlot(p, changed, draw, color)), row('', steps), row('', add, loop));
     // Pulse.
     const q = p.pulse, pulse = [choice(q.kind, PULSES, 'Pulse width', (v) => {
       const width = q.width ?? q.start ?? q.low ?? 2048;

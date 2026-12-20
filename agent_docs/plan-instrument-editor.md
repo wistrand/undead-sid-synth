@@ -45,6 +45,9 @@ them in the front page's worklet as the plugin does.
   values within a pixel of the pointer the one nearest the last is taken: a search by
   frequency alone jumped to 0 there and seemed stuck, and a drag by the register (tried,
   user, 2026-12-20) left the handle away from the pointer.
+- The waveform steps are drawn in the instrument's color from the list, each waveform with
+  the lab's icon (user, 2026-12-20): voice colors would say a voice, and an instrument plays
+  on any.
 - The window is dragged by its head, kept inside the browser's window, and opens where it
   was left until the page is reloaded (user, 2026-12-20).
 - Each change is played by the keyboard at once and kept 0.4 s after the last one. An edit

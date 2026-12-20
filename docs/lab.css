@@ -170,6 +170,7 @@ svg.plot .shape { fill: none; stroke: var(--accent-2); stroke-width: 2; stroke-l
 svg.plot .handle { fill: var(--panel); stroke: var(--accent); stroke-width: 2.5; cursor: grab; }
 svg.plot .handle:hover, svg.plot .handle.held { fill: var(--accent); }
 svg.plot .label { fill: var(--muted); font: 10px var(--mono); }
+svg.plot .waveIcon { color: var(--bg); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 svg.plot .silent { fill: none; stroke: var(--border); stroke-dasharray: 3 3; }
 svg.envelope { flex: 1 1 300px; max-width: 440px; height: auto; background: var(--key); border-radius: 6px; touch-action: none; }
 svg.envelope .grid { stroke: var(--border); stroke-width: 1; }
