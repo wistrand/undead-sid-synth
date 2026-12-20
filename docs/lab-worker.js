@@ -40,6 +40,8 @@ function notes(m) {
   }
   if (!x.notes_finish()) throw new Error(text());
   postMessage({ type: 'notes', song: JSON.parse(text()) });
+  // The instruments as the front page's synth plays them, for the keyboard.
+  if (x.notes_instruments && x.notes_instruments()) postMessage({ type: 'instruments', instruments: JSON.parse(text()) });
 }
 
 // After the notes, in the same worker: the analyzer's song is still here.
@@ -65,6 +67,14 @@ function states(m) {
 function scope(m) {
   put(m.input);
   const at = x.scope_run(m.state, (m.input.length - m.state) / 8, m.from, m.step, m.points, m.muted);
+  const levels = at ? new Float32Array(x.memory.buffer, at, m.points * m.traces).slice() : null;
+  postMessage({ type: 'scope', levels }, levels ? [levels.buffer] : []);
+}
+
+// The same for the keyboard's chip, known by its registers and envelope levels.
+function held(m) {
+  put(m.held);
+  const at = x.scope_held(m.mos8580, m.step, m.points);
   const levels = at ? new Float32Array(x.memory.buffer, at, m.points * m.traces).slice() : null;
   postMessage({ type: 'scope', levels }, levels ? [levels.buffer] : []);
 }
@@ -101,6 +111,7 @@ onmessage = (e) => {
       x.state_begin(mos8580);
       postMessage({ type: 'sizes', size: x.state_size(), interval: x.state_interval(), point: x.point_interval() });
     } else if (m.writes) states(m);
+    else if (m.held) held(m);
     else if (m.input) scope(m);
   } catch (err) {
     postMessage({ type: 'failed', text: String(err && err.message || err) });

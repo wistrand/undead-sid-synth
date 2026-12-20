@@ -603,6 +603,7 @@ name = "sid-lab"
 version = "2026.12.3"
 dependencies = [
  "sid-core",
+ "sid-params",
  "sid-player",
 ]
 

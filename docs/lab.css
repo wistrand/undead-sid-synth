@@ -57,6 +57,7 @@
 .time, #regTime { display: inline-block; contain: strict; width: 5.2em; height: 1.5em; line-height: 1.5em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .time { font-size: 1.05rem; }
 #regTime { vertical-align: bottom; }
+#regTime.keys { width: 7.6em; color: var(--accent-2); }
 /* The whole sound, and the way to the voices' waveforms below the bar. */
 .scopeWrap { position: relative; display: flex; flex: 1 1 150px; min-width: 130px; max-width: 440px; }
 .lab #scopes { flex: 1; min-width: 0; padding: 0 6px 0 0; gap: 4px; overflow: hidden; background: var(--key); }
@@ -107,6 +108,9 @@
 .browse .rows .folder span { font-weight: 600; }
 .browse .rows .icon { color: var(--muted); }
 .browse .rows .icon + span { margin-right: auto; }
+.browse .rows .kept .icon, .browse .kept-view .icon { color: var(--accent-2); }
+.browse .rows .kept .muted { color: var(--accent-2); }
+.browse .kept-view { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; }
 
 .empty { border: 2px dashed var(--border); border-radius: 10px; padding: 48px 24px; text-align: center; }
 .empty p { max-width: 60ch; margin: 0 auto 12px; }
@@ -118,6 +122,35 @@
 .card.instruments { grid-area: instruments; } .card.timeline { grid-area: timeline; position: relative; }
 .bench .side { grid-area: note; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: var(--tall, 1000px); align-items: stretch; }   /* stretch: the front page's .side centers */
 .card.match { flex: none; }
+.card.keys { flex: none; }
+.card.keys.off .piano { opacity: 0.6; }
+.card.keys.typing { border-color: var(--accent); }
+/* What it plays, in the title's line: one line, cut short, so the card keeps its height. */
+.card.keys h2 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.card.keys h2 .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--sans, inherit); font-size: 0.8rem; font-weight: normal; color: var(--muted); }
+.piano { position: relative; height: 68px; margin: 8px 0 0; touch-action: none; -webkit-user-select: none; user-select: none; }
+.lab .piano button { position: absolute; top: 0; min-height: 0; padding: 0; border-radius: 0 0 4px 4px; }
+/* Ivory and ebony in either theme. */
+.lab .piano .white { height: 100%; background: #f2f0ea; border: 1px solid #8a8a8a; }
+.lab .piano .black { z-index: 1; height: 58%; background: #1d1d22; border: 1px solid #000; }
+.lab .piano .white:hover { background: #fff; }
+.lab .piano .black:hover { background: #33333a; }
+.lab .piano button.down { background: var(--accent-2); border-color: var(--accent); }
+.piano span { position: absolute; bottom: 3px; left: 0; right: 0; font-size: 0.6rem; color: #555; text-align: center; pointer-events: none; }
+/* Cards that fold (lab.js): the title stays. */
+.side .card > h2 { cursor: pointer; -webkit-user-select: none; user-select: none; }
+.lab .card h2 button.fold { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0 6px 0 -4px; padding: 0; vertical-align: -4px; background: none; border-color: transparent; box-shadow: none; color: var(--muted); }
+.lab .card h2 button.fold:hover { color: var(--accent-2); }
+.lab .card.keys h2 button.fold { margin-right: -4px; align-self: center; }
+.lab .card.filtercard h2 button.fold { margin-right: 6px; }
+/* Over any display a card's own parts set by their id (#match is a grid). Not on a phone,
+   where one card shows at a time. */
+@media (min-width: 641px) {
+  .card.folded > :not(h2) { display: none !important; }
+  .card.folded > h2 { margin-bottom: 0; }
+}
+.card .fold .icon { transition: transform 0.15s; }
+.card.folded .fold .icon { transform: rotate(-90deg); }
 .card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; }
 #findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 #findings > p { margin: 0; }
@@ -214,7 +247,7 @@
 #registers h3 .mute { margin-left: auto; }
 .card.filtercard { flex: none; }
 .card.filtercard h2 { display: flex; align-items: center; min-height: 30px; }
-.lab .card.filtercard h2 button { margin-left: auto; min-height: 28px; padding: 2px 8px; font-family: var(--sans, inherit); font-size: 0.75rem; font-weight: normal; }
+.lab .card.filtercard h2 button:not(.fold) { margin-left: auto; min-height: 28px; padding: 2px 8px; font-family: var(--sans, inherit); font-size: 0.75rem; font-weight: normal; }
 canvas.curve { display: block; width: 100%; height: 120px; background: var(--key); border-radius: 4px; cursor: crosshair; touch-action: none; }
 #registers .graph { position: relative; margin: 2px 0; }
 #registers .graph.lit canvas { background: var(--panel-2); }
@@ -309,6 +342,8 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
   .lab .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent); position: relative; }
   .bench .side { display: contents; }
   .bench > .card:not(.timeline), .bench .side > .card { grid-area: panel; max-height: none; }
-  .bench:not([data-tab="instruments"]) .card.instruments, .bench:not([data-tab="filter"]) .card.filtercard, .bench:not([data-tab="note"]) .card.note,
+  .bench:not([data-tab="instruments"]) .card.instruments, .bench:not([data-tab="filter"]) .card.filtercard, .bench:not([data-tab="note"]) .card.note, .bench:not([data-tab="keys"]) .card.keys,
   .bench:not([data-tab="registers"]) .card.registers, .bench:not([data-tab="match"]) .card.match, .bench:not([data-tab="findings"]) .card.findings { display: none; }
-}
+  /* One card at a time: none folds. */
+  .lab .card h2 button.fold { display: none; }
+  .side .card > h2 { cursor: auto; }}

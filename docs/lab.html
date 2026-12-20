@@ -10,8 +10,8 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="style.css?v=2026.12.3zzg">
-<link rel="stylesheet" href="lab.css?v=2026.12.3zzg">
+<link rel="stylesheet" href="style.css?v=2026.12.3zzza">
+<link rel="stylesheet" href="lab.css?v=2026.12.3zzza">
 </head>
 <body class="lab">
 
@@ -40,6 +40,7 @@
   <symbol id="i-tune" viewBox="0 0 24 24"><path d="M9 18V5.5L19 3.5V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
   <symbol id="i-instrument" viewBox="0 0 24 24"><path d="M6 4v6"/><path d="M6 14v6"/><path d="M12 4v2"/><path d="M12 10v10"/><path d="M18 4v9"/><path d="M18 17v3"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="18" cy="15" r="2"/></symbol>
   <symbol id="i-voice" viewBox="0 0 24 24"><path d="M3 6h10"/><path d="M8 12h13"/><path d="M5 18h9"/></symbol>
+  <symbol id="i-kept" viewBox="0 0 24 24"><path d="M7 3.5h10V20.5l-5-4-5 4z" fill="currentColor"/></symbol>
   <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 5v14"/><path d="M8.5 5v14"/><path d="M13 5v14"/><path d="M16.5 5.5L20.5 19"/></symbol>
   <symbol id="i-noise" viewBox="0 0 24 24"><path d="M2 12l2-5 2 9 2-12 2 15 2-9 2 5 2-10 2 13 2-8 2 2"/></symbol>
   <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 17V7h6v10h6V7h6v10"/></symbol>
@@ -189,7 +190,7 @@
     </section>
 
     <div class="tabs phone" id="tabs" role="tablist" aria-label="What is shown below the timeline">
-      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="findings" aria-selected="false">Findings</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
+      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="keys" aria-selected="false">Keys</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="findings" aria-selected="false">Findings</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
     </div>
 
     <div class="side">
@@ -197,6 +198,17 @@
       <h2>Filter and volume <button type="button" id="filterFree" hidden title="Let the tune set the whole filter again: cutoff, resonance, which voices go through and its outputs"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>Back to the tune</button></h2>
       <div id="filterCurve"></div>
       <div id="filterRows" class="regs"></div>
+    </section>
+
+    <section class="card keys off" id="keysCard" aria-label="Keyboard">
+      <h2 title="Plays the chosen instrument as the plugin and an export play it, on a chip of its own beside the tune; with none chosen, the first one. The filter's held values apply to it. While it sounds, the registers, the filter, the waveforms and the spectrum show it in place of the tune.">Keyboard <span class="what" id="keysWhat" aria-live="polite"></span></h2>
+      <div class="bar small">
+        <button type="button" id="keysOn" aria-pressed="false" title="While on, the two rows from Z and from Q play notes, minus and equals move an octave, Escape turns it off">Computer keys</button>
+        <button type="button" id="keysDown" class="only" aria-label="Octave down" title="Octave down. Key: minus, while computer keys are on"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <span class="mono" id="keysBase">C3</span>
+        <button type="button" id="keysUp" class="only" aria-label="Octave up" title="Octave up. Key: equals, while computer keys are on"><svg class="icon" aria-hidden="true"><use href="#i-on"/></svg></button>
+      </div>
+      <div class="piano" id="piano" role="group" aria-label="Keys"></div>
     </section>
 
     <section class="card note" aria-label="Selected note">
@@ -232,6 +244,6 @@
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3zzg" type="module"></script>
+<script src="lab.js?v=2026.12.3zzza" type="module"></script>
 </body>
 </html>

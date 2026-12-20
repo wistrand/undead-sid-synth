@@ -13,7 +13,9 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
-# Only sibling crates, path dependencies like those of the other crates here.
+# Only sibling crates and this repository's own, path dependencies like those of the other
+# crates here. sid-params for the keyboard: an instrument as the panel's synth plays it.
 [dependencies]
 sid-core = { path = "../../../undead-sid/crates/sid-core" }
 sid-player = { path = "../../../undead-sid/crates/sid-player" }
+sid-params = { path = "../sid-params", features = ["tune"] }

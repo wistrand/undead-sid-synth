@@ -5,11 +5,15 @@ const { panel, spoken } = await import('./lab-browse.js' + new URL(import.meta.u
 
 const DB = 'undead-sid.folder';
 const LENGTHS = /(^|\/)songlengths\.md5$/i;
+const KEEP = 2000, TUNE = 'tune', allTunes = () => IDBKeyRange.bound([TUNE], [TUNE, []]);
 const wanted = (name) => /\.sid$/i.test(name) || LENGTHS.test(name);
 
 // What is kept in this browser: the list of the folder read last ('list': its name, how it
-// was come by and a line per tune) and, where the browser has such a thing, a way back to the
-// folder itself ('folder'). Never the tunes.
+// was come by and a line per tune), where the browser has such a thing a way back to the
+// folder itself ('folder'), and the tunes opened from any list (under 'tune' and their MD5,
+// their bytes; 'opened', by MD5, when each was last opened, its path and its lengths), so that
+// those open after a reload without the folder, and are found in another list. At most KEEP
+// tunes: the ones opened longest ago go first.
 function kept(run) {
   return new Promise((resolve) => {
     try {
@@ -23,6 +27,96 @@ function kept(run) {
       };
     } catch (err) { resolve(null); }
   });
+}
+
+// MD5, as the collection's Songlengths.md5 gives it for each tune: kept tunes go by it, so that
+// one is found again in another folder or under another path.
+const SHIFTS = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+const SINES = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) >>> 0);
+export function md5(bytes) {
+  const n = (((bytes.length + 8) >> 6) + 1) * 16, w = new Uint32Array(n);
+  for (let i = 0; i < bytes.length; i++) w[i >> 2] |= bytes[i] << (i % 4 * 8);
+  w[bytes.length >> 2] |= 0x80 << (bytes.length % 4 * 8);
+  w[n - 2] = (bytes.length * 8) >>> 0;
+  w[n - 1] = Math.floor(bytes.length / 0x20000000);
+  const h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+  for (let o = 0; o < n; o += 16) {
+    let [a, b, c, d] = h;
+    for (let i = 0; i < 64; i++) {
+      let f, g;
+      if (i < 16) { f = (b & c) | (~b & d); g = i; }
+      else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) % 16; }
+      else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) % 16; }
+      else { f = c ^ (b | ~d); g = (7 * i) % 16; }
+      const s = SHIFTS[(i >> 4) * 4 + (i % 4)], t = (a + f + SINES[i] + w[o + g]) | 0;
+      a = d; d = c; c = b; b = (b + ((t << s) | (t >>> (32 - s)))) | 0;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+  }
+  return h.map((x) => [0, 8, 16, 24].map((s) => ((x >>> s) & 255).toString(16).padStart(2, '0')).join('')).join('');
+}
+
+// A tune opened, kept for later.
+function keep(hash, data, about) {
+  return kept((store) => {
+    store.put({ data }, [TUNE, hash]);
+    const read = store.get('opened');
+    read.onsuccess = () => {
+      const opened = read.result || {};
+      opened[hash] = about;
+      const hashes = Object.keys(opened).sort((a, b) => opened[a].at - opened[b].at);
+      for (const old of hashes.slice(0, Math.max(0, hashes.length - KEEP))) { delete opened[old]; store.delete([TUNE, old]); }
+      store.put(opened, 'opened');
+    };
+    return read;
+  });
+}
+// Records of another form, as an earlier version of this page wrote them (a time by path), are
+// dropped with their bytes.
+async function keptOpened() {
+  const opened = (await kept((store) => store.get('opened'))) || {};
+  const bad = Object.keys(opened).filter((key) => !/^[0-9a-f]{32}$/.test(key) || typeof opened[key]?.path !== 'string' || typeof opened[key].at !== 'number');
+  if (!bad.length) return opened;
+  for (const key of bad) delete opened[key];
+  await kept((store) => { for (const key of bad) store.delete([TUNE, key]); return store.put(opened, 'opened'); });
+  return opened;
+}
+async function keptTune(hash) {
+  const found = await kept((store) => store.get([TUNE, hash]));
+  if (!found) throw new Error('it is no longer kept in this browser');
+  return new Blob([found.data]);
+}
+const forgetTunes = () => kept((store) => { store.delete('opened'); return store.delete(allTunes()); });
+
+// A tune's title, author and release ('1987 Ocean') from its file's head, or null for a file
+// that is no tune. The panel searches them; they are read in the background once a list is
+// taken and kept, by the tune's MD5 where the list gives it, else by its path, as 'index'
+// ({ name: the list's, about: { key: [title, author, released] } }).
+const HEAD = 0x76, latin = new TextDecoder('latin1');
+function details(bytes) {
+  if (bytes.length < HEAD) return null;
+  const magic = latin.decode(bytes.subarray(0, 4));
+  if (magic !== 'PSID' && magic !== 'RSID') return null;
+  const field = (at) => latin.decode(bytes.subarray(at, at + 32)).replace(/\0[\s\S]*$/, '').trim();
+  return [field(0x16), field(0x36), field(0x56)];
+}
+const indexKey = (tune) => tune.md5 || tune.path;
+
+// Marks the tunes of a list that are kept: by their MD5 where the collection gives it, else by
+// their path. Gives the kept tunes not in the list, which open from what is kept alone.
+async function marks(tunes) {
+  const opened = await keptOpened(), byPath = new Map(), found = new Set();
+  for (const [hash, { path }] of Object.entries(opened)) byPath.set(path, hash);
+  for (const tune of tunes) {
+    const hash = tune.md5 ? (opened[tune.md5] ? tune.md5 : undefined) : byPath.get(tune.path);
+    // A file opened on its own is matched by its MD5 alone.
+    if (hash && !tune.md5 && opened[hash].loose) continue;
+    tune.hash = hash;
+    tune.kept = hash ? opened[hash].at : 0;
+    if (hash) found.add(hash);
+  }
+  return Object.entries(opened).filter(([hash]) => !found.has(hash))
+    .map(([hash, { at, path, lengths, about }]) => ({ path, lengths, about, kept: at, hash, get: () => keptTune(hash) }));
 }
 
 // Each way to a folder gives entries: { path, get() } with get resolving to a Blob.
@@ -98,14 +192,20 @@ async function withLengths(entries) {
     let path = '';
     for (const line of (await (await list.get()).text()).split(/\r?\n/)) {
       if (line.startsWith('; /')) path = line.slice(2);
-      else if (path && /^[0-9a-f]{32}=/i.test(line)) { lengths.set(root + path, line.slice(33).trim().split(/\s+/)); path = ''; }
+      else if (path && /^[0-9a-f]{32}=/i.test(line)) { lengths.set(root + path, line); path = ''; }
     }
-    for (const tune of tunes) tune.lengths = lengths.get(tune.path);
+    for (const tune of tunes) {
+      const line = lengths.get(tune.path);
+      if (line) { tune.md5 = line.slice(0, 32).toLowerCase(); tune.lengths = line.slice(33).trim().split(/\s+/); }
+    }
   } catch (err) { /* without lengths, then */ }
   return tunes;
 }
 
-export function start({ make, icon, after, bar, open }) {
+// A tune opened on its own, not from a list, is kept under this folder.
+const LOOSE = '/Opened files/';
+
+export function start({ make, icon, after, bar, open, pickFile }) {
   let stored;            // the list kept from last time, null for none, undefined until it is looked for
   let showing = false;   // whether that list is what the panel shows, with no way to its files yet
   let source = null;     // a folder dropped again for it
@@ -116,32 +216,91 @@ export function start({ make, icon, after, bar, open }) {
   picker.setAttribute('aria-hidden', 'true');
   const zipPicker = make('input', { type: 'file', className: 'sr-only', tabIndex: -1, accept: '.zip,application/zip' });
   zipPicker.setAttribute('aria-hidden', 'true');
-  const other = make('button', { type: 'button', textContent: 'Another folder', hidden: true, title: 'Choose another folder or .zip' });
+  const other = make('button', { type: 'button', textContent: 'Folder or .zip', hidden: true, title: 'Choose another folder or .zip, or forget what is kept' });
+  const oneFile = make('button', { type: 'button', textContent: 'Open a .sid file', title: 'Open a .sid file on its own. It is kept under "Kept".' });
+  // The panel goes away, as it does when a tune of the list is picked.
+  oneFile.addEventListener('click', () => { api.show(false); pickFile(); });
 
   const api = panel({
-    make, icon, after, bar, open, id: 'folder', label: 'Tunes on this computer', text: 'Folder', symbol: 'library',
-    hint: 'Browse a folder of .sid files on this computer, such as an unpacked High Voltage SID Collection, or a .zip of tunes. You can also drop a folder or a .zip on the page.',
+    make, icon, after, bar, open, id: 'folder', label: 'Tunes on this computer', text: 'Open', symbol: 'open',
+    hint: 'Open a .sid file, a folder of them such as an unpacked High Voltage SID Collection, a .zip of tunes, or a tune kept in this browser. You can also drop a file, a folder or a .zip on the page.',
     searchLabel: 'Search the folder',
-    about: ['The files are read on this computer by your browser and nothing is uploaded. The list of their names is kept in this browser, so that a reload does not lose it; "Another folder" has a way to forget it. The High Voltage SID Collection can be downloaded from ',
+    about: ['The files are read on this computer by your browser and nothing is uploaded. The list of their names and the tunes you open are kept in this browser, so that a reload does not lose them, and the kept tunes stay under "Kept" when you choose another folder. The titles, authors and years in the tunes are read in the background and kept too, so that the search finds them; "Folder or .zip" has a way to forget them. A .sid file opened on its own is kept too, under "Kept". The High Voltage SID Collection can be downloaded from ',
       make('a', { href: 'https://www.hvsc.c64.org/downloads', textContent: 'its own site', target: '_blank', rel: 'noopener' }), ' as a .7z file: unpack it and choose the folder.'],
     // Not over a folder that is being read. The list from last time, if there is one.
     async load() {
       if (taking) return;
       if (stored === undefined) stored = await kept((store) => store.get('list'));
       if (taking) return;
-      if (stored) restore(); else await choose();
+      if (stored) await restore(); else if (!await keptAlone()) await choose();
     },
     reading: () => '',
-    read: async (tune) => new Uint8Array(await (await tune.get()).arrayBuffer()),
+    async read(tune) {
+      const bytes = new Uint8Array(await (await tune.get()).arrayBuffer());
+      const about = details(bytes);
+      if (about) {
+        api.details([[tune.path, about]]);
+        if (index && index.name === stored?.name && !index.about[indexKey(tune)]) { index.about[indexKey(tune)] = about; saveIndex(); }
+      }
+      tune.kept = Date.now();
+      tune.hash = md5(bytes);
+      keep(tune.hash, bytes, { at: tune.kept, path: tune.path, lengths: tune.lengths.length ? tune.lengths : undefined, about: about || undefined });
+      return bytes;
+    },
     failed: (tune, err) => spoken(tune.name) + ' could not be read: ' + err.message + '.',
   });
-  api.head.append(other, picker, zipPicker);
+  api.head.append(oneFile, other, picker, zipPicker);
+
+  // The details of a list's tunes: those kept are given at once, the others read, a few files
+  // at a time, when the list's files can be read without asking. 'reachable' says so.
+  let index = null, scanning = 0;
+  const saveIndex = () => kept((store) => store.put(index, 'index'));
+  async function scan(tunes, away, name, reachable) {
+    const mine = ++scanning;
+    if (!index || index.name !== name) {
+      const was = await kept((store) => store.get('index'));
+      if (mine !== scanning) return;
+      index = was && was.name === name ? was : { name, about: {} };
+    }
+    const mineIndex = index, about = mineIndex.about;
+    const known = [];
+    for (const tune of tunes) if (about[indexKey(tune)]) known.push([tune.path, about[indexKey(tune)]]);
+    for (const tune of away) if (tune.about) known.push([tune.path, tune.about]);
+    api.details(known);
+    const left = reachable ? tunes.filter((tune) => !about[indexKey(tune)]) : [];
+    if (!left.length) return;
+    let next = 0, done = 0, found = [], shown = 0, saved = performance.now();
+    const say = () => api.progress('Reading the titles, authors and years: ' + done.toLocaleString('en') + ' of ' + left.length.toLocaleString('en') + '.');
+    say();
+    const one = async () => {
+      while (next < left.length && mine === scanning) {
+        const tune = left[next++];
+        try {
+          const head = details(new Uint8Array(await (await tune.get()).slice(0, HEAD).arrayBuffer()));
+          about[indexKey(tune)] = head || ['', '', ''];
+          if (head) found.push([tune.path, head]);
+        } catch (err) { /* not read now: tried again next time */ }
+        done++;
+        if (performance.now() - shown > 300) {
+          shown = performance.now();
+          api.details(found); found = [];
+          say();
+        }
+        if (performance.now() - saved > 10000) { saved = performance.now(); kept((store) => store.put(mineIndex, 'index')); }
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, one));
+    api.details(found, true);
+    kept((store) => store.put(mineIndex, 'index'));
+    if (mine === scanning) api.progress('');
+  }
 
   // Lists what a way to a folder finds, and shows it.
   const AGAIN = ' on the page once more: a browser does not let a page read a folder again after a reload';
   // A tune of the list kept from last time, by its path.
-  async function later(path) {
+  async function later(path, hash) {
     const { name, kind } = stored;
+    if (hash) return keptTune(hash);
     if (kind === 'picked') {
       const root = await kept((store) => store.get('folder'));
       if (!root) throw new Error('the way to ' + name + ' was not kept');
@@ -161,12 +320,34 @@ export function start({ make, icon, after, bar, open }) {
     }
     throw new Error(kind === 'zip' ? 'choose ' + name + ' again first' : 'drop the folder ' + name + AGAIN);
   }
-  function restore() {
+  // With no list, the kept tunes alone, if there are any: true when they are shown.
+  async function keptAlone() {
+    const away = await marks([]);
+    if (!away.length) return false;
+    other.hidden = false;
+    api.list([], 'Kept tunes', true, away);
+    scan([], away, '', false);
+    return true;
+  }
+
+  async function restore() {
     const { name, kind, text } = stored;
     showing = kind !== 'picked' && !source;
+    const tunes = text.split('\n').map((line) => {
+      const [path, lengths, hash] = line.split('\t');
+      return { path, lengths: lengths ? lengths.split(' ') : undefined, md5: hash || undefined, get() { return later(path, this.hash); } };
+    });
+    const away = await marks(tunes);
     other.hidden = false;
-    api.list(text.split('\n').map((line) => { const [path, lengths] = line.split('\t'); return { path, lengths: lengths ? lengths.split(' ') : undefined, get: () => later(path) }; }), name);
-    if (showing) api.say('This is the list kept from last time. To open a tune, ' + (kind === 'zip' ? 'choose ' + name + ' again with "Another folder".' : 'drop the folder ' + name + AGAIN + '.'));
+    api.list(tunes, name, showing, away);
+    // A picked folder is read again without asking only if the browser still allows it.
+    let reachable = Boolean(source);
+    if (kind === 'picked') {
+      const root = await kept((store) => store.get('folder'));
+      try { reachable = Boolean(root) && await root.queryPermission({ mode: 'read' }) === 'granted'; } catch (err) { reachable = false; }
+    }
+    scan(tunes, away, name, reachable);
+    if (showing) api.say('This is the list kept from last time. The tunes marked "kept", all of them under "Kept", open as they are; to open the others, ' + (kind === 'zip' ? 'choose ' + name + ' again with "Folder or .zip".' : 'drop the folder ' + name + AGAIN + '.'));
   }
 
   async function take(name, kind, find) {
@@ -188,9 +369,11 @@ export function start({ make, icon, after, bar, open }) {
       if (!tunes.length) throw new Error('there is no .sid file in it');
       taking = false; showing = false; source = null;
       other.hidden = false;
+      const away = await marks(tunes);
       api.say('');
-      api.list(tunes, name);
-      stored = { name, kind, text: tunes.map((tune) => tune.path + (tune.lengths ? '\t' + tune.lengths.join(' ') : '')).join('\n') };
+      api.list(tunes, name, false, away);
+      scan(tunes, away, name, true);
+      stored = { name, kind, text: tunes.map((tune) => tune.path + (tune.lengths || tune.md5 ? '\t' + (tune.lengths || []).join(' ') : '') + (tune.md5 ? '\t' + tune.md5 : '')).join('\n') };
       kept((store) => store.put(stored, 'list'));
     } catch (err) {
       if (mine !== busy) return;
@@ -231,10 +414,25 @@ export function start({ make, icon, after, bar, open }) {
     const picks = Boolean(window.showDirectoryPicker);
     const nodes = [choice('open', picks ? 'Choose a folder' : 'Choose a folder (slower)', pickFolder), choice('library', 'Choose a .zip file', () => zipPicker.click())];
     if (stored) nodes.unshift(choice('open', 'Open ' + stored.name + ' again', () => { fresh = false; restore(); }), choice('remove', 'Forget ' + stored.name, async () => {
-      await kept((store) => { store.delete('list'); return store.delete('folder'); });
+      scanning++; index = null;
+      api.progress('');
+      await kept((store) => { store.delete('list'); store.delete('index'); return store.delete('folder'); });
       stored = null; source = null;
       choose();
     }));
+    const count = Object.keys(await keptOpened()).length;
+    if (count && !stored) nodes.unshift(choice('kept', 'The ' + (count === 1 ? 'kept tune' : count.toLocaleString('en') + ' kept tunes'), () => keptAlone()));
+    if (count) nodes.push(choice('remove', 'Forget the ' + (count === 1 ? 'kept tune' : count.toLocaleString('en') + ' kept tunes'), async () => {
+      await forgetTunes();
+      // The list shown loses its marks, and the kept tunes it lacks.
+      if (stored) await restore();
+      choose();
+    }));
+    // The kept tunes can be searched from here too: with no list, they are one.
+    if (!stored) {
+      const away = await marks([]);
+      if (away.length) { api.list([], 'Kept tunes', false, away); scan([], away, '', false); } else api.reset();
+    }
     showing = false;
     other.hidden = true;
     api.choices(...nodes);
@@ -248,6 +446,15 @@ export function start({ make, icon, after, bar, open }) {
 
   // For what is dropped on the page or opened as a file: true when it was one for here.
   return {
+    // A tune opened on its own: kept, and shown with the kept ones.
+    opened(bytes, name) {
+      const about = details(bytes);
+      if (!about) return;
+      const hash = md5(bytes), at = Date.now(), path = LOOSE + name;
+      // With no list, the kept tunes are the list.
+      keep(hash, bytes, { at, path, loose: true, about }).then(() => { if (!stored && !taking) keptAlone(); });
+      api.kept({ path, kept: at, hash, about, get: () => keptTune(hash) });
+    },
     dropped(transfer) {
       const entry = transfer.items?.[0]?.webkitGetAsEntry?.();
       if (entry?.isDirectory) {
@@ -257,7 +464,7 @@ export function start({ make, icon, after, bar, open }) {
           if (stored === undefined) stored = await kept((store) => store.get('list'));
           if (!fresh && !taking && stored && stored.kind === 'dropped' && entry.name === stored.name) {
             source = entry;
-            restore();
+            await restore();
             api.show(true);
             api.say(entry.name + ' can be read again: pick a tune.');
           } else takeDropped(entry);

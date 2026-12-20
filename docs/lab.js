@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzg';
+const VERSION = '2026.12.3zzza';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -13,6 +13,9 @@ const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
 $('build').textContent = VERSION;
 const el = Object.fromEntries(['boxTool', 'groupBar', 'groupText', 'groupDown12', 'groupDown', 'groupUp', 'groupUp12', 'groupOff', 'machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+// The keyboard (lab-keys.js), what the analyzer gave for it until it is there, and its chip
+// while it sounds: { registers, envelopes }.
+let keyboard = null, instrumentsMade = null, live = null;
 const make = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -80,6 +83,9 @@ let mos8580 = 0;
 let progress = {};
 
 function clearRecording() {
+  keyboard?.instruments(null);
+  instrumentsMade = null;
+  live = null;
   for (const worker of workers) worker.terminate();
   workers = [];
   about = null; score = null; noise = []; found = null;
@@ -438,7 +444,7 @@ function askReplay() {
   // The comparison takes the whole recording in one piece, 8 bytes a write (INPUT_MAX in
   // crates/sid-lab/src/lib.rs). A tune past that plays samples, and has no notes to compare.
   if (takes[0].writeCount > REPLAY_WRITES) {
-    progress.noReplay = 'the recording has ' + (takes[0].writeCount / 1e6).toFixed(1) + ' million register writes, too many to compare';
+    progress.tooLong = true;   // said in the card alone: the status line is long enough for such a tune
     showMatch();
     return tell();
   }
@@ -459,7 +465,7 @@ function onReplay(m) {
 
 function showMatch() {
   el.matchNote.hidden = Boolean(match);
-  el.matchNote.textContent = progress.noNotes || progress.noReplay ? 'There is nothing to compare.' : 'Compared when the notes are found.';
+  el.matchNote.textContent = progress.tooLong ? 'Too many register writes to compare.' : progress.noNotes || progress.noReplay ? 'There is nothing to compare.' : 'Compared when the notes are found.';
   if (!match) return el.match.replaceChildren();
   const share = (value) => value === null ? null : (value * 100).toFixed(value > 0.9995 || value < 0.1 ? 0 : 1) + ' %';
   const off = (value) => 'off ' + (value * 100).toFixed(1) + ' %';
@@ -483,6 +489,7 @@ function onNotes(m, it) {
   if (m.type === 'failed' && score) { progress.noReplay = m.text; showMatch(); return tell(); }
   if (m.type === 'progress') progress.notes = m.progress;
   else if (m.type === 'failed') { progress.notes = 1; progress.noNotes = m.text; showMatch(); }
+  else if (m.type === 'instruments') { instrumentsMade = m.instruments; keyboard?.instruments(m.instruments); keysChoose(); return; }
   else if (m.type === 'notes') {
     score = m.song;
     score.unnamed = score.notes.filter((note) => note[ROOT] < 0).length;
@@ -662,6 +669,7 @@ let shifts = [0, 1, 1, 1];    // what that comes to: [cycle, ratio of voice 1, 2
 const changed = () => holds.size > 0 || pitch !== 0 || shifts.length > 4;
 const byAt = (cycle) => { const i = Math.max(0, after(shifts.length / 4, (k) => shifts[k * 4], cycle) - 1) * 4; return [shifts[i + 1], shifts[i + 2], shifts[i + 3]]; };
 function shiftsChanged() {
+  keysChoose();
   shifts = [0, 1, 1, 1];
   if (score && transposes.size) {
     const by = [1, 1, 1];
@@ -738,6 +746,8 @@ function showEdits() {
 }
 function editsChanged() {
   edit = editOf();
+  keyboard?.edit(edit);
+  keysChoose();
   if (node) node.port.postMessage({ type: 'edit', edit });
   for (const it of rows) it.last = -1;
   showEdits();
@@ -834,6 +844,7 @@ function setLoop(range) {
 
 function setChip(chip) {
   mos8580 = chip;
+  keyboard?.model();
   if (node) node.port.postMessage({ type: 'model', mos8580 });
   updateButtons();
   overviewDirty = dirty = true;
@@ -854,9 +865,8 @@ function tell() {
   else if (progress.noNotes) parts.push('No notes were found: ' + progress.noNotes);
   else if (score) {
     const unnamed = score.unnamed;
-    parts.push(plural(score.notes.length, 'note') + ' by ' + plural(score.patches.length, 'instrument') + (unnamed ? ', ' + unnamed + ' without a MIDI note' : ''));
+    parts.push(plural(score.notes.length, 'note') + ' by ' + plural(score.patches.length, 'instrument') + (unnamed ? ', ' + unnamed + ' without a MIDI note' : '') + (found?.facts.voiceSamples ? ', read from sampled sound' : ''));
   }
-  if (found?.facts.voiceSamples && score) parts.push('The tune writes the voices at the rate of sampled sound, so these are a reading of that stream and not notes that were written');
   if (progress.stopped) parts.push('The recording ends at ' + clock(end) + ': ' + progress.stopped);
   if (progress.states) parts.push('Exact jumps are not available: ' + progress.states);
   if (progress.noReplay) parts.push('The extracted notes cannot be played: ' + progress.noReplay);
@@ -1101,7 +1111,15 @@ function writesTable(note) {
   return [make('h3', { textContent: 'Writes to voice ' + (note[VOICE] + 1) }), make('div', { className: 'scroll', tabIndex: 0 }, table), ...(more ? [make('p', { className: 'muted fine', textContent: 'And ' + plural(more, 'more write') + '.' })] : [])];
 }
 
+// The instrument the keyboard plays: the one chosen in the list, else the selected note's.
+function keysChoose() {
+  if (!keyboard || !score) return;
+  const index = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
+  keyboard.choose(index, index >= 0 ? score.patches[index].name : '', index >= 0 ? pitch + (transposes.get(index) || 0) : 0);
+}
+
 function showNote() {
+  keysChoose();
   el.note.replaceChildren();
   if (!score || (selected < 0 && instrument < 0)) {
     el.note.append(make('p', { className: 'muted', textContent: score ? 'Click a note on the timeline, or an instrument in the list. Double-click a note to move to its start.' : 'Notes can be selected once they are found.' }));
@@ -1379,10 +1397,12 @@ buildRegisters();
   curve.addEventListener('pointermove', (event) => { if (curve.hasPointerCapture(event.pointerId)) drag(event); });
 }
 
-function drawRegisters(cycle) {
-  const { registers: told, lit } = registersAt(cycle);
-  const registers = heardRegisters(told, cycle);
-  el.regTime.textContent = clock(cycle);
+// With 'keys', the keyboard's chip while it sounds, in place of the tune's.
+function drawRegisters(cycle, keys) {
+  const { registers: told, lit } = keys ? { registers: keys.registers, lit: new Uint8Array(25) } : registersAt(cycle);
+  const registers = keys ? told : heardRegisters(told, cycle);
+  el.regTime.textContent = keys ? 'the keyboard' : clock(cycle);
+  el.regTime.classList.toggle('keys', Boolean(keys));
   for (const it of rows) {
     const [low, high] = it.registers;
     const value = high === undefined ? registers[low] : registers[low] | registers[high] << 8;
@@ -1395,7 +1415,7 @@ function drawRegisters(cycle) {
     it.node.classList.toggle('changed', registers[low] !== told[low] || (high !== undefined && registers[high] !== told[high]));
   }
   envelopeBars.forEach((bar, voice) => {
-    const lit = Math.ceil(Math.max(0, envelopeAt(voice, cycle)) / 255 * LEDS), silent = Boolean((mutedAt(cycle) || 0) >> voice & 1);
+    const lit = Math.ceil(Math.max(0, keys ? keys.envelopes[voice] : envelopeAt(voice, cycle)) / 255 * LEDS), silent = !keys && Boolean((mutedAt(cycle) || 0) >> voice & 1);
     if (silent !== bar.silent) { bar.silent = silent; bar.classList.toggle('silent', silent); }
     if (lit === bar.lit) return;
     for (let i = Math.min(lit, bar.lit); i < Math.max(lit, bar.lit); i++) bar.children[i].classList.toggle('on', i < lit);
@@ -1480,7 +1500,7 @@ function askScope(job, silent) {
     job.module = module;
   }
   scopeAsked = { opening, silent };
-  scopeWorker.postMessage(job, [job.input.buffer]);
+  scopeWorker.postMessage(job, [(job.input || job.held).buffer]);
 }
 
 // What is scrolled out of the window is not drawn, and the chip not run for it.
@@ -1512,26 +1532,28 @@ let spectrumDrawn = 0, bins = null, spectrumFlat = false;
 const peaks = new Float32Array(SPECTRUM_BARS);
 function drawSpectrum() {
   const canvas = $('spectrum');
-  if ($('scopeCard').hidden || (!playing && spectrumFlat)) return;
-  if (playing && performance.now() - spectrumDrawn < 30) return;
+  // The keyboard's sound while it sounds, else the tune's.
+  const keys = live ? keyboard?.sound() : null, on = playing || Boolean(keys), measure = keys ? keys.spectrum : spectrum;
+  if ($('scopeCard').hidden || (!on && spectrumFlat)) return;
+  if (on && performance.now() - spectrumDrawn < 30) return;
   spectrumDrawn = performance.now();
   const [g, w, h] = surface(canvas);
-  spectrumFlat = !playing;
-  if (!playing || !spectrum) { peaks.fill(0); return; }
-  bins ??= new Uint8Array(spectrum.frequencyBinCount);
-  spectrum.getByteFrequencyData(bins);
-  const perBin = context.sampleRate / spectrum.fftSize, ratio = Math.log(SPECTRUM_HIGH / SPECTRUM_LOW);
+  spectrumFlat = !on;
+  if (!on || !measure) { peaks.fill(0); return; }
+  bins ??= new Uint8Array(measure.frequencyBinCount);
+  measure.getByteFrequencyData(bins);
+  const perBin = (keys ? keys.rate : context.sampleRate) / measure.fftSize, ratio = Math.log(SPECTRUM_HIGH / SPECTRUM_LOW);
   const binAt = (share) => SPECTRUM_LOW * Math.exp(ratio * share) / perBin;
   const top = 14, room = h - top, wide = w / SPECTRUM_BARS;
   // Whose sound a bar is: each voice's share of it, from where its pitch and overtones lie
   // and how strong they are for its waveform and envelope, spread a little to the bars beside
   // them as the measured spectrum is. Known from the registers, since the sound is one mix.
   const shares = new Float32Array(SPECTRUM_BARS * 3);
-  const now = position(), registers = heardRegisters(registersAt(now).registers, now), silent = mutedAt(now) || 0;
+  const now = position(), registers = keys ? live.registers : heardRegisters(registersAt(now).registers, now), silent = keys ? 0 : mutedAt(now) || 0;
   const place = (hz) => Math.log(hz / SPECTRUM_LOW) / ratio * SPECTRUM_BARS;
   const pitches = [];
   for (let v = 0; v < 3; v++) {
-    const control = registers[v * 7 + 4], hz = registerHz(registers[v * 7] | registers[v * 7 + 1] << 8), level = envelopeAt(v, now);
+    const control = registers[v * 7 + 4], hz = registerHz(registers[v * 7] | registers[v * 7 + 1] << 8), level = keys ? live.envelopes[v] : envelopeAt(v, now);
     // Sounding: its envelope is up, or where that is not known yet, its gate is on.
     const loud = level < 0 ? control & 1 : level / 255;
     if (silent >> v & 1 || !(control & 0xF0) || control & 8 || hz < 1 || loud < 0.02) continue;
@@ -1591,8 +1613,15 @@ function drawScopes(now) {
   if (!inView.has(el.waveforms)) return;
   if (scopeAsked) { scopeAgain = true; return; }
   // Thirty times a second is enough for the eye, and this runs the chip for a tenth of one.
-  if (playing && performance.now() - scopesDrawn < 30) return;
+  if ((playing || live) && performance.now() - scopesDrawn < 30) return;
   scopesDrawn = performance.now();
+  // The keyboard's chip while it sounds, known by its registers and envelope levels.
+  if (live && !scopeFailed) {
+    const held = new Uint8Array(28);
+    held.set(live.registers);
+    held.set(live.envelopes, 25);
+    return askScope({ held, mos8580, step: SCOPE_STEP, points: SCOPE_POINTS + SCOPE_SLACK, traces: TRACES }, 0);
+  }
   const job = scopeFailed ? null : scopeJob(now);
   if (job) askScope(job, mutedAt(now)); else paintScopes(null, 0);
 }
@@ -1609,7 +1638,7 @@ function paintScopes(levels, silent) {
     const level = (point) => levels[point * TRACES + trace];
     // While it plays, from where the wave rises through the middle, so that it stands still.
     let first = 0;
-    if (playing) {
+    if (playing || live) {
       for (let i = 1; i < SCOPE_SLACK; i++) if (level(i - 1) < 0 && level(i) >= 0) { first = i; break; }
     }
     let most = 1;
@@ -1629,17 +1658,19 @@ function paintScopes(levels, silent) {
 const MIX_SECONDS = 0.025;
 let mixDrawn = 0, mixPeak = 0, mixFlat = false, samples = null;
 function drawMix() {
-  if (!inView.has(el.mix) || (!playing && mixFlat)) return;
-  if (playing && performance.now() - mixDrawn < 30) return;
+  // The keyboard's sound while it sounds, else the tune's.
+  const keys = live ? keyboard?.sound() : null, on = playing || Boolean(keys), measure = keys ? keys.wave : analyser;
+  if (!inView.has(el.mix) || (!on && mixFlat)) return;
+  if (on && performance.now() - mixDrawn < 30) return;
   mixDrawn = performance.now();
   const [g, w, h] = surface(el.mix);
   g.fillStyle = style['--border'];
   g.fillRect(0, Math.round(h / 2), w, 1);
-  mixFlat = !playing;
-  if (!playing || !analyser) return;
-  samples ??= new Float32Array(analyser.fftSize);
-  analyser.getFloatTimeDomainData(samples);
-  const count = Math.min(samples.length - 1, Math.round(context.sampleRate * MIX_SECONDS)), slack = samples.length - count;
+  mixFlat = !on;
+  if (!on || !measure) return;
+  samples ??= new Float32Array(measure.fftSize);
+  measure.getFloatTimeDomainData(samples);
+  const count = Math.min(samples.length - 1, Math.round((keys ? keys.rate : context.sampleRate) * MIX_SECONDS)), slack = samples.length - count;
   // From the rise after the lowest point, so that it stands as still as three voices let it.
   let lowest = 0, first = 0, peak = 0;
   for (let i = 1; i < slack; i++) if (samples[i] < samples[lowest]) lowest = i;
@@ -1786,6 +1817,33 @@ for (const tab of $('tabs').children) tab.addEventListener('click', () => {
   for (const other of $('tabs').children) other.setAttribute('aria-selected', String(other === tab));
   dirty = true;
 });
+
+// The cards on the right fold to their title, with the arrow before it or a click on the title.
+// Which are folded is kept in this browser. On a phone, where one card shows at a time, none is.
+const FOLD_KEY = 'undead-sid.lab.folded';
+let folded = new Set();
+try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch (err) { /* none kept */ }
+for (const card of document.querySelectorAll('.bench .side > .card')) {
+  const title = card.querySelector('h2'), name = card.getAttribute('aria-label');
+  const fold = make('button', { type: 'button', className: 'fold' }, icon('down'));
+  title.prepend(fold);
+  const set = (on) => {
+    card.classList.toggle('folded', on);
+    fold.setAttribute('aria-expanded', String(!on));
+    fold.setAttribute('aria-label', (on ? 'Unfold ' : 'Fold ') + name);
+    fold.title = on ? 'Show it' : 'Fold it to its title';
+  };
+  set(folded.has(name));
+  title.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if ((button && button !== fold) || matchMedia('(max-width: 640px)').matches) return;
+    const on = !card.classList.contains('folded');
+    set(on);
+    if (on) folded.add(name); else folded.delete(name);
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folded])); } catch (err) { /* not kept, then */ }
+    dirty = true;
+  });
+}
 // The instrument list beside the timeline is no taller than it.
 new ResizeObserver(([entry]) => el.bench.style.setProperty('--tall', Math.round(entry.target.offsetHeight) + 'px')).observe(document.querySelector('.card.timeline'));
 function layout(h) {
@@ -2197,8 +2255,8 @@ function draw() {
   drawTimeline(now);
   drawOverview(now);
   drawInstruments(now);
-  if (words && (inView.has(el.registers) || inView.has(el.filterRows))) drawRegisters(now);
-  if (inView.has(curve)) drawCurve(heardRegisters(registersAt(now).registers, now));
+  if (words && (inView.has(el.registers) || inView.has(el.filterRows))) drawRegisters(now, live);
+  if (inView.has(curve)) drawCurve(live ? live.registers : heardRegisters(registersAt(now).registers, now));
   drawScopes(now);
   drawSpectrum();
   drawMix();
@@ -2423,7 +2481,7 @@ el.zoomIn.addEventListener('click', () => zoom(0.6));
 el.zoomOut.addEventListener('click', () => zoom(1 / 0.6));
 el.zoomAll.addEventListener('click', () => { setFollow(false); setView(0, overviewLength()); });
 el.follow.addEventListener('click', () => { setFollow(!following); if (following) reveal(position()); });
-el.volume.addEventListener('input', () => { if (gain) gain.gain.value = el.volume.value / 100; });
+el.volume.addEventListener('input', () => { if (gain) gain.gain.value = el.volume.value / 100; keyboard?.volume(el.volume.value / 100); });
 $('wide').addEventListener('input', () => { if (wide) wide.gain.setTargetAtTime(wideGain(), context.currentTime, 0.02); });
 el.noteBack.addEventListener('click', () => stepNote(-1));
 el.noteOn.addEventListener('click', () => stepNote(1));
@@ -2556,7 +2614,9 @@ showEdits();
 async function openFile(file) {
   if (!file) return;
   if (file.size > 131072) return say('That file is too large to be a .sid tune.', true);
-  open(new Uint8Array(await file.arrayBuffer()), file.name);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  open(bytes, file.name);
+  folder?.opened(bytes, file.name);
 }
 async function openDemo(name) {
   try {
@@ -2582,8 +2642,34 @@ document.addEventListener('drop', (event) => { if (!folder?.dropped(event.dataTr
 // Tunes in a folder or a .zip on this computer.
 let folder = null;
 import('./lab-folder.js?v=' + VERSION)
-  .then((made) => { folder = made.start({ make, icon, after: el.open, bar: $('tuneBar'), open }); })
+  .then((made) => {
+    // Its Open button takes the place of the page's own, which opens a file alone.
+    folder = made.start({ make, icon, after: el.open, bar: $('tuneBar'), open, pickFile: () => el.file.click() });
+    el.open.hidden = true;
+  })
   .catch((err) => say('The folder browser could not be loaded: ' + err.message, true));
+
+// A keyboard that plays the tune's instruments as the plugin does (declared at the top).
+import('./lab-keys.js?v=' + VERSION)
+  .then((made) => {
+    keyboard = made.start({
+      els: { card: $('keysCard'), on: $('keysOn'), down: $('keysDown'), up: $('keysUp'), base: $('keysBase'), what: $('keysWhat'), piano: $('piano') },
+      model: () => mos8580,
+      volume: () => el.volume.value / 100,
+      // As a click on it in the list does.
+      first: () => {
+        if (!score?.patches.length) return;
+        instrument = 0;
+        if (selected >= 0 && score.notes[selected][PATCH] !== instrument) selected = -1;
+        showInstruments(); showNote(); updateButtons(); dirty = true;
+      },
+      chip: (registers, envelopes) => { live = registers ? { registers: Uint8Array.from(registers), envelopes: Uint8Array.from(envelopes) } : null; dirty = true; },
+    });
+    keyboard.edit(edit);
+    if (instrumentsMade) keyboard.instruments(instrumentsMade);
+    keysChoose();
+  })
+  .catch((err) => say('The keyboard could not be loaded: ' + err.message, true));
 
 // The list an earlier, never public way of browsing kept in this browser.
 try { caches.delete('undead-sid.hvsc').catch(() => {}); } catch (err) { /* no cache storage here */ }

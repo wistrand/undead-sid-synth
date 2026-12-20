@@ -6,6 +6,8 @@
 //! - `notes_*`: the analyzer's notes and instruments, as JSON. The same analysis as the
 //!   MIDI export's, so both name the same notes for the same song and length.
 //! - `replay_*`: those notes played back as register writes, compared with the tune's.
+//! - `notes_instruments`: the instruments found, as the front page's synth plays them, for
+//!   the lab's keyboard.
 //! - `state_*`: runs the chip over the writes and saves its state at fixed cycles, with the
 //!   envelope levels and the output's peaks in between for display.
 //! - `chip_*`: two chips to play with. One sounds while the other is brought from a saved
@@ -18,6 +20,7 @@
 use core::ptr::addr_of_mut;
 
 pub mod findings;
+pub mod keys;
 pub mod notes;
 pub mod play;
 pub mod replay;
@@ -175,6 +178,16 @@ pub extern "C" fn notes_finish() -> i32 {
             *global!(SONG) = Some(song);
             text
         })),
+        None => answer(Err("nothing was analyzed".to_string())),
+    }
+}
+
+/// The instruments [notes_finish] found, as the front page's synth plays them: returns 1
+/// with them as JSON in the text ([keys::json]).
+#[no_mangle]
+pub extern "C" fn notes_instruments() -> i32 {
+    match global!(SONG) {
+        Some(song) => answer(Ok(keys::json(song))),
         None => answer(Err("nothing was analyzed".to_string())),
     }
 }
@@ -354,6 +367,19 @@ pub extern "C" fn chip_render(index: u32, count: u32, fade: i32) -> *const f32 {
 fn scope_parts() -> &'static mut scope::Scope {
     let clock = *global!(CLOCK);
     global!(SCOPE).get_or_insert_with(|| scope::Scope::new(clock))
+}
+
+/// The waveforms of the lab's keyboard: its chip's 25 registers and three envelope levels are
+/// the first 28 bytes of the input ([scope::Scope::run_held]). As [scope_run] gives them.
+#[no_mangle]
+pub extern "C" fn scope_held(mos8580: i32, step: u32, points: u32) -> *const f32 {
+    let held = input(28);
+    if held.len() < 28 {
+        return core::ptr::null();
+    }
+    let scope = scope_parts();
+    scope.run_held(play::model(mos8580), sid_core::PAL_CLOCK_HZ, &held[..25], &held[25..28], step as u64, points.min(1 << 16) as usize);
+    scope.levels.as_ptr()
 }
 
 /// The input holds a saved state of `state` bytes, then `count` writes of eight bytes from

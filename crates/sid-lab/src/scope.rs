@@ -46,6 +46,35 @@ impl Scope {
         true
     }
 
+    /// The lab keyboard's chip, which the page knows only by its registers and envelope levels
+    /// (it plays in the front page's synth): a chip of `model` is given those registers, each
+    /// voice's gate on and its envelope held at the level it has (no attack, decay or release,
+    /// that level as the sustain, to the nearest of its sixteen steps), and `count` points
+    /// `step` cycles apart are taken once that has settled. The wave, its pulse width and the
+    /// filter are the keyboard's; the level is the nearest step.
+    pub fn run_held(&mut self, model: ChipModel, clock: u32, registers: &[u8], envelopes: &[u8], step: u64, count: usize) {
+        /// Long enough for the quickest attack and decay to reach the sustain: 2 ms and 6 ms.
+        const SETTLE: u64 = 20_000;
+        let mut runner = SidRunner::with_clock(model, RATE, clock);
+        self.levels.clear();
+        for (register, value) in registers.iter().enumerate().take(25) {
+            let voice = register / 7;
+            let value = match register % 7 {
+                _ if register >= 21 => *value,
+                4 => *value | 1,
+                5 => 0,
+                6 => ((envelopes.get(voice).copied().unwrap_or(0) as u32 * 15 + 127) / 255) as u8 * 16,
+                _ => *value,
+            };
+            runner.enqueue(0, register as u8, value);
+        }
+        for point in 0..count as u64 {
+            runner.advance_to_cycle(SETTLE + point * step);
+            let chip = runner.sid();
+            self.levels.extend([chip.voice_output(0), chip.voice_output(1), chip.voice_output(2), chip.filter_output()]);
+        }
+    }
+
     /// The filter's gain in dB at `count` frequencies from 20 Hz to 20 kHz, evenly spaced
     /// to the ear.
     pub fn draw_curve(&mut self, model: ChipModel, cutoff: u16, resonance: u8, mode: u8, count: usize) {

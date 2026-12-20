@@ -125,7 +125,7 @@ impl Recorder {
         self.frames.push(busy.min(u32::MAX as u64) as u32);
         self.findings.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8, write.val)), busy);
         if self.total >= MAX_WRITES {
-            self.stopped = Some(format!("the tune writes so much that the recording ends at {} writes", self.total));
+            self.stopped = Some(format!("too many register writes ({:.0} million)", self.total as f64 / 1e6));
             self.over = true;
         }
     }
