@@ -4,12 +4,10 @@
   --i5: #e24d8b; --i6: #0aac23; --i7: #9887ef; --i8: #eb6263;
   --i-other: #7d7a99; --grid: #232140; --key: #131223;
 }
-@media (prefers-color-scheme: light) {
-  :root {
+:root[data-theme="light"] {
     --i1: #257de0; --i2: #f47230; --i3: #00b894; --i4: #f2a600;
     --i5: #ee7fac; --i6: #008a17; --i7: #6a4ce2; --i8: #ec4647;
     --i-other: #8f8ca8; --grid: #e6e3f4; --key: #f5f3fb;
-  }
 }
 
 .wide { max-width: 1500px; margin: 0 auto; padding: 0 20px; }

@@ -123,7 +123,7 @@ change to those contracts.
 
 ## Conventions
 
-- Rust only, except the web pages' glue (`docs/player.js`, `docs/player-worklet.js`, `docs/lab*.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh`, `scripts/build-demo.sh` and `scripts/build-shots.sh`.
+- Rust only, except the web pages' glue (`docs/player.js`, `docs/player-worklet.js`, `docs/lab*.js`, `docs/theme.js`). No build step beyond Cargo, the packaging scripts, `scripts/build-web.sh`, `scripts/build-demo.sh` and `scripts/build-shots.sh`.
 - Never run tests, formatters or installers unless the user asks. Scripts that download or
   need platform tools are user-run.
 - Verify headless where possible: render through the instrument and assert on samples.

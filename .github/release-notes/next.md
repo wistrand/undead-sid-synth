@@ -14,5 +14,6 @@ Early test build.
 - The lab page plays a tune as soon as it is opened.
 - The lab page has a keyboard that plays a tune's instruments as the plugin plays them.
 - The lab page's cards on the right fold to their title.
+- The web pages have a button for dark or light colors.
 
 The Windows build has not been run in a DAW.
