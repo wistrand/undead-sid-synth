@@ -12,7 +12,7 @@ Early test build.
 - The lab page has a Wide slider that spreads the sound to the left and the right for listening.
 - The lab page lists findings about a tune, such as a filter that is written but never heard.
 - The lab page plays a tune as soon as it is opened.
-- The lab page has a keyboard that plays a tune's instruments as the plugin plays them, also from a MIDI keyboard where the browser has Web MIDI, with an Ableton Push's pads laid out in a scale of your choice and lit after the lab's logo; pressure opens the filter and the pitch wheel bends.
+- The lab page has a keyboard that plays a tune's instruments as the plugin plays them, also from a MIDI keyboard where the browser has Web MIDI, with an Ableton Push's pads laid out in a scale of your choice and lit after the lab's logo; pressure opens the filter, the pitch wheel bends, and the Push's arrows, wheel and octave buttons choose the instrument and the octave.
 - The lab page edits a tune's instruments by dragging their envelope, waveforms, pulse, pitch and filter, plays them on its keyboard and in the extracted song as changed, and saves them as a bank for the plugin.
 - The lab page's cards on the right fold to their title.
 - The web pages have a button for dark or light colors.

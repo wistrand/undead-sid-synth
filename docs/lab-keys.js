@@ -21,7 +21,8 @@ const BLACK = [1, 3, 6, 8, 10];
 // els: card, on, midi, push (the Push's bar), scale, root, mode, down, up, base, what, piano. model() is 1 for the 8580. volume() 0 to 1.
 // chip(registers, envelopes) gets the keyboard's chip while it sounds, chip(null) after.
 // first() has the page choose its first instrument, for keys played with none chosen.
-export function start({ els, model, volume, chip, first }) {
+// step(by) has it choose the instrument by places after (or before) the one chosen.
+export function start({ els, model, volume, chip, first, step }) {
   let data = null;            // the instruments: { count, model, filter, patches }
   let chosen = -1, name = '', shift = 0;
   let edit = null;            // the page's held register bits: { keep, set }
@@ -44,6 +45,7 @@ export function start({ els, model, volume, chip, first }) {
   const PUSH = /ableton push/i, PAD_OFF = 0, PAD_C = 17, PAD_SCALE = 122, PAD_DOWN = 126;
   let pushOut = null;
   const shown = new Array(64).fill(-1);
+  const buttonsShown = {};    // CC -> value sent to its button's light
   // As Live's Push, which starts in key, C major, rows a fourth apart (Ableton's Push pages,
   // 2026-12-20): "in key" plays the scale's notes only, a row as many of them above the one
   // below as make a fourth; "chromatic" plays every note, a row five semitones up, and lights
@@ -311,6 +313,15 @@ export function start({ els, model, volume, chip, first }) {
       // Channel pressure, or a key's: the last one heard.
       pressure = (kind === 0xD0 ? note : velocity) / 127;
       send();
+    } else if (push && kind === 0xB0 && PUSH_BUTTONS[note]) {
+      // A Push's buttons (CC, 127 pressed, 0 let go) and its large wheel (CC 70: 127 a step
+      // counterclockwise, 1 a step clockwise: tried on the user's Push 3, 2026-12-20, the other way
+      // round from https://github.com/wistrand/chromavox's notes).
+      const [what, by] = PUSH_BUTTONS[note];
+      const ticks = note === 70 ? (velocity >= 64 ? -1 : 1) : velocity > 0 ? by : 0;
+      if (!ticks) return;
+      if (what === 'instrument') step?.(note === 70 ? ticks : by);
+      else octave(by);
     } else if (kind === 0xB0 && (note === 120 || note === 123)) {
       // All sound off, all notes off.
       for (const sound of byMidi.values()) release(sound);
@@ -322,6 +333,10 @@ export function start({ els, model, volume, chip, first }) {
   // layout Live shows is Live's, so the page makes it (layout, above), as
   // https://github.com/wistrand/chromavox does. The lights go to the Push's Live Port in its
   // own palette: no SysEx, so no other question from the browser.
+  // The Push's buttons used here, by CC: up and down and the large wheel choose the
+  // instrument, as the list has it; the octave buttons move the pads and the keys an octave.
+  const PUSH_BUTTONS = { 46: ['instrument', -1], 47: ['instrument', 1], 70: ['instrument', 0], 54: ['octave', -12], 55: ['octave', 12] };
+  const LIT_BUTTONS = [46, 47, 54, 55];
   const isPush = (port) => Boolean(port && PUSH.test(port.name || ''));
   // A layout as Live's "in key" one: a row is as many of the scale's notes above the one below
   // as make a fourth, so each row starts a fourth higher (chromatic: five semitones).
@@ -395,6 +410,13 @@ export function start({ els, model, volume, chip, first }) {
       sent.set((36 + pad) << 8 | color, performance.now());
       try { pushOut.send([0x90, 36 + pad, color]); } catch { pushOut = null; return; }
     }
+    // The buttons that do something here, lit white (a button's light takes its CC's value).
+    for (const cc of LIT_BUTTONS) {
+      const value = off ? 0 : 127;
+      if (buttonsShown[cc] === value) continue;
+      buttonsShown[cc] = value;
+      try { pushOut.send([0xB0, cc, value]); } catch { pushOut = null; return; }
+    }
   }
   // Which inputs are heard. Never the browser's own ports: Firefox on Linux shows its output
   // as an input too once it is open, so whatever the page sends came back (aconnect,
@@ -416,9 +438,13 @@ export function start({ els, model, volume, chip, first }) {
     // The Push's output of the same name as an input of it, for the lights.
     const pushInputs = heard.filter(isPush).map((input) => input.name);
     const out = midiOn && !echoes ? [...midi.outputs.values()].find((output) => isPush(output) && pushInputs.includes(output.name)) ?? null : null;
-    if (out !== pushOut) { if (pushOut) lights(true); pushOut = out; shown.fill(-1); if (pushOut) boot(); }
+    if (out !== pushOut) { if (pushOut) lights(true); pushOut = out; shown.fill(-1); for (const cc in buttonsShown) delete buttonsShown[cc]; if (pushOut) boot(); }
     if (els.push) els.push.hidden = !(midiOn && pushInputs.length);
     els.midi.title = midiOn ? (names.length ? 'Playing from ' + names.join(', ') + '. Click to stop.' : 'No MIDI keyboard is connected; one connected now is heard.') : 'Play the keys from a MIDI keyboard connected to this computer. The browser asks first.';
+  }
+  // Notes held from the pads are let go when their pads are to play others.
+  function releasePads() {
+    for (const [key, note] of [...byMidi]) if (key >> 7 === 16) { release(note); byMidi.delete(key); }
   }
   function setMidi(on) {
     midiOn = on;
@@ -450,8 +476,7 @@ export function start({ els, model, volume, chip, first }) {
     };
     try { const kept = JSON.parse(localStorage.getItem('undead-sid.lab.pads') || '{}'); set(kept.scale, kept.root, kept.inKey !== false); } catch { set('major', 0, true); }
     const changed = () => {
-      // Notes held from the pads are let go: their pads now play others.
-      for (const [key, note] of [...byMidi]) if (key >> 7 === 16) { release(note); byMidi.delete(key); }
+      releasePads();
       set(els.scale.value, Number(els.root.value), els.mode.value === 'key');
       try { localStorage.setItem('undead-sid.lab.pads', JSON.stringify({ scale: layout.name, root: layout.root, inKey: layout.inKey })); } catch {}
       lights();
@@ -481,6 +506,7 @@ export function start({ els, model, volume, chip, first }) {
 
   function octave(by) {
     base = Math.max(LOWEST_BASE, Math.min(HIGHEST_BASE, base + by));
+    releasePads();
     label();
   }
   els.down.addEventListener('click', () => octave(-12));

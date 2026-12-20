@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzzzn';
+const VERSION = '2026.12.3zzzzp';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -2951,6 +2951,16 @@ import('./lab-keys.js?v=' + VERSION)
         instrument = 0;
         if (selected >= 0 && score.notes[selected][PATCH] !== instrument) selected = -1;
         showInstruments(); showNote(); updateButtons(); dirty = true;
+      },
+      // As a click in the list, by places from the instrument chosen (the selected note's when
+      // none is), stopping at the list's ends.
+      step: (by) => {
+        if (!score?.patches.length) return;
+        const now = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
+        instrument = now < 0 ? (by > 0 ? 0 : score.patches.length - 1) : Math.max(0, Math.min(score.patches.length - 1, now + by));
+        if (selected >= 0 && score.notes[selected][PATCH] !== instrument) selected = -1;
+        showInstruments(); showNote(); updateButtons(); dirty = true;
+        el.instruments.querySelector('button.name[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
       },
       chip: (registers, envelopes) => { live = registers ? { registers: Uint8Array.from(registers), envelopes: Uint8Array.from(envelopes) } : null; dirty = true; },
     });
