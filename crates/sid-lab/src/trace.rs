@@ -36,10 +36,33 @@ fn field(bytes: &[u8], at: usize) -> String {
     text.trim().to_string()
 }
 
-/// Whether the header asks for the 8580 alone (version 2 and later: flag bits 4 and 5).
-fn wants_8580(bytes: &[u8]) -> bool {
-    let word = |at: usize| bytes.get(at..at + 2).map_or(0, |pair| u16::from_be_bytes([pair[0], pair[1]]));
-    word(4) >= 2 && word(0x76) >> 4 & 3 == 2
+/// A big-endian word of the header, 0 past its end.
+fn word(bytes: &[u8], at: usize) -> u16 {
+    bytes.get(at..at + 2).map_or(0, |pair| u16::from_be_bytes([pair[0], pair[1]]))
+}
+
+/// The chip the header names (version 2 and later: flag bits 4 and 5): "" when it names none,
+/// "6581", "8580" or "either" (made to sound right on both).
+fn model(bytes: &[u8]) -> &'static str {
+    if word(bytes, 4) < 2 {
+        return "";
+    }
+    ["", "6581", "8580", "either"][(word(bytes, 0x76) >> 4 & 3) as usize]
+}
+
+/// How many chips the tune plays: version 3 names a second chip's address at $7A, version 4 a
+/// third's at $7B, as the middle byte of $Dxx0 ($42 to $7F or $E0 to $FE, even). The lab
+/// models one, so the others' writes land on it.
+fn chips(bytes: &[u8]) -> u32 {
+    let named = |at: usize| bytes.get(at).is_some_and(|&byte| byte % 2 == 0 && ((0x42..=0x7F).contains(&byte) || (0xE0..=0xFE).contains(&byte)));
+    let version = word(bytes, 4);
+    1 + u32::from(version >= 3 && named(0x7A)) + u32::from(version >= 4 && named(0x7B))
+}
+
+/// Whether a PSID file says it is made for PlaySID's samples (flag bit 1, version 2 and later;
+/// in an RSID file the bit means something else).
+fn playsid(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PSID") && word(bytes, 4) >= 2 && word(bytes, 0x76) & 2 != 0
 }
 
 impl Recorder {
@@ -49,14 +72,17 @@ impl Recorder {
         let tune = Tune::load_as(bytes, subsong, header.video)?;
         let clock = header.video.clock_hz();
         let about = format!(
-            "{{\"title\":{},\"author\":{},\"released\":{},\"songs\":{},\"song\":{},\"host\":\"{}\",\"mos8580\":{},\"rate\":{:.2},\"clock\":{},\"ntsc\":{}}}",
+            "{{\"title\":{},\"author\":{},\"released\":{},\"songs\":{},\"song\":{},\"host\":\"{}\",\"mos8580\":{},\"model\":\"{}\",\"chips\":{},\"playsid\":{},\"rate\":{:.2},\"clock\":{},\"ntsc\":{}}}",
             crate::notes::quoted(&field(bytes, 0x16)),
             crate::notes::quoted(&field(bytes, 0x36)),
             crate::notes::quoted(&field(bytes, 0x56)),
             header.songs,
             subsong,
             if matches!(tune, Tune::Rsid(_)) { "RSID" } else { "PSID" },
-            wants_8580(bytes),
+            model(bytes) == "8580",
+            model(bytes),
+            chips(bytes),
+            playsid(bytes),
             clock as f64 / tune.frame_cycles().max(1) as f64,
             clock,
             header.video == sid_player::Video::Ntsc,

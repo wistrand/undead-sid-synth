@@ -110,7 +110,7 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
 /// Spike, see tune.rs:
 ///   --sid FILE       list this tune's instruments in the patch selector, each played by
 ///                    its register program on top of its knob values; --patch N picks one
-///   --subsong N      which subsong to extract from (0 is the first)
+///   --subsong N      which subsong to extract from (1 is the first, as the lab and the panel count)
 ///   --model 8580     the chip for tune mode (6581 if not given)
 ///   --list           print the extracted instruments and stop
 ///   --knobs          give the instruments no register programs: knob values alone
@@ -149,7 +149,7 @@ fn options() -> Options {
             "--title" => options.title = arguments.next().unwrap_or(options.title),
             "--drop" => options.drop.extend(arguments.next().map(std::path::PathBuf::from)),
             "--sid" => options.sid = arguments.next(),
-            "--subsong" => options.subsong = arguments.next().and_then(|n| n.parse().ok()).unwrap_or(0),
+            "--subsong" => options.subsong = arguments.next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(1).saturating_sub(1),
             "--model" => options.model_8580 = arguments.next().as_deref() == Some("8580"),
             "--list" => options.list = true,
             "--knobs" => options.knobs = true,

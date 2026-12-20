@@ -286,7 +286,7 @@ Steps 3 to 5 use `Song` and the MIDI writer of `undead-sid`, which are in its co
     names) pass with the workspace's (2026-12-14).
 - [x] 3. Export from the standalone: `undead-sid --export OUT.zip --sid FILE [--subsong N]
   [--seconds S] [--reference] [--replay]`. Headless, so it is the form tests and the user's scripts
-  use.
+  use. `--subsong` counts from 1, as the lab and the panel do (from 0 until 2026-12-20).
   - Built 2026-12-14: `sid_params::export` (`Export::{new, step, finish}`, `export`,
     `Package`) makes the files and the archive as bytes, in slices, so step 4 calls the
     same code. The standalone only reads the tune and writes the archive, and never

@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzzzm';
+const VERSION = '2026.12.3zzzzn';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -12,7 +12,7 @@ const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, R
 const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
 $('build').textContent = VERSION;
-const el = Object.fromEntries(['boxTool', 'groupBar', 'groupText', 'groupDown12', 'groupDown', 'groupUp', 'groupUp12', 'groupOff', 'machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+const el = Object.fromEntries(['boxTool', 'groupBar', 'groupText', 'groupDown12', 'groupDown', 'groupUp', 'groupUp12', 'groupOff', 'machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'caveat', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
 // The keyboard (lab-keys.js), what the analyzer gave for it until it is there, and its chip
 // while it sounds: { registers, envelopes }.
 let keyboard = null, instrumentsMade = null, live = null;
@@ -216,7 +216,34 @@ let machine = null;       // true NTSC, false PAL, when the user chose; null for
 let opening = 0;
 // start: play it as soon as there is something to play. Only where the visitor has acted on
 // the page: a browser gives no sound before that, as after a reload.
-async function open(bytes, name, wanted, as = null, start = true) {
+// A length the user chose in the Length menu, kept through the next open (another machine,
+// or the menu itself); without one a tune opens at its song's length when that is known.
+let lengthPicked = null;
+const TAIL = 3;   // seconds after a song's known end, to show it stops or loops
+// A song's length from the collection's Songlengths.md5 ("m:ss" or "m:ss.SSS", by subsong),
+// in whole seconds with the tail; 0 when not known.
+function songSeconds(lengths, which) {
+  const found = /^(\d+):(\d+(?:\.\d+)?)/.exec(lengths?.[which] || '');
+  return found ? Math.ceil(Number(found[1]) * 60 + Number(found[2])) + TAIL : 0;
+}
+function setLength() {
+  const known = songSeconds(tune.lengths, song);
+  let option = el.length.querySelector('option[data-song]');
+  const wasSong = option?.selected;
+  if (known) {
+    if (!option) { option = make('option'); option.dataset.song = ''; el.length.prepend(option); }
+    option.value = String(known);
+    option.textContent = 'Song, ' + Math.floor((known - TAIL) / 60) + ':' + String((known - TAIL) % 60).padStart(2, '0');
+    option.title = 'The song\'s length in the collection\'s Songlengths.md5, and ' + TAIL + ' seconds more';
+  } else option?.remove();
+  const picked = lengthPicked;
+  lengthPicked = null;
+  if (picked && [...el.length.options].some((choice) => choice.value === picked && (!choice.hasAttribute('data-song') || known))) el.length.value = picked;
+  else if (known) el.length.value = String(known);
+  else if (wasSong) el.length.value = '180';
+}
+
+async function open(bytes, name, wanted, as = null, start = true, lengths = null) {
   const mine = ++opening;
   const magic = String.fromCharCode(...bytes.subarray(0, 4));
   if (bytes.length < 0x76 || bytes.length > 131072 || !/^[PR]SID$/.test(magic)) return say(name + ' is not a .sid tune.', true);
@@ -228,9 +255,11 @@ async function open(bytes, name, wanted, as = null, start = true) {
   pause();
   clearRecording();
   autoplay = start && (navigator.userActivation?.hasBeenActive ?? true);
-  tune = { bytes, name };
+  // The songs' lengths go with the tune when it is opened again (another song, machine or length).
+  tune = { bytes, name, lengths: lengths ?? (tune?.bytes === bytes ? tune.lengths : null) };
   machine = as;
   song = wanted ?? Math.max(0, first);
+  setLength();
   cursor = 0; loop = null; selected = -1; instrument = -1; following = true;
   muted.clear(); mutedVoices = 0; group.clear();
   mutesChanged();
@@ -320,6 +349,7 @@ function showFindings() {
   const box = $('findings');
   if (!found) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
   const { facts, findings } = found, calls = Math.max(1, facts.calls);
+  const caveats = tuneCaveats();
   const share = (part, whole = calls) => whole ? Math.min(100, part / whole * 100) : 0;
   const percent = (value) => value > 0 && value < 1 ? 'under 1 %' : value.toFixed(0) + ' %';
   const said = (test) => findings.filter(test).map((finding) => finding.text).join('\n');
@@ -406,7 +436,7 @@ function showFindings() {
     stat('Steps', count + ' of 16' + (!volume.sampled && count >= 6 ? ', faded' : '')),
     volume.sampled ? stat('Samples', percent(share(volume.sampleCalls)) + ' of the calls, up to ' + volume.mostChanges + ' changes in one', bar(share(volume.sampleCalls), 'var(--warn)'), volume.firstSample) : '');
 
-  box.replaceChildren(player, ...voices, filter, sound);
+  box.replaceChildren(...caveats.map((text) => make('p', { className: 'warn', textContent: text })), player, ...voices, filter, sound);
 }
 
 function onTrace(m, it) {
@@ -958,11 +988,26 @@ function updateButtons() {
   el.exportRun.disabled = !has || exporting;
 }
 
+// The chip the header names: "either" is a tune made to sound right on both, played here on
+// the 6581 unless the 8580 is chosen.
+const madeFor = (model) => model === 'either' ? 'made for either chip' : model ? 'made for the ' + model : 'chip not named';
+const tuneCaveats = () => about ? caveatsOf(about) : [];
+function caveatsOf(about) {
+  const caveats = [];
+  if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: the lab models one, so the chips\' writes land on it, and the sound, notes, instruments, findings and export mix them.');
+  if (about.playsid) caveats.push('Made for PlaySID, which plays samples differently from a C64: what the lab finds about samples may be wrong.');
+  return caveats;
+}
+
 function show() {
   el.empty.hidden = true;
   el.bench.hidden = el.mix.hidden = false;
   el.title.textContent = about ? about.title || tune.name : tune.name;
-  el.by.textContent = about ? [about.author, about.released, about.host + ' at ' + about.rate.toFixed(0) + ' calls a second', (fileNtsc(tune.bytes) ? 'NTSC' : 'PAL') + (about.ntsc !== fileNtsc(tune.bytes) ? ', run as ' + (about.ntsc ? 'NTSC' : 'PAL') : ''), 'made for the ' + (about.mos8580 ? '8580' : '6581')].filter(Boolean).join(' · ') : '';
+  el.by.textContent = about ? [about.author, about.released, about.host + ' at ' + about.rate.toFixed(0) + ' calls a second', (fileNtsc(tune.bytes) ? 'NTSC' : 'PAL') + (about.ntsc !== fileNtsc(tune.bytes) ? ', run as ' + (about.ntsc ? 'NTSC' : 'PAL') : ''), madeFor(about.model)].filter(Boolean).join(' · ') : '';
+  // What the lab cannot model, said once the tune has run.
+  const caveats = about ? caveatsOf(about) : [];
+  el.caveat.hidden = !caveats.length;
+  el.caveat.textContent = caveats.join(' ');
   const ntsc = about ? about.ntsc : machine ?? fileNtsc(tune.bytes);
   el.machine0.setAttribute('aria-pressed', String(!ntsc));
   el.machine1.setAttribute('aria-pressed', String(ntsc));
@@ -2789,7 +2834,7 @@ function remember(kept) {
     let binary = '';
     for (let i = 0; i < kept.bytes.length; i += 0x8000) binary += String.fromCharCode(...kept.bytes.subarray(i, i + 0x8000));
     sessionStorage.setItem(STORE_KEY, JSON.stringify({ name: kept.name, data: btoa(binary) }));
-    sessionStorage.setItem(LAB_KEY, JSON.stringify({ name: kept.name, size: kept.bytes.length, song, length: el.length.value }));
+    sessionStorage.setItem(LAB_KEY, JSON.stringify({ name: kept.name, size: kept.bytes.length, song, length: el.length.value, lengths: kept.lengths || undefined }));
   } catch (err) {
     // No storage, or no room in it: the tune is simply not there after a reload.
     try { sessionStorage.removeItem(STORE_KEY); } catch (err2) { /* no storage at all */ }
@@ -2807,12 +2852,13 @@ function recall() {
     if (!kept || typeof kept.name !== 'string' || typeof kept.data !== 'string') return;
     const bytes = Uint8Array.from(atob(kept.data), (c) => c.charCodeAt(0));
     const was = JSON.parse(sessionStorage.getItem(LAB_KEY) || 'null');
-    let wanted;
+    let wanted, lengths = null;
     if (was && was.name === kept.name && was.size === bytes.length) {
-      if ([...el.length.options].some((option) => option.value === was.length)) el.length.value = was.length;
+      if (typeof was.length === 'string') lengthPicked = was.length;
       if (Number.isInteger(was.song) && was.song >= 0) wanted = was.song;
+      if (Array.isArray(was.lengths)) lengths = was.lengths.map(String);
     }
-    open(bytes, kept.name, wanted, null, false);
+    open(bytes, kept.name, wanted, null, false, lengths);
   } catch (err) { /* nothing kept, or not readable: start as a fresh page */ }
 }
 
@@ -2870,9 +2916,9 @@ el.songBack.addEventListener('click', () => open(tune.bytes, tune.name, song - 1
 el.songOn.addEventListener('click', () => open(tune.bytes, tune.name, song + 1, machine));
 // Another machine is another run of the tune's code: the recording is made again.
 for (const [button, ntsc] of [[el.machine0, false], [el.machine1, true]]) {
-  button.addEventListener('click', () => { if (tune && (machine ?? fileNtsc(tune.bytes)) !== ntsc) open(tune.bytes, tune.name, song, ntsc, playing); });
+  button.addEventListener('click', () => { if (tune && (machine ?? fileNtsc(tune.bytes)) !== ntsc) { lengthPicked = el.length.value; open(tune.bytes, tune.name, song, ntsc, playing); } });
 }
-el.length.addEventListener('change', () => { if (tune) open(tune.bytes, tune.name, song, machine, playing); });
+el.length.addEventListener('change', () => { if (tune) { lengthPicked = el.length.value; open(tune.bytes, tune.name, song, machine, playing); } });
 for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); el.lab.classList.add('drag'); });
 for (const type of ['dragleave', 'drop']) document.addEventListener(type, (event) => { event.preventDefault(); if (type === 'drop' || !event.relatedTarget) el.lab.classList.remove('drag'); });
 document.addEventListener('drop', (event) => { if (!folder?.dropped(event.dataTransfer)) openFile(event.dataTransfer.files[0]); });

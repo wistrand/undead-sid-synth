@@ -154,7 +154,7 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
       keptTunes();
       note.textContent = '';
       show(false);
-      open(bytes, tune.name);
+      open(bytes, tune.name, undefined, null, true, tune.lengths?.length ? tune.lengths : null);
     } catch (err) {
       if (mine !== picks) return;
       note.textContent = failed(tune, err);
