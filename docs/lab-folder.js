@@ -205,7 +205,8 @@ async function withLengths(entries) {
 // A tune opened on its own, not from a list, is kept under this folder.
 const LOOSE = '/Opened files/';
 
-export function start({ make, icon, after, bar, open, pickFile }) {
+// demos: [name, open] for the tunes written for this project, always offered in the panel.
+export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
   let stored;            // the list kept from last time, null for none, undefined until it is looked for
   let showing = false;   // whether that list is what the panel shows, with no way to its files yet
   let source = null;     // a folder dropped again for it
@@ -249,7 +250,12 @@ export function start({ make, icon, after, bar, open, pickFile }) {
     },
     failed: (tune, err) => spoken(tune.name) + ' could not be read: ' + err.message + '.',
   });
-  api.head.append(oneFile, other, picker, zipPicker);
+  const demoButtons = demos.map(([name, play]) => {
+    const node = make('button', { type: 'button', className: 'demo', title: name + ', a tune written for this project' }, icon('tune'), make('span', { textContent: name }));
+    node.addEventListener('click', () => { api.show(false); play(); });
+    return node;
+  });
+  api.head.append(oneFile, other, ...demoButtons, picker, zipPicker);
 
   // The details of a list's tunes: those kept are given at once, the others read, a few files
   // at a time, when the list's files can be read without asking. 'reachable' says so.

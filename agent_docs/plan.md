@@ -199,7 +199,7 @@ Left: the turn and the back in REAPER on Linux (user). v2026.12.2 was tried in A
 - Plays on open (2026-12-19, user): a tune or song that is opened plays as soon as its recording begins (`autoplay`). Not after a reload, where the browser gives no sound before the visitor has acted (`navigator.userActivation`), and a change of length or machine keeps what it was, playing or paused.
 - Never change a `sid-lab` export without `docs/lab-worker.js` and `docs/lab-worklet.js` in the same change.
 
-Linked from the front page's menu (user, 2026-12-16). Next, in order: an instrument editor that saves `.sidpatch`, played from a MIDI keyboard where the browser has Web MIDI; guided experiments.
+Linked from the front page's menu (user, 2026-12-16). Next, in order: an instrument editor that saves `.sidpatch`, played from a MIDI keyboard where the browser has Web MIDI ([plan-instrument-editor.md](plan-instrument-editor.md)); guided experiments.
 
 ## Milestones
 
