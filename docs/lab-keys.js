@@ -319,9 +319,9 @@ export function start({ els, model, volume, chip, first }) {
   }
   // ---- an Ableton Push: its pads laid out as Live lays them out, and lit ----
   // Without Live the pads send their place, 36 at the bottom left to 99 at the top right; the
-  // layout Live shows is Live's, so the page makes it (layout, above; ../chromavox does the
-  // same). The lights go to the Push's Live Port in its own palette: no SysEx, so no other
-  // question from the browser.
+  // layout Live shows is Live's, so the page makes it (layout, above), as
+  // https://github.com/wistrand/chromavox does. The lights go to the Push's Live Port in its
+  // own palette: no SysEx, so no other question from the browser.
   const isPush = (port) => Boolean(port && PUSH.test(port.name || ''));
   // A layout as Live's "in key" one: a row is as many of the scale's notes above the one below
   // as make a fourth, so each row starts a fourth higher (chromatic: five semitones).
