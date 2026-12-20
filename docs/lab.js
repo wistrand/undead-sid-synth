@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzzw';
+const VERSION = '2026.12.3zzzzl';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -2896,7 +2896,7 @@ import('./lab-folder.js?v=' + VERSION)
 import('./lab-keys.js?v=' + VERSION)
   .then((made) => {
     keyboard = made.start({
-      els: { card: $('keysCard'), on: $('keysOn'), down: $('keysDown'), up: $('keysUp'), base: $('keysBase'), what: $('keysWhat'), piano: $('piano') },
+      els: { card: $('keysCard'), on: $('keysOn'), midi: $('keysMidi'), push: $('keysPush'), scale: $('keysScale'), root: $('keysRoot'), mode: $('keysMode'), down: $('keysDown'), up: $('keysUp'), base: $('keysBase'), what: $('keysWhat'), piano: $('piano') },
       model: () => mos8580,
       volume: () => el.volume.value / 100,
       // As a click on it in the list does.

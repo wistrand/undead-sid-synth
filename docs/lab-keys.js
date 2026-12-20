@@ -18,7 +18,7 @@ const SPAN = 25;   // keys drawn: two octaves and the C above
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const BLACK = [1, 3, 6, 8, 10];
 
-// els: card, on, down, up, base, what, piano. model() is 1 for the 8580. volume() 0 to 1.
+// els: card, on, midi, push (the Push's bar), scale, root, mode, down, up, base, what, piano. model() is 1 for the 8580. volume() 0 to 1.
 // chip(registers, envelopes) gets the keyboard's chip while it sounds, chip(null) after.
 // first() has the page choose its first instrument, for keys played with none chosen.
 export function start({ els, model, volume, chip, first }) {
@@ -33,6 +33,41 @@ export function start({ els, model, volume, chip, first }) {
   const held = new Map();     // note played -> how many hold it (a key and a pointer may both)
   const byKey = new Map();    // computer key -> note it played
   const byPointer = new Map();
+  const byMidi = new Map();   // a MIDI channel and note -> note played
+  // A MIDI keyboard's pitch wheel (a Push's touch strip), -8192 to 8191, and its pressure, 0 to
+  // 1: the pressure opens the filter from the instrument's cutoff. All voices alike: the synth
+  // has one bend, and the chip one filter.
+  let bendAt = 0, pressure = 0;
+  // An Ableton Push's output, for its pads' lights, and what each pad shows (-1 not known).
+  // Palette indices of the Push's own colors: 17 a dark cyan (picked on the user's Push 3,
+  // 2026-12-20) for the key's notes, 122 white for the scale's others, 125 blue, 126 green.
+  const PUSH = /ableton push/i, PAD_OFF = 0, PAD_C = 17, PAD_SCALE = 122, PAD_DOWN = 126;
+  let pushOut = null;
+  const shown = new Array(64).fill(-1);
+  // As Live's Push, which starts in key, C major, rows a fourth apart (Ableton's Push pages,
+  // 2026-12-20): "in key" plays the scale's notes only, a row as many of them above the one
+  // below as make a fourth; "chromatic" plays every note, a row five semitones up, and lights
+  // only the scale's.
+  const SCALES = [
+    ['major', 'Major', [0, 2, 4, 5, 7, 9, 11]],
+    ['minor', 'Minor', [0, 2, 3, 5, 7, 8, 10]],
+    ['dorian', 'Dorian', [0, 2, 3, 5, 7, 9, 10]],
+    ['mixolydian', 'Mixolydian', [0, 2, 4, 5, 7, 9, 10]],
+    ['lydian', 'Lydian', [0, 2, 4, 6, 7, 9, 11]],
+    ['phrygian', 'Phrygian', [0, 1, 3, 5, 7, 8, 10]],
+    ['harmonic', 'Harmonic minor', [0, 2, 3, 5, 7, 8, 11]],
+    ['pentaMajor', 'Major pentatonic', [0, 2, 4, 7, 9]],
+    ['pentaMinor', 'Minor pentatonic', [0, 3, 5, 7, 10]],
+    ['blues', 'Blues', [0, 3, 5, 6, 7, 10]],
+  ];
+  const CHROMATIC = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  // The scale's notes below a fourth: how many of them a row moves.
+  const rowOf = (steps) => Math.max(1, steps.filter((step) => step < 5).length);
+  const layout = { name: 'major', root: 0, inKey: true, scale: SCALES[0][2], steps: SCALES[0][2], row: 3 };
+  // What was sent to the pads and when: a Push that sends it back (as one did, 2026-12-20,
+  // playing every lit pad and lighting it again without end) has its lights left off.
+  const sent = new Map();     // note << 8 | color -> time sent
+  let echoes = false, echoTimes = [];
 
   function words() {
     const words = new Uint32Array(4);
@@ -56,6 +91,8 @@ export function start({ els, model, volume, chip, first }) {
       const r24 = apply(24, plain(low, 1) << 4 | plain(band, 1) << 5 | plain(high, 1) << 6);
       values[low] = r24 >> 4 & 1; values[band] = r24 >> 5 & 1; values[high] = r24 >> 6 & 1;
     }
+    if (pressure > 0 && data.filter) values[data.filter[0]] += pressure * 0.85 * (1 - values[data.filter[0]]);
+    if (data.bend && data.bend[0] >= 0) values[data.bend[0]] = (bendAt + 8192) / 16383;
     return values;
   }
   function send() {
@@ -130,7 +167,7 @@ export function start({ els, model, volume, chip, first }) {
     send();
   }
   function releaseAll() {
-    held.clear(); byKey.clear(); byPointer.clear();
+    held.clear(); byKey.clear(); byPointer.clear(); byMidi.clear();
     paint();
     send();
   }
@@ -172,6 +209,7 @@ export function start({ els, model, volume, chip, first }) {
   }
   function paint() {
     keys.forEach((key, i) => key.classList.toggle('down', held.has(played(base + i))));
+    lights();
   }
   const keyAt = (event) => {
     const target = document.elementFromPoint(event.clientX, event.clientY);
@@ -229,6 +267,217 @@ export function start({ els, model, volume, chip, first }) {
     byKey.delete(event.code);
   }, true);
   addEventListener('blur', releaseAll);
+
+  // ---- a MIDI keyboard (Web MIDI), once switched on ----
+  // Its notes are played as they are, moved as the page moves the instrument; velocity is
+  // not used, as the chip has none. Every input is heard, also one connected later, but the
+  // browser's own ports and a Push's other ports than its Live Port (heardInputs, below).
+  let midi = null, midiOn = false;
+  function midiMessage(event) {
+    if (!midiOn) return;
+    const [status, note, velocity] = event.data;
+    const kind = status & 0xF0, push = isPush(event.currentTarget ?? event.target);
+    // A Push's pads are notes 36 to 99 whatever they show; its other notes are touches of its
+    // encoders, which play nothing here.
+    if (push && (kind === 0x90 || kind === 0x80) && (note < 36 || note > 99)) return;
+    // A light sent a moment ago, back as a note: the browser's own port, or a Midi Through, or a
+    // port the browser mixed up, gives everything back (the Push itself echoes nothing). Three
+    // within a second are a loop, and the lights stop; one alone may be a real pad or key that
+    // happened to match, and is played.
+    if (kind === 0x90 && !echoes && performance.now() - (sent.get(note << 8 | velocity) ?? -1e9) < 250) {
+      const now = performance.now();
+      echoTimes = echoTimes.filter((t) => now - t < 1000).concat(now);
+      if (echoTimes.length >= 3) {
+        echoes = true;
+        booting = 0;
+        if (pushOut) lights(true);
+        pushOut = null;
+        say('The lights sent to the Push came back as notes, so they are left off. Reloading the page with the Push connected may help.');
+        return;
+      }
+    }
+    const key = (push ? 16 : status & 0x0F) << 7 | note;
+    if (kind === 0x90 && velocity > 0) {
+      if (byMidi.has(key)) release(byMidi.get(key));
+      const sound = played(push ? padNote(note - 36) : note);
+      byMidi.set(key, sound);
+      press(sound);
+    } else if (kind === 0x80 || kind === 0x90) {
+      if (byMidi.has(key)) { release(byMidi.get(key)); byMidi.delete(key); }
+    } else if (kind === 0xE0) {
+      bendAt = (velocity << 7 | note) - 8192;
+      send();
+    } else if (kind === 0xD0 || kind === 0xA0) {
+      // Channel pressure, or a key's: the last one heard.
+      pressure = (kind === 0xD0 ? note : velocity) / 127;
+      send();
+    } else if (kind === 0xB0 && (note === 120 || note === 123)) {
+      // All sound off, all notes off.
+      for (const sound of byMidi.values()) release(sound);
+      byMidi.clear();
+    }
+  }
+  // ---- an Ableton Push: its pads laid out as Live lays them out, and lit ----
+  // Without Live the pads send their place, 36 at the bottom left to 99 at the top right; the
+  // layout Live shows is Live's, so the page makes it (layout, above; ../chromavox does the
+  // same). The lights go to the Push's Live Port in its own palette: no SysEx, so no other
+  // question from the browser.
+  const isPush = (port) => Boolean(port && PUSH.test(port.name || ''));
+  // A layout as Live's "in key" one: a row is as many of the scale's notes above the one below
+  // as make a fourth, so each row starts a fourth higher (chromatic: five semitones).
+  const degreeOf = (pad) => (pad >> 3) * layout.row + (pad & 7);
+  const padNote = (pad) => {
+    const degree = degreeOf(pad), steps = layout.steps;
+    return base + layout.root + Math.floor(degree / steps.length) * 12 + steps[degree % steps.length];
+  };
+  // The lab's logo (docs/logo.svg) on the pads when a Push is found: the square fills in, the
+  // pulse wave is traced across it as a scope draws it, then the pads take their layout. In
+  // the Push's own palette, so blue for the logo's violet and dark for its lines.
+  const LOGO_ROWS = [   // from the top; # the wave, - the line before it, . the square
+    ' ...... ',
+    '........',
+    '..###.##',
+    '..#.#.#.',
+    '--#.#.#.',
+    '....###.',
+    '........',
+    ' ...... ',
+  ];
+  const LOGO_PATH = [[4, 0], [4, 1], [4, 2], [3, 2], [2, 2], [2, 3], [2, 4], [3, 4], [4, 4], [5, 4], [5, 5], [5, 6], [4, 6], [3, 6], [2, 6], [2, 7]];
+  const PAD_LOGO = 125, PAD_HEAD = 122;
+  let booting = 0;   // the boot running, by number; 0 for none
+  function pad(at, color) {
+    if (!pushOut || shown[at] === color) return;
+    shown[at] = color;
+    sent.set((36 + at) << 8 | color, performance.now());
+    try { pushOut.send([0x90, 36 + at, color]); } catch { pushOut = null; }
+  }
+  const padAt = (row, col) => (7 - row) * 8 + col;
+  function boot() {
+    const mine = ++booting;
+    const steps = [];
+    for (let at = 0; at < 64; at++) steps.push(() => pad(at, PAD_OFF));
+    // The square, from the middle out.
+    for (let ring = 0; ring < 4; ring++) steps.push(() => {
+      for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
+        if (Math.max(Math.abs(row - 3.5), Math.abs(col - 3.5)) <= ring + 0.5 && LOGO_ROWS[row][col] !== ' ') pad(padAt(row, col), PAD_LOGO);
+      }
+    });
+    // The line and the wave, traced with a bright head.
+    LOGO_PATH.forEach(([row, col], i) => steps.push(() => {
+      pad(padAt(row, col), PAD_HEAD);
+      if (i > 0) pad(padAt(...LOGO_PATH[i - 1]), PAD_OFF);
+    }));
+    steps.push(() => pad(padAt(...LOGO_PATH[LOGO_PATH.length - 1]), PAD_OFF));
+    const times = steps.map((_, i) => i < 64 ? 0 : i < 68 ? 90 : 45);
+    times[times.length - 1] = 45;
+    let i = 0;
+    const next = () => {
+      if (mine !== booting || !pushOut) return;
+      while (i < steps.length) {
+        steps[i++]();
+        if (times[i - 1]) return setTimeout(next, times[i - 1]);
+      }
+      // Held, then the layout.
+      setTimeout(() => { if (mine !== booting) return; booting = 0; lights(); }, 900);
+    };
+    next();
+  }
+  function lights(off = false) {
+    if (!pushOut || (booting && !off)) return;
+    if (off) booting = 0;
+    for (let pad = 0; pad < 64; pad++) {
+      const note = padNote(pad), sound = played(note);
+      const step = ((note - base - layout.root) % 12 + 12) % 12;
+      const color = off || sound > 127 ? PAD_OFF : held.has(sound) ? PAD_DOWN : step === 0 ? PAD_C : layout.scale.includes(step) ? PAD_SCALE : PAD_OFF;
+      if (color === shown[pad]) continue;
+      shown[pad] = color;
+      sent.set((36 + pad) << 8 | color, performance.now());
+      try { pushOut.send([0x90, 36 + pad, color]); } catch { pushOut = null; return; }
+    }
+  }
+  // Which inputs are heard. Never the browser's own ports: Firefox on Linux shows its output
+  // as an input too once it is open, so whatever the page sends came back (aconnect,
+  // 2026-12-20). Of a Push, only its Live Port when it has one: it sends every pad on its
+  // User Port as well, which would play each note twice.
+  const OWN = /^(webmidi|input connection|output connection)/i;
+  function heardInputs() {
+    const all = [...midi.inputs.values()].filter((input) => !OWN.test(input.name || ''));
+    const live = all.some((input) => isPush(input) && /live port/i.test(input.name));
+    return all.filter((input) => !live || !isPush(input) || /live port/i.test(input.name));
+  }
+  function listen() {
+    const names = [];
+    const heard = heardInputs();
+    for (const input of midi.inputs.values()) {
+      input.onmidimessage = heard.includes(input) ? midiMessage : null;
+      if (heard.includes(input)) names.push(input.name || 'an input');
+    }
+    // The Push's output of the same name as an input of it, for the lights.
+    const pushInputs = heard.filter(isPush).map((input) => input.name);
+    const out = midiOn && !echoes ? [...midi.outputs.values()].find((output) => isPush(output) && pushInputs.includes(output.name)) ?? null : null;
+    if (out !== pushOut) { if (pushOut) lights(true); pushOut = out; shown.fill(-1); if (pushOut) boot(); }
+    if (els.push) els.push.hidden = !(midiOn && pushInputs.length);
+    els.midi.title = midiOn ? (names.length ? 'Playing from ' + names.join(', ') + '. Click to stop.' : 'No MIDI keyboard is connected; one connected now is heard.') : 'Play the keys from a MIDI keyboard connected to this computer. The browser asks first.';
+  }
+  function setMidi(on) {
+    midiOn = on;
+    els.midi.setAttribute('aria-pressed', String(on));
+    if (!on) { for (const sound of byMidi.values()) release(sound); byMidi.clear(); bendAt = 0; pressure = 0; send(); }
+    if (midi) listen();
+    if (!on) forget();
+  }
+  // The ports of an earlier answer let go: the next one has its own, and both would play a
+  // note twice.
+  function forget() {
+    if (!midi) return;
+    midi.onstatechange = null;
+    for (const input of midi.inputs.values()) input.onmidimessage = null;
+    midi = null;
+  }
+  // The Push's scale and key, kept for the next visit.
+  if (els.scale && els.root && els.mode) {
+    for (const [key, text] of SCALES) els.scale.append(new Option(text, key));
+    NAMES.forEach((text, i) => els.root.append(new Option(text, String(i))));
+    els.mode.append(new Option('In key', 'key'), new Option('Chromatic', 'chromatic'));
+    const set = (name, root, inKey) => {
+      const found = SCALES.find(([key]) => key === name) ?? SCALES[0];
+      const steps = inKey ? found[2] : CHROMATIC;
+      Object.assign(layout, { name: found[0], root: Math.max(0, Math.min(11, root | 0)), inKey, scale: found[2], steps, row: rowOf(steps) });
+      els.scale.value = layout.name;
+      els.root.value = String(layout.root);
+      els.mode.value = inKey ? 'key' : 'chromatic';
+    };
+    try { const kept = JSON.parse(localStorage.getItem('undead-sid.lab.pads') || '{}'); set(kept.scale, kept.root, kept.inKey !== false); } catch { set('major', 0, true); }
+    const changed = () => {
+      // Notes held from the pads are let go: their pads now play others.
+      for (const [key, note] of [...byMidi]) if (key >> 7 === 16) { release(note); byMidi.delete(key); }
+      set(els.scale.value, Number(els.root.value), els.mode.value === 'key');
+      try { localStorage.setItem('undead-sid.lab.pads', JSON.stringify({ scale: layout.name, root: layout.root, inKey: layout.inKey })); } catch {}
+      lights();
+    };
+    for (const select of [els.scale, els.root, els.mode]) select.addEventListener('change', changed);
+  }
+  // The pads go dark with the page.
+  addEventListener('pagehide', () => lights(true));
+  if (els.midi && navigator.requestMIDIAccess) {
+    els.midi.hidden = false;
+    els.midi.addEventListener('click', async () => {
+      if (midiOn) return setMidi(false);
+      // The click starts the sound: a MIDI note is no gesture the browser counts.
+      if (usable()) audio();
+      try {
+        // Asked again each time it is switched on: a browser that misses a keyboard plugged
+        // in later (Firefox on Linux, inferred) finds it then.
+        forget();
+        midi = await navigator.requestMIDIAccess();
+        midi.onstatechange = () => listen();
+        setMidi(true);
+      } catch (err) {
+        say('MIDI is not available: ' + (err.message || err.name) + '.');
+      }
+    });
+  }
 
   function octave(by) {
     base = Math.max(LOWEST_BASE, Math.min(HIGHEST_BASE, base + by));

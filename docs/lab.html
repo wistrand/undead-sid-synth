@@ -9,9 +9,9 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<script src="theme.js?v=2026.12.3zzzw"></script>
-<link rel="stylesheet" href="style.css?v=2026.12.3zzzw">
-<link rel="stylesheet" href="lab.css?v=2026.12.3zzzw">
+<script src="theme.js?v=2026.12.3zzzzl"></script>
+<link rel="stylesheet" href="style.css?v=2026.12.3zzzzl">
+<link rel="stylesheet" href="lab.css?v=2026.12.3zzzzl">
 </head>
 <body class="lab">
 
@@ -201,12 +201,19 @@
     </section>
 
     <section class="card keys off" id="keysCard" aria-label="Keyboard">
-      <h2 title="Plays the chosen instrument as the plugin and an export play it, on a chip of its own beside the tune; with none chosen, the first one. The filter's held values apply to it. While it sounds, the registers, the filter, the waveforms and the spectrum show it in place of the tune.">Keyboard <span class="what" id="keysWhat" aria-live="polite"></span></h2>
+      <h2 title="Plays the chosen instrument as the plugin and an export play it, on a chip of its own beside the tune; with none chosen, the first one. Play it with the mouse, the computer keys or a MIDI keyboard. The filter's held values apply to it. While it sounds, the registers, the filter, the waveforms and the spectrum show it in place of the tune.">Keyboard <span class="what" id="keysWhat" aria-live="polite"></span></h2>
       <div class="bar small">
         <button type="button" id="keysOn" aria-pressed="false" title="While on, the two rows from Z and from Q play notes, minus and equals move an octave, Escape turns it off">Computer keys</button>
+        <button type="button" id="keysMidi" aria-pressed="false" hidden title="Play the keys from a MIDI keyboard connected to this computer. The browser asks first.">MIDI</button>
         <button type="button" id="keysDown" class="only" aria-label="Octave down" title="Octave down. Key: minus, while computer keys are on"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
         <span class="mono" id="keysBase">C3</span>
         <button type="button" id="keysUp" class="only" aria-label="Octave up" title="Octave up. Key: equals, while computer keys are on"><svg class="icon" aria-hidden="true"><use href="#i-on"/></svg></button>
+      </div>
+      <div class="bar small" id="keysPush" hidden>
+        <span class="muted fine">Pads</span>
+        <select id="keysMode" aria-label="Layout of the Push's pads" title="In key: the scale's notes only, each row a fourth above the one below. Chromatic: every note, each row five semitones up, the scale's lit."></select>
+        <select id="keysScale" aria-label="Scale of the Push's pads" title="The scale of the Push's pads, as the Push has it with Live: its notes are lit white, the key's in cyan"></select>
+        <select id="keysRoot" aria-label="Key of the Push's pads" title="The key: the bottom left pad"></select>
       </div>
       <div class="piano" id="piano" role="group" aria-label="Keys"></div>
     </section>
@@ -244,6 +251,6 @@
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.3zzzw" type="module"></script>
+<script src="lab.js?v=2026.12.3zzzzl" type="module"></script>
 </body>
 </html>

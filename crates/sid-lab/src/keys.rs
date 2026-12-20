@@ -45,8 +45,10 @@ pub fn json(song: &Song) -> String {
         .map(|id| params::index_of(id).map_or("-1".to_string(), |index| index.to_string()))
         .collect::<Vec<_>>()
         .join(",");
+    // The pitch bend and its range, for a MIDI keyboard's wheel or a Push's touch strip.
+    let bend = [params::PITCH_BEND, params::BEND_RANGE].map(|id| params::index_of(id).map_or(-1, |index| index as i64));
     let rate = if song.frame_cycles as u64 != sid_player::PAL_FRAME_CYCLES { tune::bank_rate_comment(song.frame_cycles) } else { String::new() };
-    let mut out = format!("{{\"count\":{},\"model\":{model},\"filter\":[{filter}],\"frame\":{},\"rate\":{},\"patches\":[", params::COUNT, song.frame_cycles, crate::notes::quoted(&rate));
+    let mut out = format!("{{\"count\":{},\"model\":{model},\"filter\":[{filter}],\"bend\":[{},{}],\"frame\":{},\"rate\":{},\"patches\":[", params::COUNT, bend[0], bend[1], song.frame_cycles, crate::notes::quoted(&rate));
     for (number, patch) in song.patches.iter().enumerate() {
         if number > 0 {
             out.push(',');
