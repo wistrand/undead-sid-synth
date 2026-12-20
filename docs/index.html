@@ -19,8 +19,8 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<script src="theme.js?v=2026.12.3zzzc"></script>
-<link rel="stylesheet" href="style.css?v=2026.12.3zzzc">
+<script src="theme.js?v=2026.12.3zzzw"></script>
+<link rel="stylesheet" href="style.css?v=2026.12.3zzzw">
 </head>
 <body>
 
@@ -96,6 +96,36 @@
     <p class="hint">
       The plugin draws this panel pixel by pixel, without a GPU or a UI toolkit. The page
       runs the same code, compiled to WebAssembly.
+    </p>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="container">
+    <h2>SID Lab</h2>
+    <p>
+      The lab opens a <code>.sid</code> tune and shows what it does: every note on a timeline,
+      each instrument it plays, and every value it writes to the chip, fifty times a second.
+      It plays the tune itself, or only the notes and instruments the plugin found in it, so
+      you can hear what an export keeps. You can mute instruments, hold a register at a value
+      of your own, change the speed and the pitch, and look at the voices' waveforms and the
+      filter while it plays.
+    </p>
+    <p>
+      Each instrument can be played on a keyboard as the plugin plays it. Press Edit to change
+      its envelope, waveforms, pulse, pitch or filter by dragging them, hear the change in the
+      whole tune, and save the instruments as a bank for the plugin.
+    </p>
+    <figure class="labshot">
+      <a href="lab.html#s=kite_circuit"><img src="lab.png" width="1440" height="900" loading="lazy" alt="The SID Lab with Kite Circuit open. On the left the tune's instruments, in the middle a timeline of its notes over the pitches with lanes for envelopes, pulse width and filter cutoff below, on the right the filter's response curve and registers, a keyboard and the chosen instrument's details."></a>
+      <figcaption>
+        Kite Circuit, a tune written for this project, in the lab. Everything runs in your
+        browser; a tune you open is not uploaded.
+      </figcaption>
+    </figure>
+    <p class="labgo">
+      <a class="go" href="lab.html#s=kite_circuit">Try it with Kite Circuit</a>
+      <a href="lab.html">Open the lab</a>
     </p>
   </div>
 </section>
@@ -302,6 +332,6 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
   </div>
 </footer>
 
-<script src="player.js?v=2026.12.3zzzc" defer></script>
+<script src="player.js?v=2026.12.3zzzw" defer></script>
 </body>
 </html>

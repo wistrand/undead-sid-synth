@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzzc';
+const VERSION = '2026.12.3zzzw';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -16,6 +16,13 @@ const el = Object.fromEntries(['boxTool', 'groupBar', 'groupText', 'groupDown12'
 // The keyboard (lab-keys.js), what the analyzer gave for it until it is there, and its chip
 // while it sounds: { registers, envelopes }.
 let keyboard = null, instrumentsMade = null, live = null;
+// The instrument editor (lab-edit.js): the tune's sounds as the analyzer made them, the edited
+// lines by instrument ({ index: { line, original } }), the one being edited, and where the
+// edits are kept (the tune's MD5 and subsong). md5Of comes with the folder browser.
+let editor = null, soundsMade = null, edits = {}, editing = -1, editKey = null, md5Of = null, editWindow = null;
+// The notes' worker, which keeps the song for the edits' replays; the edits the extracted take
+// plays, as sent.
+let songWorker = null, replayed = '', replaying = false, replayTimer = 0;
 const make = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -85,6 +92,9 @@ let progress = {};
 function clearRecording() {
   keyboard?.instruments(null);
   instrumentsMade = null;
+  soundsMade = null; edits = {}; editKey = null;
+  songWorker = null; replayed = ''; replaying = false; clearTimeout(replayTimer);
+  closeEditor();
   live = null;
   for (const worker of workers) worker.terminate();
   workers = [];
@@ -441,6 +451,7 @@ function askReplay() {
   const it = workers.find((other) => other.song);
   if (!it || !complete) return;
   it.song = false;
+  songWorker = it;
   // The comparison takes the whole recording in one piece, 8 bytes a write (INPUT_MAX in
   // crates/sid-lab/src/lib.rs). A tune past that plays samples, and has no notes to compare.
   if (takes[0].writeCount > REPLAY_WRITES) {
@@ -454,13 +465,47 @@ function askReplay() {
   it.postMessage({ original }, [original.buffer]);
 }
 
+// The edits as the worker takes them: a line each, the instrument's number, a tab, the line.
+const editsText = () => Object.entries(edits).map(([index, { line }]) => index + '\t' + line).join('\n');
+// Plays the notes again with the edited instruments, a moment after the last change.
+function replayEdits() {
+  clearTimeout(replayTimer);
+  replayTimer = setTimeout(() => {
+    if (!songWorker || !workers.includes(songWorker) || !takes[1] || replaying) return;
+    const text = editsText();
+    if (text === replayed) return;
+    replaying = true;
+    songWorker.busy = true;
+    songWorker.heard = performance.now();
+    const original = takes[0].writes.slice(0, takes[0].writeCount * 2);
+    songWorker.postMessage({ original, edits: text }, [original.buffer]);
+  }, 500);
+}
+
 function onReplay(m) {
+  const again = m.edits !== undefined;
+  if (again) {
+    replaying = false;
+    replayed = m.edits;
+    // The old take's state workers stop; their places count again.
+    for (const it of workers.filter((other) => other.take === 1)) it.terminate();
+    workers = workers.filter((other) => other.take !== 1);
+    workersStarted = workers.length;
+    if (node) node.port.postMessage({ type: 'retake', take: 1 });
+    m.match.moves = match?.moves;
+  }
   match = m.match;
   takes[1] = { writes: m.writes, writeCount: m.writes.length / 2, frames: m.frames, frameCount: m.frames.length / FRAME_WORDS, end: takes[0].end, complete: true, points: [new Uint8Array(1 << 14), new Uint8Array(1 << 14)], pointCount: [0, 0], states: [[], []], ready: [0, 0], asked: [false, false] };
-  if (node) node.port.postMessage({ type: 'trace', take: 1, writes: m.writes, end: takes[1].end, complete: true });
+  if (node) node.port.postMessage({ type: 'trace', take: 1, writes: m.writes, end: takes[1].end, complete: true, renew: again });
   stateWorker(mos8580, 1);
   showMatch();
   updateButtons();
+  showNote();   // the instrument's moves are known now
+  overviewDirty = true;
+  dirty = true;
+  el.take1.title = replayed ? 'The analyzer\'s notes, played back with your changed instruments' : 'The analyzer\'s notes and instruments, played back on the same voices';
+  // Edits restored before the first replay, or made while this one ran.
+  replayEdits();
 }
 
 function showMatch() {
@@ -485,11 +530,22 @@ function showMatch() {
 
 function onNotes(m, it) {
   if (m.type !== 'progress') it.busy = false;
+  if (m.type === 'failed' && replaying) {
+    replaying = false;
+    return say('The changed instruments could not be played in the song: ' + m.text, true);
+  }
   if (m.type === 'replay') return onReplay(m);
   if (m.type === 'failed' && score) { progress.noReplay = m.text; showMatch(); return tell(); }
   if (m.type === 'progress') progress.notes = m.progress;
   else if (m.type === 'failed') { progress.notes = 1; progress.noNotes = m.text; showMatch(); }
-  else if (m.type === 'instruments') { instrumentsMade = m.instruments; keyboard?.instruments(m.instruments); keysChoose(); return; }
+  else if (m.type === 'instruments') {
+    instrumentsMade = m.instruments;
+    soundsMade = m.instruments.patches.slice();
+    keyboard?.instruments(m.instruments);
+    keysChoose();
+    restoreEdits();
+    return;
+  }
   else if (m.type === 'notes') {
     score = m.song;
     score.unnamed = score.notes.filter((note) => note[ROOT] < 0).length;
@@ -993,7 +1049,7 @@ function showInstruments() {
     const use = score.uses[index];
     const swatch = make('i', { className: 'swatch' });
     const title = plural(patch.count, 'note') + (use.path ? ', from ' + clock(use.first) + ' to ' + clock(use.last) : '');
-    const button = make('button', { type: 'button', className: 'name', title }, swatch, patch.name, make('span', { className: 'count', textContent: patch.count }), useStrip(use));
+    const button = make('button', { type: 'button', className: 'name', title }, swatch, make('span', { className: 'label', textContent: patch.name }), make('i', { className: 'mark', title: 'Changed in the editor' }), make('span', { className: 'count', textContent: patch.count }), useStrip(use));
     button.setAttribute('aria-pressed', String(index === instrument));
     button.addEventListener('click', (event) => {
       if (event.ctrlKey || event.metaKey) { if (!group.delete(index)) group.add(index); return showGroup(); }
@@ -1014,7 +1070,7 @@ function showInstruments() {
     shift.value = String(transposes.get(index) || 0);
     shift.classList.toggle('set', transposes.has(index));
     shift.addEventListener('change', () => { transpose(index, Number(shift.value)); shift.classList.toggle('set', transposes.has(index)); });
-    const item = make('div', { className: 'item' + (muted.has(index) ? ' muted' : '') }, button, shift, mute);
+    const item = make('div', { className: 'item' + (muted.has(index) ? ' muted' : '') + (edits[index] ? ' edited' : '') }, button, shift, mute);
     item.style.setProperty('--color', 'var(' + colorName(index) + ')');
     items.push(item);
     el.instruments.append(item);
@@ -1069,7 +1125,7 @@ function instrumentView(index, root) {
   for (const note of score.notes) if (note[PATCH] === index && note[ROOT] >= 0) keys.set(note[ROOT], (keys.get(note[ROOT]) || 0) + 1);
   const played = [...keys].sort((a, b) => a[0] - b[0]);
   const heading = make('h3', { textContent: 'Instrument ' + patch.name });
-  return [heading, facts([
+  return [heading, ...patchButtons(index), facts([
     ['Plays', plural(patch.count, 'note') + (played.length ? ', ' + noteName(played[0][0]) + ' to ' + noteName(played[played.length - 1][0]) : '')],
     ['MIDI notes', played.map(([key, count]) => noteName(key) + ' (' + key + ') ×' + count).join(', ')],
     ['In the export', 'MIDI track "' + patch.name + '", number ' + (index + 1)],
@@ -1079,7 +1135,178 @@ function instrumentView(index, root) {
     ['Pitch, semitones', pitch.text],
     ['Filter', patch.filter ? modeText(patch.filter[0]) + ', cutoff ' + patch.filter[1] + '/2047, resonance ' + patch.filter[2] + '/15' : 'not used'],
     ['After the note', patch.cut ? 'envelope set to ' + hex(patch.cut[1], 4) + ' after ' + plural(patch.cut[0], 'call') : ''],
-  ])];
+    ...movesOf(index),
+  ]), ...patchView(index)];
+}
+
+// ---- the instrument editor ----
+
+// An edited line as the synth plays it, from the page's own wasm: { sound } or { error }.
+function playLine(line) {
+  if (!scope?.edit_play || !instrumentsMade) return { error: 'the editor is not ready' };
+  const bytes = new TextEncoder().encode(line);
+  const at = scope.lab_input(bytes.length);
+  if (!at) return { error: 'the line is too long' };
+  new Uint8Array(scope.memory.buffer, at, bytes.length).set(bytes);
+  const ok = scope.edit_play(bytes.length, instrumentsMade.frame);
+  const text = new TextDecoder().decode(new Uint8Array(scope.memory.buffer, scope.lab_text(), scope.lab_text_length()).slice());
+  return ok ? { sound: JSON.parse(text) } : { error: text };
+}
+const lineOf = (index) => edits[index]?.line ?? instrumentsMade?.lines[index];
+// Takes an edited line: the keyboard plays it, the list marks it, the browser keeps it.
+function setLine(index, line) {
+  const original = instrumentsMade.lines[index];
+  if (line === original) return resetLine(index);
+  const made = playLine(line);
+  if (made.error) return made.error;
+  edits[index] = { line, original };
+  keyboard?.replace(index, made.sound);
+  keepEdits();
+  return '';
+}
+function resetLine(index) {
+  delete edits[index];
+  if (soundsMade) keyboard?.replace(index, soundsMade[index]);
+  keepEdits();
+  return '';
+}
+let keepTimer = 0;
+function keepEdits() {
+  replayEdits();
+  // Kept a moment after the last change: a drag changes the line at every move.
+  clearTimeout(keepTimer);
+  const key = editKey, kept = { ...edits };
+  if (key) keepTimer = setTimeout(() => editor?.save(key, kept), 400);
+  for (const [index, item] of items.entries()) item.classList.toggle('edited', Boolean(edits[index]));
+}
+// The edits kept for this tune, where the analysis still gives the line they were made from.
+async function restoreEdits() {
+  if (!editor || !md5Of || !instrumentsMade || !tune) return;
+  const key = md5Of(tune.bytes) + ':' + song, made = instrumentsMade;
+  editKey = key;
+  const kept = await editor.load(key);
+  if (instrumentsMade !== made) return;
+  for (const [index, { line, original }] of Object.entries(kept)) {
+    if (made.lines[index] !== original) continue;
+    const played = playLine(line);
+    if (played.error) continue;
+    edits[index] = { line, original };
+    keyboard?.replace(Number(index), played.sound);
+  }
+  keepEdits();
+  showNote();
+  showEditor();
+}
+function saveBank() {
+  if (!editor || !instrumentsMade) return;
+  const lines = instrumentsMade.lines.map((line, index) => lineOf(index));
+  const text = editor.bank({ title: about?.title, author: about?.author, released: about?.released, song, rate: instrumentsMade.rate, lines });
+  const base = (tune?.name || 'tune').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'tune';
+  const link = make('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: base + (song ? '-' + (song + 1) : '') + '.sidpatch' });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+// Edit, Back to the tune's and Save bank, right under the instrument's heading.
+function patchButtons(index) {
+  if (!editor || !instrumentsMade?.lines[index]) return [];
+  const edit = make('button', { type: 'button', textContent: 'Edit', title: 'Change this instrument in a window over the timeline: the keyboard plays it as changed' });
+  edit.addEventListener('click', () => openEditor(index));
+  const back = make('button', { type: 'button', textContent: 'Back to the tune\'s', title: 'Undo every change to this instrument', hidden: !edits[index] });
+  back.addEventListener('click', () => { resetLine(index); showNote(); showEditor(); });
+  const save = make('button', { type: 'button', textContent: 'Save bank', title: 'Every instrument of the tune as a .sidpatch bank, with your changes, in the track order of an export. Drop it on the plugin\'s panel.' });
+  save.addEventListener('click', saveBank);
+  return [make('div', { className: 'bar small' }, edit, back, save)];
+}
+function patchView(index) {
+  if (!editor || !instrumentsMade?.lines[index]) return [];
+  return [make('h3', { textContent: 'Patch line' + (edits[index] ? ', changed' : '') }), make('code', { className: 'patchLine', textContent: lineOf(index) })];
+}
+
+// The editor's window (declared at the top): not modal, so the keyboard and the list stay in
+// reach while it is open.
+function openEditor(index, focus = true) {
+  editing = index;
+  if (!editWindow) {
+    editWindow = make('dialog', { className: 'editWindow' });
+    editWindow.setAttribute('aria-label', 'Instrument editor');
+    // Escape closes it wherever the focus is, before the page's own use of the key.
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !editWindow.open) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeEditor();
+    }, true);
+    document.body.append(editWindow);
+  }
+  showEditor();
+  if (!editWindow.open) editWindow.show();
+  if (focus) editWindow.querySelector('.patchEdit button, .patchEdit input')?.focus({ preventScroll: true });
+}
+function closeEditor() {
+  editing = -1;
+  editWindow?.close();
+}
+function showEditor() {
+  if (!editWindow?.open && editing < 0) return;
+  const index = editing;
+  if (!editor || index < 0 || !instrumentsMade?.lines[index]) return closeEditor();
+  const name = score.patches[index]?.name || 'instrument';
+  const line = make('code', { className: 'patchLine', textContent: lineOf(index) });
+  const problem = make('p', { className: 'warn fine', hidden: true });
+  const title = make('h2', { textContent: 'Instrument ' + name + (edits[index] ? ', changed' : '') });
+  const close = make('button', { type: 'button', className: 'only', title: 'Close. Key: Escape' }, icon('close'));
+  close.setAttribute('aria-label', 'Close the editor');
+  close.addEventListener('click', closeEditor);
+  const back = make('button', { type: 'button', textContent: 'Back to the tune\'s', title: 'Undo every change to this instrument', hidden: !edits[index] });
+  back.addEventListener('click', () => { resetLine(index); showNote(); showEditor(); });
+  const save = make('button', { type: 'button', textContent: 'Save bank', title: 'Every instrument of the tune as a .sidpatch bank, with your changes, in the track order of an export' });
+  save.addEventListener('click', saveBank);
+  const p = editor.parse(lineOf(index));
+  const fields = p ? editor.form(make, p, () => {
+    const error = setLine(index, editor.compose(p));
+    problem.hidden = !error;
+    problem.textContent = error ? 'Not played: ' + error : '';
+    line.textContent = lineOf(index);
+    back.hidden = !edits[index];
+    title.textContent = 'Instrument ' + name + (edits[index] ? ', changed' : '');
+    showNote();
+  }, null, icon) : make('p', { className: 'warn', textContent: 'This line cannot be edited here.' });
+  editWindow.replaceChildren(
+    make('div', { className: 'editHead' }, title, close),
+    make('p', { className: 'muted fine', textContent: 'The keys play it as changed. Save bank writes every instrument of the tune, in the order of an export\'s tracks.' }),
+    fields, problem, line,
+    make('div', { className: 'bar small' }, back, save));
+}
+
+// What the recording shows the instrument doing that its patch cannot hold, and so neither
+// can the export (crates/sid-lab/src/moves.rs): known once the notes are compared.
+function movesOf(index) {
+  const moves = match?.moves;
+  if (!moves) return [];
+  const rows = [], lost = ' The export\'s instrument does not have this.';
+  const filter = moves.filter.patches.find((entry) => entry[0] === index);
+  if (filter) {
+    const [, notes, same, moving, absolute, curve] = filter;
+    const songMoves = moves.filter.moving > moves.filter.calls * 0.05;
+    if (moving && same >= 0.6) {
+      const end = curve[curve.length - 1];
+      rows.push(['Cutoff', (absolute ? 'from ' + curve[0] + ' to ' + end : (end > 0 ? 'up ' : 'down ') + Math.abs(end) + ' from where it was') + ' in ' + plural(curve.length, 'call') + ' from each note, in ' + Math.round(same * 100) + ' % of ' + plural(notes, 'filtered note') + '.' + lost]);
+    } else if (songMoves) rows.push(['Cutoff', 'moves with the song while it plays, not with its notes.' + lost]);
+  }
+  const ring = moves.rings.find((entry) => entry[0] === index);
+  if (ring && ring[3] >= 4) {
+    const [, isRing, isSync, , interval, intervalShare, fixed, fixedShare, stopped, gated] = ring;
+    const what = [isRing && 'ring modulation', isSync && 'hard sync'].filter(Boolean).join(' and ');
+    const by = stopped > 0.5 ? 'by the voice before it, which is stopped: nothing of it is heard'
+      : intervalShare >= 0.7 ? 'by the voice before it, ' + (interval === 0 ? 'at the same pitch' : signed(interval) + ' semitones from the note') + ' (' + Math.round(intervalShare * 100) + ' %)'
+      : fixedShare >= 0.7 ? 'by the voice before it, at one pitch whatever the note (' + hex(fixed, 4) + ')'
+      : gated >= 0.5 ? 'by the voice before it, which plays a part of its own'
+      : 'by the voice before it, at changing intervals';
+    rows.push(['Modulated', what + ', ' + by + '.' + lost]);
+  }
+  return rows;
 }
 
 const REGISTER = ['frequency low', 'frequency high', 'pulse width low', 'pulse width high', 'control', 'attack, decay', 'sustain, release'];
@@ -1113,8 +1340,11 @@ function writesTable(note) {
 
 // The instrument the keyboard plays: the one chosen in the list, else the selected note's.
 function keysChoose() {
-  if (!keyboard || !score) return;
+  if (!score) return;
   const index = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
+  // An open editor follows the instrument chosen, without taking the focus from the list.
+  if (editWindow?.open && index >= 0 && index !== editing) openEditor(index, false);
+  if (!keyboard) return;
   keyboard.choose(index, index >= 0 ? score.patches[index].name : '', index >= 0 ? pitch + (transposes.get(index) || 0) : 0);
 }
 
@@ -2447,7 +2677,9 @@ function stepCall(direction) {
 }
 
 document.addEventListener('keydown', (event) => {
-  if (!end || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!end || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  // Keys in the instrument editor are its own.
+  if (event.target.closest?.('dialog.editWindow')) return;
   const tag = event.target.tagName;
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
   if (event.code === 'Space' && tag !== 'BUTTON' && tag !== 'A') toggle();
@@ -2628,6 +2860,12 @@ async function openDemo(name) {
 el.open.addEventListener('click', () => el.file.click());
 el.file.addEventListener('change', () => { if (!folder?.file(el.file.files[0])) openFile(el.file.files[0]); el.file.value = ''; });
 for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => { button.blur(); openDemo(button.dataset.demo); });
+// lab.html#s=kite_circuit, as the front page links it: one of the page's own demos, opened at
+// once. The address's part after # is read as parameters, so that others can join it.
+{
+  const asked = new URLSearchParams(location.hash.slice(1)).get('s') + '.sid';
+  if ([...document.querySelectorAll('[data-demo]')].some((button) => button.dataset.demo === asked)) openDemo(asked);
+}
 el.songBack.addEventListener('click', () => open(tune.bytes, tune.name, song - 1, machine));
 el.songOn.addEventListener('click', () => open(tune.bytes, tune.name, song + 1, machine));
 // Another machine is another run of the tune's code: the recording is made again.
@@ -2644,6 +2882,8 @@ let folder = null;
 import('./lab-folder.js?v=' + VERSION)
   .then((made) => {
     // Its Open button takes the place of the page's own, which opens a file alone.
+    md5Of = made.md5;
+    restoreEdits();
     folder = made.start({
       make, icon, after: el.open, bar: $('tuneBar'), open, pickFile: () => el.file.click(),
       demos: [...document.querySelectorAll('#demos [data-demo]')].map((button) => [button.textContent.trim(), () => openDemo(button.dataset.demo)]),
@@ -2670,9 +2910,16 @@ import('./lab-keys.js?v=' + VERSION)
     });
     keyboard.edit(edit);
     if (instrumentsMade) keyboard.instruments(instrumentsMade);
+    // Edits restored before the keyboard was there.
+    for (const [index, { line }] of Object.entries(edits)) { const played = playLine(line); if (!played.error) keyboard.replace(Number(index), played.sound); }
     keysChoose();
   })
   .catch((err) => say('The keyboard could not be loaded: ' + err.message, true));
+
+// The instrument editor (declared at the top).
+import('./lab-edit.js?v=' + VERSION)
+  .then((made) => { editor = made; restoreEdits(); showNote(); })
+  .catch((err) => say('The instrument editor could not be loaded: ' + err.message, true));
 
 // The list an earlier, never public way of browsing kept in this browser.
 try { caches.delete('undead-sid.hvsc').catch(() => {}); } catch (err) { /* no cache storage here */ }

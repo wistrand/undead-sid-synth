@@ -265,6 +265,12 @@ export function start({ els, model, volume, chip, first }) {
       tell();
       send();
     },
+    // An instrument as edited, or as the analyzer made it again: { values, program }.
+    replace(index, made) {
+      if (!data?.patches[index]) return;
+      data.patches[index] = made;
+      if (index === chosen) send();
+    },
     // The page's held register bits: its filter holds apply to the keys too.
     edit(made) { edit = made; send(); },
     model() { send(); },

@@ -45,8 +45,21 @@ function notes(m) {
 }
 
 // After the notes, in the same worker: the analyzer's song is still here.
+// With edits (the lab's instrument editor): the tune's writes, then the edited lines.
 function replay(m) {
-  put(new Uint8Array(m.original.buffer, m.original.byteOffset, m.original.byteLength));
+  const original = new Uint8Array(m.original.buffer, m.original.byteOffset, m.original.byteLength);
+  if (m.edits !== undefined) {
+    const edits = new TextEncoder().encode(m.edits), both = new Uint8Array(original.length + edits.length);
+    both.set(original);
+    both.set(edits, original.length);
+    put(both);
+    if (!x.replay_edit(m.original.length / 2, edits.length)) throw new Error(text());
+    const writes = words(x.replay_writes(), x.replay_writes_length());
+    const frames = words(x.replay_frames(), x.replay_frames_length());
+    postMessage({ type: 'replay', writes, frames, match: JSON.parse(text()), edits: m.edits }, [writes.buffer, frames.buffer]);
+    return;
+  }
+  put(original);
   if (!x.replay_make(m.original.length / 2)) throw new Error(text());
   const writes = words(x.replay_writes(), x.replay_writes_length());
   const frames = words(x.replay_frames(), x.replay_frames_length());

@@ -13,7 +13,10 @@ Early test build.
 - The lab page lists findings about a tune, such as a filter that is written but never heard.
 - The lab page plays a tune as soon as it is opened.
 - The lab page has a keyboard that plays a tune's instruments as the plugin plays them.
+- The lab page edits a tune's instruments by dragging their envelope, waveforms, pulse, pitch and filter, plays them on its keyboard and in the extracted song as changed, and saves them as a bank for the plugin.
 - The lab page's cards on the right fold to their title.
 - The web pages have a button for dark or light colors.
+- The front page shows the lab, with a link that opens it on Kite Circuit.
+- The lab page says when an instrument's filter cutoff moves or its voice is ring modulated or synced, which its exported instrument does not keep.
 
 The Windows build has not been run in a DAW.

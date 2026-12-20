@@ -1,8 +1,9 @@
 # Plan: the lab's instrument editor
 
-Status: planned (user, 2026-12-20), nothing built. The lab plan's next item in
-[plan.md](plan.md) ("an instrument editor that saves `.sidpatch`, played from a MIDI
-keyboard where the browser has Web MIDI") is this plan.
+Status: the editor of the patch line is built (user, 2026-12-20: it edits the patch line, not the
+panel's knobs, so that what it saves is a bank the plugin reads); editing tables, slides and swells
+is not. Linked from the lab entry in
+[plan.md](plan.md).
 
 ## What an instrument is
 
@@ -17,78 +18,69 @@ The lab already has both for every instrument: `notes_instruments`
 (`crates/sid-lab/src/keys.rs`) gives them to the keyboard (`docs/lab-keys.js`), which plays
 them in the front page's worklet as the plugin does.
 
+## Built (2026-12-20)
+
+- `docs/lab-edit.js`: the line parsed into fields and made again (`parse`, `compose`; a round
+  trip gives every line of a local HVSC sample back unchanged), the fields and their drawings
+  (`form`, `envelope`, `plot`), the bank (`bank`) and the edits kept in IndexedDB
+  `undead-sid.edits` under the tune's MD5 and subsong.
+- `crates/sid-lab/src/keys.rs`: the instruments message carries each instrument's line as
+  the export's bank writes it (the song on PAL, `tune::on_pal`), the program step and the
+  bank's rate line; `edit_play` turns a line into the synth's values and program, in the
+  page's own instance of the wasm.
+- In the Note card, under the instrument's heading: Edit, "Back to the tune's" and Save
+  bank; the line itself after the facts. The list marks changed instruments with a dot after the
+  name.
+- Edit opens a window over the timeline that is not modal: the list, the timeline and the
+  keyboard stay in use. It follows the instrument chosen in the list or by a note, and
+  closes with Escape. Keys typed in it never reach the timeline.
+- The envelope, the waveform steps, the pulse width, the pitch and the filter are drawings
+  with handles to drag, the buttons and numbers under them. Waveform and filter mode
+  buttons use the lab's icons. A table is drawn and kept; a slide or a swell is named and
+  kept.
+- Each change is played by the keyboard at once and kept 0.4 s after the last one. An edit
+  kept for a tune is used again only where the analysis gives the same line it was made
+  from.
+- The edit in the song: half a second after the last change, the notes' worker plays the
+  notes again with the edited lines (`replay_edit`, `replay::edited`; for an NTSC tune the
+  song's own pitch is kept where the edit left it), and the page puts that in place of the
+  Extracted take, the comparison included. A take that plays starts over where it is (the
+  worklet's `retake` message, then its `trace` with `renew`); the old take's state workers
+  stop and their places count again against the page's limit of workers.
+- Not yet: editing tables, slides and swells, the export with the edits.
+
 ## What it edits (user, 2026-12-20)
 
-Everything the published formats express, nothing that needs a new one.
+The patch line (`.sidpatch`, owned by `undead-sid`), not the panel's knobs: a bank the lab
+saves is one the plugin reads. Everything the line expresses, nothing that needs a new format.
 
-| Effect                                      | Where   | In the editor                                                   |
-|---------------------------------------------|---------|-----------------------------------------------------------------|
-| Envelope, voice tune, filter routing        | knobs   | edited from the first version; read with or without a program   |
-| Filter cutoff, resonance, mode              | knobs   | edited from the first version; fixed per patch                  |
-| Ring, sync, pitch sweep                     | knobs   | edited from the first version, for patches without a program    |
-| Waveform steps (8, a loop), gate ticks      | program | edited from the first version, as cells                         |
-| Combined waveforms                          | program | edited from the first version, other bits of the same cell      |
-| Pulse: fixed, sweep, swing, wrap            | program | edited from the first version                                   |
-| Arpeggio, fall                              | program | edited from the first version                                   |
-| Pitch table, swell, speed, cut              | program | shown first (step 3), edited later (step 4)                     |
-| Ring and sync bits in program steps         | program | shown with a warning and a way to clear them, never offered     |
-| Test bit, filter sweeps                     | none    | not edited: no published format has them                        |
+| Effect                                  | In the line          | In the editor                                       |
+|-----------------------------------------|----------------------|-----------------------------------------------------|
+| Envelope                                | `adsr`               | drawn, three handles, and four numbers              |
+| Waveform steps (8, a loop), gate        | wave program         | drawn steps with lengths to drag, waveform buttons  |
+| Combined waveforms                      | wave program         | several waveform buttons on in one step             |
+| Pulse: fixed, sweep, wrap, between two  | pulse                | drawn width over 48 calls, handles, numbers         |
+| Arpeggio, fall, vibrato                 | pitch                | drawn semitones over 48 calls, handles, numbers     |
+| Pitch table, slide, swell               | pitch                | table drawn, kept; slide and swell named, kept      |
+| Filter mode, cutoff, resonance          | filter               | drawn response, one handle, mode buttons, numbers   |
+| Cut after the note                      | `cut@`               | a switch, calls and an envelope value               |
+| Ring and sync bits in steps             | wave program         | shown with a warning and a way to clear them        |
+| Test bit, filter sweeps, modulator      | none                 | not edited: no published format has them            |
 
-- Always grey out the knobs a program replaces: waveform, pulse width and its sweep,
-  arpeggio, vibrato, ring, sync and pitch sweep are not read while a patch has a program
-  (`sid-instrument`, `Patch::program` and `Patch::is_source`). Envelope, tune, filter and
-  routing are.
-- Never offer ring or sync in a program step: with a program no voice is kept as the
-  modulator, so the bits modulate against whatever the voice before it plays. Steps that
-  have them from a tune say so ("depends on the other voices").
-- Always offer "remove the program": the patch becomes knobs only through
-  `sid_params::tune::to_knobs`, which names what is lost.
+- Never offer ring or sync in a step: with a program no voice is kept as the modulator, so
+  the bits modulate against whatever the voice before it plays.
+- Knob values (voice tune, vibrato knobs, routing) are not in a line and not edited.
 
 ## Steps
 
-Build 1 and 3 together, then 2. Build 4 only if 3 shows that programs are wanted for
-changing and not only for reading.
+1 and 3 were built as the patch line editor above, not as the panel (user, 2026-12-20), and 2
+as the edit in the song. Left:
 
-### 1. Values in the real panel
+### 4. Tables, slides and swells edited
 
-- An Edit button on an instrument opens the front page's panel (`undead_sid.wasm`, `ui_*`)
-  in the lab with that instrument's values and program. The lab loads the module already
-  for the keyboard.
-- `sid-web` reads the panel's values and program (`ui_values`, `ui_program`) but has no
-  export to set them: add `ui_set(values, program)` (inferred from the export list, not
-  from reading the code behind it).
-- The keyboard plays the edited instrument at once: it takes the same values and program.
-- An edited instrument is marked in the list and has a way back to the tune's, as the
-  filter's held values have.
-- Edits are kept in IndexedDB under the tune's MD5, as kept tunes are, and survive a reload.
-- Save as `.sidpatch`: the bank of the tune's instruments with the edits, droppable on the
-  plugin as it is.
-- Web MIDI input for the keyboard where the browser has it: small, and named by the plan.
-- Place: the panel is 480x422 at its smallest, so a dialog over the timeline or in the
-  timeline's place while editing, not the narrow right column.
-
-### 2. The edit in the song
-
-- The lab's Extracted playback plays the found notes through the instruments
-  (`replay::make` takes the analyzed song with its patches). Run it again with the edited
-  patches, so the whole tune plays with the edit, and the timeline and the comparison show
-  what it changed.
-- A run takes about a second for a usual tune (estimate); long tunes need a progress line.
-
-### 3. The program, read-only
-
-- Per instrument: the waveform steps as a strip of wave marks with their ticks, the pulse
-  and pitch modes in words (for example "arpeggio 0 +4 +7, 2 ticks a step"), the table as a
-  small graph of pitch over ticks.
-- Needs no new wasm: the bytes are in the keyboard's data already.
-
-### 4. The program, edited
-
-- Waveform steps as cells to click, the modes as menus, ticks, deltas and offsets as
-  fields, the table drawn by dragging.
-- Each change encodes the 304 bytes again and reaches the keyboard and the replay.
+- The table drawn by dragging its steps; slide and swell as fields. Only if the drawn
+  table shows they are wanted for changing and not only for reading.
 - Never produce what format 4 does not allow: eight wave steps, 64 table steps, its modes.
-  The plugin's PROGRAM switch must read the result unchanged.
 
 ## Rules
 
@@ -101,13 +93,19 @@ changing and not only for reading.
 
 ## Open questions
 
+- Measured (2026-12-20, `crates/sid-lab/src/moves.rs`, shown in the lab's Note card): per
+  instrument, whether the cutoff starts the same curve with its notes (a filter program of
+  its own) or moves with the song, and what modulates a voice with ring or sync: the voice
+  before it at a steady interval, at one pitch, stopped, or playing a part of its own. A
+  local run over HVSC (numbers not kept here, tune-derived) found song-level sweeps far more
+  common than instrument ones, and most ring and sync against a voice playing its own part,
+  which no instrument field can hold; a steady interval or a fixed pitch is the minority
+  that a modulator field would fix.
 - A format 5, the user's decision: a filter lane (cutoff sweeps, the strongest case), a
   modulator for ring and sync with a program (interval and waveform of the source voice),
   in one new format number. Formats 1 to 4 stay as they are. The editor does not wait for
   it.
 
-- Whether the panel's own patch stepper and file drop stay on in the lab, or are hidden
-  there.
 - Whether an edit applies to one instrument or to all instruments that share its values.
 - How the edited bank and the export's MIDI go together: export with the edits, or the
   tune's instruments only.

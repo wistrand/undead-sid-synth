@@ -21,6 +21,7 @@ use core::ptr::addr_of_mut;
 
 pub mod findings;
 pub mod keys;
+pub mod moves;
 pub mod notes;
 pub mod play;
 pub mod replay;
@@ -182,6 +183,15 @@ pub extern "C" fn notes_finish() -> i32 {
     }
 }
 
+/// An edited patch line, the first `length` bytes of the input, as the front page's synth
+/// plays it ([keys::play]), its programs a step every `frame_cycles`: returns 1 with it as JSON
+/// in the text, or 0 with why the line is no patch. Needs no tune: the page's own instance.
+#[no_mangle]
+pub extern "C" fn edit_play(length: u32, frame_cycles: u32) -> i32 {
+    let line = String::from_utf8_lossy(input(length)).into_owned();
+    answer(keys::play(&line, frame_cycles))
+}
+
 /// The instruments [notes_finish] found, as the front page's synth plays them: returns 1
 /// with them as JSON in the text ([keys::json]).
 #[no_mangle]
@@ -199,7 +209,33 @@ pub extern "C" fn notes_instruments() -> i32 {
 #[no_mangle]
 pub extern "C" fn replay_make(count: u32) -> i32 {
     let Some(song) = global!(SONG) else { return answer(Err("nothing was analyzed".to_string())) };
-    let (made, text) = replay::make(song, input(count.saturating_mul(8)));
+    let original = input(count.saturating_mul(8));
+    let (made, text) = replay::make(song, original);
+    // What the instruments do that their patches cannot hold, in the same answer.
+    let writes: Vec<sid_core::RegWrite> =
+        original.chunks_exact(8).map(|write| sid_core::RegWrite { cycle: u32::from_le_bytes([write[0], write[1], write[2], write[3]]) as u64, addr: write[4], val: write[5] }).collect();
+    let moves = moves::measure(song, &writes, replay::shift(song)).json();
+    let text = format!("{},\"moves\":{}}}", &text[..text.len() - 1], moves);
+    *global!(REPLAY) = Some(made);
+    answer(Ok(text))
+}
+
+/// [replay_make] again with edited instruments: the input is the tune's `count` writes, then
+/// `edits` bytes of text, a line each, the instrument's number, a tab and its patch line as
+/// the lab's editor made it ([replay::edited]). The comparison is with the tune's own, so it
+/// says how far the edits took the instruments from it; without moves, which the
+/// recording alone decides.
+#[no_mangle]
+pub extern "C" fn replay_edit(count: u32, edits: u32) -> i32 {
+    let Some(song) = global!(SONG) else { return answer(Err("nothing was analyzed".to_string())) };
+    let length = count.saturating_mul(8) as usize;
+    let input = input(length as u32 + edits);
+    let (original, edits) = input.split_at(length.min(input.len()));
+    let song = match replay::edited(song, &String::from_utf8_lossy(edits)) {
+        Ok(song) => song,
+        Err(why) => return answer(Err(why)),
+    };
+    let (made, text) = replay::make(&song, original);
     *global!(REPLAY) = Some(made);
     answer(Ok(text))
 }

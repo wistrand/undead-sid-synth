@@ -127,6 +127,12 @@ figure.shot {
   border-radius: 10px;
   padding: 20px;
 }
+figure.labshot { margin: 18px 0 0; }
+figure.labshot img { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--border); }
+figure.labshot figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 8px; }
+.labgo { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.labgo a.go { color: var(--accent); font-weight: 700; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px; text-decoration: none; }
+.labgo a.go:hover { color: var(--bg); background: var(--accent); }
 figure.shot img { display: block; width: 100%; max-width: 720px; height: auto; margin: 0 auto; border-radius: 4px; }
 /* The live panel (player.js) takes the screenshot's place once its wasm has loaded. Its
    backing store is sized to device pixels, so no smoothing applies; pixelated covers the

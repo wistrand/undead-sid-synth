@@ -84,6 +84,10 @@ class LabProcessor extends AudioWorkletProcessor {
       if (m.writes.length) take.parts.push(m.writes);
       take.end = m.end;
       take.complete = m.complete;
+      if (m.renew && m.take === this.take) this.renew();
+    } else if (m.type === 'retake') {
+      // Made again (the lab's edited instruments): the chips that play it start over there.
+      this.takes[m.take] = { parts: [], end: 0, complete: false, states: [[], []] };
     } else if (m.type === 'states') {
       for (let at = 0; at < m.blobs.length; at += m.size) this.takes[m.take].states[m.mos8580].push(m.blobs.subarray(at, at + m.size));
     } else if (m.type === 'loop') {

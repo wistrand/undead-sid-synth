@@ -149,6 +149,52 @@
 }
 .card .fold .icon { transition: transform 0.15s; }
 .card.folded .fold .icon { transform: rotate(-90deg); }
+/* The instrument editor (lab-edit.js). */
+.patchLine { display: block; font-family: var(--mono); font-size: 0.75rem; overflow-wrap: anywhere; background: var(--key); border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; }
+.patchEdit { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; font-size: 0.9rem; }
+/* The editor's window, over the timeline; the keyboard on the right stays in reach. */
+dialog.editWindow { position: fixed; z-index: 30; left: max(16px, calc(50vw - 560px)); top: 130px; margin: 0; width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 150px); overflow: auto;
+  padding: 16px 20px; color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+.editWindow .editHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.editWindow .editHead h2 { margin: 0; }
+.editWindow .editLabel { flex-basis: 7.5em; }
+svg.plot { flex: 1 1 300px; max-width: 440px; height: auto; background: var(--key); border-radius: 6px; touch-action: none; }
+svg.plot .grid { stroke: var(--border); stroke-width: 1; }
+svg.plot .shape { fill: none; stroke: var(--accent-2); stroke-width: 2; stroke-linejoin: round; }
+svg.plot .handle { fill: var(--panel); stroke: var(--accent); stroke-width: 2.5; cursor: grab; }
+svg.plot .handle:hover, svg.plot .handle.held { fill: var(--accent); }
+svg.plot .label { fill: var(--muted); font: 10px var(--mono); }
+svg.plot .silent { fill: none; stroke: var(--border); stroke-dasharray: 3 3; }
+svg.envelope { flex: 1 1 300px; max-width: 440px; height: auto; background: var(--key); border-radius: 6px; touch-action: none; }
+svg.envelope .grid { stroke: var(--border); stroke-width: 1; }
+svg.envelope .shape { fill: none; stroke: var(--accent-2); stroke-width: 2.5; stroke-linejoin: round; }
+svg.envelope .handle { fill: var(--panel); stroke: var(--accent); stroke-width: 2.5; cursor: grab; }
+svg.envelope .handle:hover, svg.envelope .handle:focus, svg.envelope .handle.held { fill: var(--accent); outline: none; }
+svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
+.editRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.editLabel { flex: 0 0 5.6em; color: var(--muted); }
+.patchEdit .steps { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.patchEdit .step { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.patchEdit .stepNo { width: 1.2em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lab .patchEdit button.bit { min-height: 28px; padding: 0 6px; font-size: 0.75rem; }
+.lab .patchEdit button.bit.only { width: 32px; padding: 0; justify-content: center; }
+.lab .patchEdit button.bit[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.lab .patchEdit button.warn, .patchEdit span.warn { min-height: 26px; padding: 0 6px; font-size: 0.75rem; color: var(--warn); border-color: var(--warn); }
+.lab .patchEdit input.num, .lab .patchEdit input.text { min-width: 0; flex: none; padding: 2px 4px; font: inherit; font-variant-numeric: tabular-nums; }
+.lab .patchEdit input.text { width: 8em; }
+.lab .patchEdit select { width: auto; max-width: 11em; flex: none; }
+.lab .patchEdit .editRow > button:not(.bit) { flex: none; }
+.warn { color: var(--warn); }
+/* One line whatever the name: a long one is cut, and a changed one has a dot, not a word. */
+#instruments .item button.name { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 6px; row-gap: 3px; align-items: center; }
+#instruments .item button.name .label { grid-column: 2 / 4; grid-row: 1; }
+#instruments .item button.name .mark { grid-column: 3; grid-row: 1; justify-self: end; }
+#instruments .item.edited button.name .label { padding-right: 10px; }
+#instruments button.name .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#instruments .item button.name .use { grid-column: 1 / 3; grid-row: 2; }
+#instruments .item button.name .count { grid-column: 3; grid-row: 2; font-size: 0.75rem; line-height: 1; }
+#instruments .item .mark { width: 0; height: 7px; border-radius: 50%; background: var(--accent-2); visibility: hidden; }
+#instruments .item.edited .mark { width: 7px; visibility: visible; }
 .card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; }
 #findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 #findings > p { margin: 0; }

@@ -2,6 +2,7 @@
 //! are the tune's: [sid_player::recon], in the form the page has the tune's recording in.
 
 use sid_core::RegWrite;
+use sid_player::patch::Patch;
 use sid_player::recon::{self, Share};
 use sid_player::song::Song;
 
@@ -25,6 +26,35 @@ pub fn shift(song: &Song) -> u64 {
     let mut phases: Vec<u64> = song.notes.iter().map(|note| note.start_cycle % frame_cycles(song)).collect();
     phases.sort_unstable();
     phases.get(phases.len() / 2).copied().unwrap_or(0)
+}
+
+/// The song with some instruments replaced: `edits` has a line each, the instrument's number,
+/// a tab and its patch line. Lines are as the export's bank writes them, on PAL
+/// ([sid_params::tune::on_pal]); for an NTSC tune the register values a table or a swell holds
+/// are for the PAL clock, so where the edit left the pitch as the tune had it, the song's own
+/// is kept. The editor changes no table or swell, and arpeggio, fall and vibrato are in
+/// semitones, the same on both.
+pub fn edited(song: &Song, edits: &str) -> Result<Song, String> {
+    let mut out = song.clone();
+    let on_pal = sid_params::tune::on_pal(song.clone());
+    for line in edits.lines().filter(|line| !line.trim().is_empty()) {
+        let (number, text) = line.split_once('\t').ok_or("an edit without its instrument's number")?;
+        let index: usize = number.trim().parse().map_err(|_| format!("no instrument number: {number}"))?;
+        if index >= out.patches.len() {
+            return Err(format!("no instrument {index}"));
+        }
+        let Some(mut patch) = Patch::parse_line(text)? else { continue };
+        if patch.wave.is_empty() {
+            return Err("an edit with no waveform step".to_string());
+        }
+        if patch.pitch == on_pal.patches[index].pitch {
+            patch.pitch = song.patches[index].pitch.clone();
+        }
+        // The analyzer's name stays: the notes and the export know the instrument by it.
+        patch.name = song.patches[index].name.clone();
+        out.patches[index] = patch;
+    }
+    Ok(out)
 }
 
 /// `original`: the tune's writes as the recorder's words. Also gives the comparison as JSON:
