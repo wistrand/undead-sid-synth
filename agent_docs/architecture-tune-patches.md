@@ -2,8 +2,7 @@
 
 How a dropped `.sid` file becomes playable patches, how a patch's register program reaches
 the chip, and what is saved. Built 2026-12-13; works in REAPER 7.86 on Linux x64 (user).
-The history, measurements in full and open items are in [plan.md](plan.md), "Open
-questions", "Tune-extracted patches".
+The history, measurements in full and open items are under "History" at the end.
 
 ## What the user gets
 
@@ -251,7 +250,7 @@ patches are from. It is not the patches playing.
   to the factory list, the first factory patch if a tune patch was loaded, no program).
   The plugin and the standalone have no control for it; another drop replaces the list.
 - With TIGHT off, a note on a voice that still sounds mostly starts about 33 ms late: the
-  chip's envelope counter has to wrap. With it on, 12 ms at most ([plan.md](plan.md),
+  chip's envelope counter has to wrap. With it on, 12 ms at most ([architecture-plugin.md](architecture-plugin.md),
   "Tight timing"). A tune that calls its player several times a frame can then lose a
   program's first steps to the wait.
 - No lights on the keys for which voice plays.
@@ -287,3 +286,21 @@ wrote pitch tables and have not been measured again.
 The unit tests cover the program bytes in all four formats, the slot, the state section, the
 call rate and which knobs a table sets. The panel and the
 page's audio path were checked by driving `docs/undead_sid.wasm` under Deno.
+
+## History
+
+Moved from the plan when the parts were built.
+
+**Tune-extracted patches (user, 2026-12-13): built, in use on Linux.** Drop a `.sid` file on the panel and its instruments become patches, each as knob values and as a register program, with a switch between the two. How it works, what is saved and the rules are in [architecture-tune-patches.md](architecture-tune-patches.md). Works in REAPER 7.86 on Linux x64 (user, 2026-12-13): the drop, the programs, save and reopen, the switch.
+- Decisions (user, 2026-12-13): the knob conversion is good enough as the editable form; the register program is wanted as well, as the faithful form; one program for all three voices; envelope and filter knobs stay live under a program.
+- It needs `undead-sid` at `8f8b76f` or later (pushed 2026-12-13): `Program` in `sid-instrument`, and in `sid-player`'s extractor the RSID host, the stepwise `Extractor` and a fixed order for instruments with equal note counts. This repository built against that commit on 2026-12-13 with the same audio from the page's wasm as before. Still a path dependency, and staying one for now (user, 2026-12-13: keep the path for a while, both repositories are changing together). Pin the revision before a published build (see "Depending on `undead-sid`").
+- Open: the host's undo does not restore a program; a subsong is picked with the panel's stepper but not remembered across a reload; the patch list is not saved with the project; no key lights; a drop in a host on Windows and a real drag onto the standalone window are untested (drags work in a host on Linux and macOS and onto the page: user, 2026-12-14). Said to users since 2026-12-13 (user: it has to ship before the feature does, and best on the panel at the drop): a two-line notice on the panel, a section in `docs/INSTALL.md`, `README.md` and the web page. Still to do at the first release: repeat it in the release notes.
+- Found on the way: notes of patches whose attack is faster than their release speak about 30 ms late. Closed 2026-12-15 by "Tight timing" above, without a hard restart.
+- Open before a release: `sid-standalone` links `specmetric` and keeps the extractor's own synth (`crates/sid-standalone/src/tune.rs`) only for the `--wav` comparison. Keep it as a check tool or put it behind a feature.
+- Review of 2026-12-13 fixed: the patch list was lost when the window closed (now in `sid_editor::Kept`); the patch load at the end of reading was not handed to the host on Windows and macOS (the frame timer now calls the wake-up); reading took over 3 s in the plugin (two slices per frame now); a pulse sweep step could overflow on a very long note; the PROGRAM highlight stuck when the pointer left.
+- Since 2026-12-14 it needs `undead-sid` at `f565fc3` or later: `PitchProgram::Table` and `Program::speed` in `sid-instrument`, `Song` and the MIDI writer in `sid-player`. The stored program is format 2 since then (304 bytes, with speed and pitch table); format 1 still loads.
+- Since the evening of 2026-12-14 the stored program is format 3: the same 304 bytes with `gate_ticks` and `cut`, which `undead-sid` added so that a tune's drums and note ends come out as the tune had them. Formats 1 and 2 still load. Exports of several tunes made with it from the panel in REAPER play right in REAPER and Live (user, 2026-12-14: "works fine").
+- Since 2026-12-16 a program whose waveform steps repeat (`wave_loop`) or whose pulse width goes round past its end (`PulseProgram::Wrap`) or whose vibrato grows (`PitchProgram::Swell`) is stored as format 4, in the same 304 bytes; all others stay format 3, so an older build still reads them. Final since 2026-12-17 (user), before any release wrote it: formats 1 to 4 are fixed, and anything new takes format 5.
+- Tests: 64 passed on 2026-12-15 12:15 (`sid-draw` 8, `sid-editor` 1, `sid-params` 49, `sid-vst3` 6). 61 passed on 2026-12-15 11:15 (2026.12.1) and 10:53 (`sid-draw` 8, `sid-params` 47, `sid-vst3` 6), 60 at 10:29, 59 at 09:46. 57 on 2026-12-14 21:19 and 20:51 (workspace: `sid-draw` 8, `sid-params` 43, `sid-vst3` 6), the two new ones the packer's. 55 at 20:35 and 19:41. 43 at 12:24; 35 after program format 2 that morning.
+
+**New in v2026.12.1 (2026-12-14): a subsong stepper, a PLAY button and a label in the saved state.** The stepper reads another subsong of a dropped file; PLAY plays the tune itself so the user hears which one it is; the label (`NAME` section) lets a reloaded project say whose sound it holds. They work in REAPER on Linux (user). Detail in [plan-song-export.md](plan-song-export.md), "Export from the panel", and [architecture-tune-patches.md](architecture-tune-patches.md).

@@ -8,6 +8,27 @@ export const spoken = (name) => name.replace(/\.sid$/i, '').replaceAll('_', ' ')
 // Text as the search compares it, of a path and of what is typed alike: only letters,
 // digits and the slashes, and letters that stand alone in a row as one word, so that
 // L_O_C_O, "l.o.c.o" and loco are the same.
+// How many letters wrong, missing, extra or swapped turn one word into the other, counted up
+// to most + 1 (then it is far).
+function slips(a, b, most) {
+  let before = null, row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    let least = i;
+    for (let j = 1; j <= b.length; j++) {
+      let cost = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (before && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cost = Math.min(cost, before[j - 2] + 1);
+      next.push(cost);
+      least = Math.min(least, cost);
+    }
+    if (least > most) return most + 1;
+    before = row; row = next;
+  }
+  return row[b.length];
+}
+// A search finding fewer than this looks for words with slips too.
+const FUZZY_BELOW = 30;
+
 const plain = (text) => text.toLowerCase().replace(/\.sid$/, '').replace(/['’]/g, '').replace(/[^a-z0-9/]+/g, ' ')
   .replace(/(?<![a-z0-9])[a-z](?: [a-z](?![a-z0-9]))+/g, (letters) => letters.replaceAll(' ', ''));
 
@@ -63,7 +84,7 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
   bar.append(box);
 
   const row = (className, symbol, name, detail, act) => {
-    const node = make('button', { type: 'button', className }, icon(symbol), make('span', { textContent: name }), make('span', { className: 'muted', textContent: detail }));
+    const node = make('button', { type: 'button', className, title: detail ? name + ' · ' + detail : name }, icon(symbol), make('span', { textContent: name }), make('span', { className: 'muted', textContent: detail }));
     node.addEventListener('click', act);
     return node;
   };
@@ -90,9 +111,25 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
       const title = ' ' + tune.words.slice(tune.words.lastIndexOf('/') + 1) + ' ';
       found[words.every((word) => title.includes(' ' + word + ' ')) ? 0 : words.every((word) => title.includes(word)) ? 1 : 2].push(tune);
     }
+    // Few found: those that match with a slip, a letter wrong, missing, extra or two swapped
+    // in a word of four letters or more (two in one of eight or more), after them.
+    if (found[0].length + found[1].length + found[2].length < FUZZY_BELOW && words.some((word) => word.length >= 4)) {
+      const exact = new Set(found.flat());
+      for (const tune of list.tunes.concat(list.away)) if (!exact.has(tune) && near(tune, words)) found.push([tune]);
+    }
     // Kept tunes first, in that order otherwise.
     return found.flat().sort((a, b) => Boolean(b.kept) - Boolean(a.kept));
   }
+  // Every word in the text as it is, or a word there (or its start) within its slips.
+  const near = (tune, words) => {
+    tune.tokens ??= (tune.words + ' ' + (tune.more || '')).split(/[ /]+/).filter(Boolean);
+    return words.every((word) => {
+      if (tune.words.includes(word) || tune.more?.includes(word)) return true;
+      if (word.length < 4) return false;
+      const most = word.length >= 8 ? 2 : 1;
+      return tune.tokens.some((token) => Math.abs(token.length - word.length) <= most ? slips(word, token, most) <= most : token.length > word.length && slips(word, token.slice(0, word.length), most) <= most);
+    });
+  };
 
   // The kept tunes, the one opened last first, and how many of them each folder holds.
   function keptTunes() {
@@ -133,7 +170,7 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
     }));
     fill(0);
     rows.scrollTop = 0;
-    note.textContent = keptOnly ? (words.length ? files.length + ' of the kept tunes found.' : plural(files.length) + ' kept in this browser, the one opened last first. ' + (files.length === 1 ? 'It opens' : 'They open') + ' without the folder.') : words.length ? (files.length ? files.length + (files.length === 1 ? ' tune' : ' tunes') + ' found in the whole collection.' : 'Nothing found. The search looks at file and folder names.') : '';
+    note.textContent = keptOnly ? (words.length ? files.length + ' of the kept tunes found.' : plural(files.length) + ' kept in this browser, the one opened last first. ' + (files.length === 1 ? 'It opens' : 'They open') + ' without the folder.') : words.length ? (files.length ? files.length + (files.length === 1 ? ' tune' : ' tunes') + ' found in the whole collection.' : 'Nothing found, not even with a letter or two different. The search looks at file and folder names.') : '';
   }
 
   async function pick(tune, node) {

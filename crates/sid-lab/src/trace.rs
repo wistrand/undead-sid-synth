@@ -23,6 +23,8 @@ pub struct Recorder {
     over: bool,
     /// What can be said of the tune from its writes, so far.
     pub findings: crate::findings::Findings,
+    /// How its player goes about it, for the Chip activity card.
+    pub activity: crate::activity::Activity,
     /// What the last step recorded.
     pub writes: Vec<u32>,
     pub frames: Vec<u32>,
@@ -89,7 +91,8 @@ impl Recorder {
         );
         let target = (seconds.clamp(1.0, MAX_SECONDS) * clock as f64) as u64;
         let findings = crate::findings::Findings::new(clock, tune.frame_cycles().min(u32::MAX as u64) as u32, header.video.frame_cycles() as u32, matches!(tune, Tune::Rsid(_)));
-        Ok((Recorder { findings, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), stopped: None }, about))
+        let activity = crate::activity::Activity::new(clock, header.video.frame_cycles() as u64, tune.frame_cycles(), bytes.len().saturating_sub(header.data_offset), matches!(tune, Tune::Rsid(_)));
+        Ok((Recorder { findings, activity, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), stopped: None }, about))
     }
 
     pub fn end(&self) -> u64 {
@@ -150,6 +153,7 @@ impl Recorder {
         let busy = self.tune.busy_cycles();
         self.frames.push(busy.min(u32::MAX as u64) as u32);
         self.findings.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8, write.val)), busy);
+        self.activity.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8 & 0x1F, write.val)), busy);
         if self.total >= MAX_WRITES {
             self.stopped = Some(format!("too many register writes ({:.0} million)", self.total as f64 / 1e6));
             self.over = true;

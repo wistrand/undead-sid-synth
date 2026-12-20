@@ -9,9 +9,9 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<script src="theme.js?v=2026.12.4e"></script>
-<link rel="stylesheet" href="style.css?v=2026.12.4e">
-<link rel="stylesheet" href="lab.css?v=2026.12.4e">
+<script src="theme.js?v=2026.12.4j"></script>
+<link rel="stylesheet" href="style.css?v=2026.12.4j">
+<link rel="stylesheet" href="lab.css?v=2026.12.4j">
 </head>
 <body class="lab">
 
@@ -190,7 +190,7 @@
     </section>
 
     <div class="tabs phone" id="tabs" role="tablist" aria-label="What is shown below the timeline">
-      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="keys" aria-selected="false">Keys</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="findings" aria-selected="false">Findings</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
+      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="keys" aria-selected="false">Keys</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="findings" aria-selected="false">Findings</button><button type="button" role="tab" data-tab="activity" aria-selected="false">Chip activity</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
     </div>
 
     <div class="side">
@@ -246,11 +246,17 @@
       <div id="findings"><p class="muted">Told when the recording is complete.</p></div>
       <p class="muted fine">Read from the register writes of the length recorded, not from the sound. Hover a tile for it in words; a part in the accent color takes you to its place in the tune.</p>
     </section>
+
+    <section class="card activity" aria-label="Chip activity">
+      <h2>Chip activity</h2>
+      <div id="activity"><p class="muted">Told when the recording is complete.</p></div>
+      <p class="muted fine">How much and how unusually the tune drives the chip, compared with a large collection of tunes; not a measure of the music or of the composer. Read from the register writes of the length recorded. Each drawing shows how the tunes of a large collection spread over a figure, with this tune as the line; a figure as high as in about one tune in a hundred is orange and listed beside the score. The five-sided shape shows how much of the score each group gives. With more chips than one, their writes count together. <a href="activity.html">How the score is worked out</a>.</p>
+    </section>
   </div>
 </main>
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.4e" type="module"></script>
+<script src="lab.js?v=2026.12.4j" type="module"></script>
 </body>
 </html>

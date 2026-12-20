@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.."
 
 chip=../undead-sid
 notes=.github/release-notes
-pages="docs/index.html docs/reference.html docs/lab.html"
+pages="docs/index.html docs/reference.html docs/lab.html docs/activity.html"
 scripts="docs/player.js docs/lab.js"
 wasm="docs/undead_sid.wasm docs/sid_lab.wasm"
 only_check=0

@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.4e';
+const VERSION = '2026.12.4j';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -345,7 +345,162 @@ function cannotPlay(text) {
 // The findings as tiles: the player, each voice, the filter and the volume register, drawn
 // from the figures. The sentences are each tile's tooltip; a part with a place in the tune
 // goes there when clicked.
+// The Chip activity card: found.activity as rows of figures, each drawn against the collection
+// in lab-activity.js. [key, label, (unused), text, title].
+const ACTIVITY = [
+  ['speed', 'Calls a frame', 4, (v) => v.toFixed(v < 10 ? 2 : 0) + 'x', 'How many times a frame the player is called. A tune that runs on its own has no call rate, and this figure is left out of its score.'],
+  ['writes', 'Writes a second', 9000, (v) => Math.round(v).toLocaleString('en'), 'Register writes a second.'],
+  ['peakMs', 'Most in 1 ms', 90, (v) => String(v), 'The most register writes in any millisecond.'],
+  ['slots', 'Spread over a frame', 12, (v) => v.toFixed(1) + ' of 32', 'In how many of a frame\'s 32 parts it writes, on average: a sample player writes in all of them.'],
+  ['volume', 'Volume changes', 1000, (v) => Math.round(v) + '/s', 'Changes of the volume a second: thousands are sampled sound.'],
+  ['test', 'Test bit set', 30, (v) => Math.round(v) + '/s', 'Times a second a voice\'s test bit is set: thousands are sampled sound through the oscillators.'],
+  ['flips', 'Waveform within notes', 45, (v) => Math.round(v) + '/s', 'Waveform changes a second while a note sounds.'],
+  ['envelope', 'Envelope within notes', 45, (v) => Math.round(v) + '/s', 'Envelope changes a second while a note sounds.'],
+  ['gates', 'Gate twice a frame', 16, (v) => v.toFixed(1) + '/s', 'Times a second a voice\'s gate goes both ways in one frame.'],
+  ['multiplex', 'Pitches a frame', 45, (v) => v.toFixed(1) + '/s', 'Times a second a voice plays three pitches or more in one frame.'],
+  ['combined', 'Combined waveforms', 0, (v) => (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + ' %', 'The share of the voices\' time with more than one waveform on and the gate on. A gated voice is not always heard.'],
+  ['ring', 'Ring modulation', 0, (v) => (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + ' %', 'The share of the voices\' time with ring modulation and the triangle on and the gate on.'],
+  ['sync', 'Hard sync', 0, (v) => (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + ' %', 'The share of the voices\' time with hard sync and a waveform on and the gate on.'],
+  ['cpu', 'Processor time', 0.5, (v) => Math.round(v * 100) + ' %', 'The share of each call the player\'s code runs, on average.'],
+  ['perByte', 'States per byte', 1.4, (v) => v.toFixed(2), 'Different register states a call ends with, a frame, for each byte of the program: much from little code.'],
+];
+// The collection the figures are measured against (lab-activity.js), once it is loaded. The
+// score adds each figure's way from the level one tune in ten passes to the one a tune in a
+// hundred reaches, squared and weighed, so a few rare figures count for more than many common
+// ones, and folds the sum into 0 to 10.
+let STATS = null;
+import('./lab-activity.js?v=' + VERSION).then((m) => { STATS = m.default; showActivity(); }).catch(() => {});
+const SCORED_ = () => STATS.levels;
+// Where a value stands in a table of percentiles: the share of tunes below it, 0 to 100.
+function percentile(table, value) {
+  if (value <= table[0]) return 0;
+  let at = 0;
+  while (at < 100 && table[at + 1] < value) at++;
+  if (at >= 100) return 100;
+  const low = table[at], high = table[at + 1];
+  return at + (high > low ? (value - low) / (high - low) : 0);
+}
+function activityScore(values) {
+  let sum = 0;
+  for (const [key, [common, rare, weight]] of Object.entries(SCORED_())) {
+    const value = values[key] || 0;
+    if (!(value > common) || (key === 'speed' && values.ownTime)) continue;
+    const way = Math.min(1.5, Math.log(value / common) / Math.log(rare / common));
+    sum += weight * way * way;
+  }
+  return 10 * sum / (sum + 4);
+}
+// The figures in groups, each with its own share of the score; the tune is named by the groups
+// that give most of it.
+const ACTIVITY_GROUPS = [
+  ['Speed', 'fast player', ['speed', 'writes', 'peakMs', 'slots', 'cpu']],
+  ['Samples', 'sample player', ['volume', 'test']],
+  ['Within notes', 'shaping within notes', ['flips', 'envelope', 'gates', 'multiplex']],
+  ['Chip features', 'chip features', ['combined', 'ring', 'sync']],
+  ['Code size', 'small program', ['perByte']],
+];
+function activityParts(values) {
+  return ACTIVITY_GROUPS.map(([title, name, keys]) => {
+    let sum = 0;
+    for (const key of keys) {
+      const [common, rare, weight] = SCORED_()[key];
+      const value = values[key] || 0;
+      if (value > common && !(key === 'speed' && values.ownTime)) sum += weight * Math.min(1.5, Math.log(value / common) / Math.log(rare / common)) ** 2;
+    }
+    return { title, name, keys, sum };
+  });
+}
+// Small drawings for the card, as SVG text: the values are numbers only.
+// Where a value lies on a figure's axis: logarithmic from 0, with the level one tune in ten
+// passes about a third of the way and the rest up to three times the rare level, or the value.
+function activityAxis(key, value) {
+  const [common, rare] = STATS.levels[key];
+  const most = Math.max(rare * 3, value);
+  const scale = common / 4;
+  return (v) => Math.log1p(Math.max(0, v) / scale) / Math.log1p(most / scale);
+}
+// How the collection's tunes spread over a figure's axis, from its percentiles: bins of tunes.
+function spread(table, x, bins) {
+  const count = new Array(bins).fill(0);
+  for (let i = 0; i < 100; i++) {
+    const a = x(table[i]), b = x(table[i + 1]);
+    if (b - a < 1 / bins) { count[Math.min(bins - 1, Math.floor(a * bins))] += 1; continue; }
+    for (let k = Math.floor(a * bins); k < Math.min(bins, Math.ceil(b * bins)); k++) {
+      const over = Math.min(b, (k + 1) / bins) - Math.max(a, k / bins);
+      count[k] += over / (b - a);
+    }
+  }
+  return count;
+}
+function spreadBars(count, width, height, mark, warm) {
+  const most = Math.max(...count.map(Math.sqrt), 1e-9);
+  const w = width / count.length;
+  const shapes = count.map((c, i) => c > 0 ? '<rect x="' + (i * w + 0.5).toFixed(1) + '" y="' + (height - 1 - Math.sqrt(c) / most * (height - 2)).toFixed(1) + '" width="' + Math.max(0.5, w - 1).toFixed(1) + '" height="' + (Math.sqrt(c) / most * (height - 2) + 1).toFixed(1) + '" class="world"/>' : '').join('');
+  const at = Math.min(width - 1, Math.max(1, mark * width));
+  return '<svg viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" class="spread">' + shapes +
+    '<line x1="' + at.toFixed(1) + '" x2="' + at.toFixed(1) + '" y1="0" y2="' + height + '" class="' + (warm ? 'tune warm' : 'tune') + '"/></svg>';
+}
+function radar(parts) {
+  const size = 118, c = size / 2, r = 40;
+  const point = (i, f) => [c + Math.sin(i / parts.length * 2 * Math.PI) * r * f, c - Math.cos(i / parts.length * 2 * Math.PI) * r * f];
+  const ring = (f) => parts.map((_, i) => point(i, f).map((n) => n.toFixed(1)).join(',')).join(' ');
+  const shape = parts.map((p, i) => point(i, Math.max(0.03, p.sum / (p.sum + 2))).map((n) => n.toFixed(1)).join(',')).join(' ');
+  const labels = parts.map((p, i) => { const [x, y] = point(i, 1.3); return '<text x="' + x.toFixed(1) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="middle">' + p.title + '</text>'; }).join('');
+  const spokes = parts.map((_, i) => { const [x, y] = point(i, 1); return '<line x1="' + c + '" y1="' + c + '" x2="' + x.toFixed(1) + '" y2="' + y.toFixed(1) + '"/>'; }).join('');
+  return '<svg viewBox="-16 0 ' + (size + 32) + ' ' + size + '" class="radar"><g class="grid"><polygon points="' + ring(1) + '"/><polygon points="' + ring(0.5) + '"/>' + spokes + '</g><polygon points="' + shape + '" class="shape"/>' + labels + '</svg>';
+}
+function showActivity() {
+  const box = $('activity');
+  const t = found?.activity;
+  if (!t || !STATS) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
+  const values = { ...t, perByte: t.data && t.states / Math.max(1, t.speed) >= 500 ? t.states / Math.max(1, t.speed) / t.data : 0 };
+  const rare = ACTIVITY.filter(([key]) => values[key] >= SCORED_()[key][1] && !(key === 'speed' && t.ownTime));
+  const score = activityScore(values);
+  const parts = activityParts(values);
+  const total = parts.reduce((a, p) => a + p.sum, 0);
+  // Named by the groups that give a quarter of the score or more, the largest first.
+  const named = score >= 1 ? parts.filter((p) => p.sum >= total / 4).sort((a, b) => b.sum - a.sum).map((p) => p.name) : [];
+  // Named by its largest groups; under a score of 1 by the largest, and not at all with none.
+  const leading = named.length ? named : total > 0 ? [parts.reduce((a, b) => (b.sum > a.sum ? b : a)).name] : [];
+  const kind = leading.join(', ').replace(/^./, (c) => c.toUpperCase());
+  const scoreShare = percentile(STATS.score, score);
+  const head = make('div', { className: 'score', title: 'Activity score, 0 to 10, from the figures below, measured against ' + STATS.tunes.toLocaleString('en') + ' tunes: half score below ' + STATS.score[50].toFixed(1) + ', one in ten above ' + STATS.score[90].toFixed(1) + ', one in a hundred above ' + STATS.score[99].toFixed(1) + '.' },
+    make('span', { className: 'number' }, make('b', { textContent: score.toFixed(1) }), make('span', { className: 'muted', textContent: '/10' })),
+    make('span', { className: 'about' }, make('span', { className: 'kind', textContent: kind }),
+      make('span', { className: 'muted', textContent: (scoreShare >= 50 ? 'Top ' + Math.max(1, Math.ceil(100 - scoreShare)) + ' % of ' : 'Measured against ') + STATS.tunes.toLocaleString('en') + ' tunes' })));
+  const rows = ACTIVITY.map(([key, label, , text, title]) => {
+    if (key === 'speed' && t.ownTime) {
+      return make('div', { className: 'stat', title: 'The tune runs its own code in its own time, with no player called at a set rate, so it has no call rate; this figure is left out of its score.' },
+        make('span', { className: 'what', textContent: label }), make('span', { className: 'where' }), make('span', { className: 'value', textContent: 'runs on its own' }), make('span', { className: 'fbar spreadbox' }));
+    }
+    const value = values[key] || 0;
+    const level = SCORED_()[key][1];
+    const share = percentile(STATS.tables[key], value);
+    const x = activityAxis(key, value);
+    const drawing = make('span', { className: 'fbar spreadbox' });
+    drawing.innerHTML = spreadBars(spread(STATS.tables[key], x, 40), 200, 22, x(value), value >= level);
+    title += ' ' + (value > STATS.tables[key][0] ? 'Higher than in ' + Math.floor(share) + ' % of tunes.' : 'As low as in most tunes.');
+    const where = make('span', { className: 'where' + (value >= level ? ' warm' : ''), textContent: share >= 75 ? 'top ' + Math.max(1, Math.ceil(100 - share)) + ' %' : '' });
+    return make('div', { className: 'stat', title }, make('span', { className: 'what', textContent: label }), where, make('span', { className: 'value', textContent: text(value) }), drawing);
+  });
+  const code = make('p', { className: 'fine', textContent: t.data + ' bytes of program; ' + t.states.toLocaleString('en') + ' different states, new ones until ' + clock(t.newUntil * CLOCK) + '.' });
+  const byKey = Object.fromEntries(ACTIVITY.map(([key], i) => [key, rows[i]]));
+  const groups = parts.map((p) => make('div', { className: 'tile tgroup' },
+    make('h3', {}, make('span', { textContent: p.title }), make('span', { className: 'muted', textContent: score >= 1 && p.sum > 0 ? Math.round(100 * p.sum / total) + ' %' : '' })),
+    ...p.keys.map((key) => byKey[key])));
+  const scoreAxis = (v) => v / 10;
+  const world = make('div', { className: 'world', title: 'How the ' + STATS.tunes.toLocaleString('en') + ' tunes of the collection score, and where this one is (the line). Bars are drawn by the square root of their count, so the few high scores show.' });
+  world.innerHTML = spreadBars(spread(STATS.score, scoreAxis, 50), 300, 60, scoreAxis(score), score >= STATS.score[99]) + '<div class="axis"><span>0</span><span>5</span><span>10</span></div>';
+  const shape = make('div', { className: 'shapebox', title: 'How much of the score each group gives.' });
+  shape.innerHTML = radar(parts);
+  const lead = make('div', { className: 'lead' }, head);
+  if (rare.length) lead.append(make('span', { className: 'rare', textContent: 'Top 1 %: ' + rare.map(([, label]) => label.toLowerCase()).join(', ') + '.' }));
+  const top = make('div', { className: 'techtop' }, lead, world, shape);
+  box.replaceChildren(top, make('div', { className: 'tgroups' }, ...groups), code);
+}
+
 function showFindings() {
+  showActivity();
   const box = $('findings');
   if (!found) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
   const { facts, findings } = found, calls = Math.max(1, facts.calls);
@@ -1000,23 +1155,29 @@ function caveatsOf(about) {
   return caveats;
 }
 
+// The details last shown, kept while the same tune runs again (another song, machine or
+// length), so that the title, the line under it and the song stepper do not go away and
+// come back, moving the page.
+let aboutShown = null;
 function show() {
   el.empty.hidden = true;
   el.bench.hidden = el.mix.hidden = false;
-  el.title.textContent = about ? about.title || tune.name : tune.name;
-  el.by.textContent = about ? [about.author, about.released, about.host + ' at ' + about.rate.toFixed(0) + ' calls a second', (fileNtsc(tune.bytes) ? 'NTSC' : 'PAL') + (about.ntsc !== fileNtsc(tune.bytes) ? ', run as ' + (about.ntsc ? 'NTSC' : 'PAL') : ''), madeFor(about.model)].filter(Boolean).join(' · ') : '';
+  if (about) aboutShown = { bytes: tune.bytes, about };
+  const shown = about ?? (aboutShown?.bytes === tune.bytes ? aboutShown.about : null);
+  el.title.textContent = shown ? shown.title || tune.name : tune.name;
+  el.by.textContent = shown ? [shown.author, shown.released, shown.host + ' at ' + shown.rate.toFixed(0) + ' calls a second', (fileNtsc(tune.bytes) ? 'NTSC' : 'PAL') + (shown.ntsc !== fileNtsc(tune.bytes) ? ', run as ' + (shown.ntsc ? 'NTSC' : 'PAL') : ''), madeFor(shown.model)].filter(Boolean).join(' · ') : '';
   // What the lab cannot model, said once the tune has run.
-  const caveats = about ? caveatsOf(about) : [];
+  const caveats = shown ? caveatsOf(shown) : [];
   el.caveat.hidden = !caveats.length;
   el.caveat.textContent = caveats.join(' ');
   const ntsc = about ? about.ntsc : machine ?? fileNtsc(tune.bytes);
   el.machine0.setAttribute('aria-pressed', String(!ntsc));
   el.machine1.setAttribute('aria-pressed', String(ntsc));
   el.machine0.disabled = el.machine1.disabled = !hasFlags(tune.bytes);
-  el.songs.hidden = !about || about.songs < 2;
-  if (about) el.song.textContent = 'Song ' + (song + 1) + ' of ' + about.songs;
+  el.songs.hidden = !shown || shown.songs < 2;
+  if (shown) el.song.textContent = 'Song ' + (song + 1) + ' of ' + shown.songs;
   el.songBack.disabled = song <= 0;
-  el.songOn.disabled = !about || song >= about.songs - 1;
+  el.songOn.disabled = !shown || song >= shown.songs - 1;
   showInstruments();
   showMatch();
   showFindings();

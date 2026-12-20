@@ -4,7 +4,7 @@
 //! any buffer (the `render_panel` example writes a PNG). `ui.rs` owns the pointer state
 //! and calls this.
 //!
-//! Layout follows "Editor design" in agent_docs/plan.md: header, three voice rows, the
+//! Layout follows agent_docs/architecture-editor.md: header, three voice rows, the
 //! shared filter, the modulation row, the keyboard and a footer with the patch selector and
 //! the value being edited. The monitor's grid and bar outlines are static; its trace and
 //! levels come from a [Frame] taken from the audio thread's ring.

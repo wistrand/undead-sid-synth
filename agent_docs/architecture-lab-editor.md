@@ -1,9 +1,9 @@
-# Plan: the lab's instrument editor
+# Architecture: the lab's instrument editor
 
 Status: the editor of the patch line is built (user, 2026-12-20: it edits the patch line, not the
 panel's knobs, so that what it saves is a bank the plugin reads); editing tables, slides and swells
-is not. Linked from the lab entry in
-[plan.md](plan.md).
+is not, and stays a plan here. The rest of the lab is in
+[architecture-lab.md](architecture-lab.md).
 
 ## What an instrument is
 

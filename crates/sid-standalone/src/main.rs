@@ -5,7 +5,7 @@
 //! `pw-cat`, PulseAudio's `pacat` or ALSA's `aplay`), because this project links no audio
 //! library. That makes it Linux-only, without MIDI input, and paced by this
 //! program's clock rather than the sound card's: after a long time the two drift and a
-//! click is possible. A proper backend is an open question in agent_docs/plan.md.
+//! click is possible. A proper backend is an open question in agent_docs/architecture-editor.md.
 //!
 //! The synth thread is this program's "audio thread": it never locks or allocates in its
 //! loop, and it reads the editor's values the same way the plugin's processor does.

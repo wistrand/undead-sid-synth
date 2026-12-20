@@ -1,6 +1,6 @@
 //! The back of the panel: an opened chip at work, drawn from its registers as they are
 //! written. Our own layout, not any die's. Plan: "The back of the panel" in
-//! agent_docs/plan.md.
+//! agent_docs/architecture-editor.md.
 
 use sid_draw::{text_width, Canvas, Color};
 

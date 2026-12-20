@@ -11,7 +11,7 @@ repository.workspace = true
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]   # rlib: for the activity program (src/bin/activity.rs)
 
 # Only sibling crates and this repository's own, path dependencies like those of the other
 # crates here. sid-params for the keyboard: an instrument as the panel's synth plays it.

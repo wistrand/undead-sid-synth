@@ -3,7 +3,7 @@
 //! `sid-player` runs a `.sid` file and clusters the per-note register programs it sees
 //! into patches. [to_knobs] converts one to this instrument's parameters, so it shows on
 //! the panel and every knob works, at the price of what knobs cannot say (measured in
-//! "Tune-extracted patches", agent_docs/plan.md).
+//! "History" in agent_docs/architecture-tune-patches.md).
 //!
 //! Never write what this extracts into the repository, and never bundle it: it is derived
 //! from the tune. A user's own project may hold it, as any parameter values.

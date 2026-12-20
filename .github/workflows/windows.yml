@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: undead-sid-synth
-      # The chip is a path dependency on a sibling checkout (agent_docs/plan.md,
+      # The chip is a path dependency on a sibling checkout (agent_docs/architecture-plugin.md,
       # "Depending on undead-sid"). Replace this step when it becomes a pinned revision.
       - uses: actions/checkout@v7
         with:

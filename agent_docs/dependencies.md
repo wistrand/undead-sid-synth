@@ -1,8 +1,8 @@
 # Dependency review
 
 The record of every external crate the plugin links: what it costs and under which license.
-Update it whenever `Cargo.toml` or `Cargo.lock` changes. The budget and the rules are in
-[plan.md](plan.md) ("Licensing", "Dependency budget").
+Update it whenever `Cargo.toml` or `Cargo.lock` changes. The licensing rules are under "Licensing" at the end of this file, the dependency budget in
+[architecture-plugin.md](architecture-plugin.md) ("Dependency budget").
 
 ## Wrapper (`sid-vst3`), reviewed 2026-12-12
 
@@ -115,3 +115,25 @@ No external crate: `sid-lab` links `sid-core`, `sid-player` (with its `mos6502`)
 ## Tune loading (`sid-params` feature `tune`), 2026-12-13
 
 No external crate. The feature links `sid-player` and its `mos6502` core from the sibling checkout (own code, Apache-2.0, zero dependencies) into the plugin's editor build, the standalone player and the web page's wasm. The plugin built with `--no-default-features` does not link them. `sid-standalone` also links `specmetric` for the `--wav` comparison. `sid-params` with `tune` links `sid-instrument` directly as well, for the program types, and since 2026-12-14 names `sid-core` (already linked through `sid-instrument`; own code, zero dependencies) to render a tune's sampled sound for the export. `Cargo.lock` gained that one edge and no crate.
+
+## Licensing
+
+The `vst3` and SDK rows were confirmed against the published sources on 2026-12-12; the
+record is in this file. The `baseview` and `softbuffer` rows are
+still from web search results only.
+
+| Piece                 | License                      | Note                                                   |
+| --------------------- | ---------------------------- | ------------------------------------------------------ |
+| VST 3 SDK (Steinberg) | MIT since 3.8 (October 2025) | Earlier versions were GPLv3 or Steinberg-proprietary   |
+| `vst3` (vst3-rs)      | MIT OR Apache-2.0            | Bindings ship in the crate from 0.3.0                  |
+| `baseview`            | MIT OR Apache-2.0            |                                                        |
+| `softbuffer`          | MIT OR Apache-2.0            |                                                        |
+
+All four are compatible with this project's Apache-2.0 license.
+
+- Always use `vst3` 0.3.0 or later. From that version the build needs neither the Steinberg SDK nor libclang.
+- Never use `vst3-sys` (RustAudio). It is a different crate and is GPLv3.
+- Always confirm that the bindings in the pinned `vst3` version were generated from SDK 3.8 or later. `vst3` 0.3.0 was generated from 3.8.0.
+- Never put "VST" in the product or company name. Using the name or logo is optional under MIT, but any use must follow Steinberg's usage guidelines. "VST3" as a format description is fine.
+- Always ship a third-party notices file with the copyright notices of the SDK bindings and every linked crate. MIT requires it.
+- The transitive dependencies of `baseview` and `softbuffer` were listed on 2026-12-12: no GPL, LGPL or MPL crate on any target. See this file for the counts and the notices still to write.

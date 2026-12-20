@@ -20,6 +20,7 @@
 use core::ptr::addr_of_mut;
 
 pub mod findings;
+pub mod activity;
 pub mod keys;
 pub mod moves;
 pub mod notes;
@@ -135,12 +136,17 @@ pub extern "C" fn trace_frames_length() -> u32 {
     global!(TRACE).as_ref().map_or(0, |recorder| recorder.frames.len() as u32)
 }
 
-/// What the recording so far says about the tune, as JSON in the text ([findings::Findings::json]).
+/// What the recording so far says about the tune, as JSON in the text ([findings::Findings::json]),
+/// with how its player goes about it as "activity" ([activity::Activity::json]).
 /// Returns 1, or 0 if nothing is being recorded.
 #[no_mangle]
 pub extern "C" fn trace_findings() -> i32 {
     match global!(TRACE) {
-        Some(recorder) => answer(Ok(recorder.findings.json())),
+        Some(recorder) => {
+            let found = recorder.findings.json();
+            let activity = recorder.activity.json(recorder.end());
+            answer(Ok(format!("{},\"activity\":{activity}}}", &found[..found.len() - 1])))
+        }
         None => answer(Err("nothing was recorded".to_string())),
     }
 }

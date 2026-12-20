@@ -3,7 +3,7 @@
 // page's sid_lab.wasm turns it into the synth's values and program (edit_play), and the
 // keyboard plays that. The lines are saved as a bank the plugin reads, in the export's
 // track order; edits are kept in this browser by the tune's MD5.
-// agent_docs/plan-instrument-editor.md.
+// agent_docs/architecture-lab-editor.md.
 
 // Bit, the lab's icon for it (docs/lab.html), its name.
 const WAVES = [[0x10, 'triangle', 'Triangle'], [0x20, 'saw', 'Sawtooth'], [0x40, 'pulse', 'Pulse'], [0x80, 'noise', 'Noise']];

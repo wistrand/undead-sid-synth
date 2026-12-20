@@ -106,7 +106,9 @@
 .browse .rows button[aria-current] { background: var(--panel-2); border-color: var(--accent); }
 .browse .rows .folder span { font-weight: 600; }
 .browse .rows .icon { color: var(--muted); }
-.browse .rows .icon + span { margin-right: auto; }
+/* The name first: whole up to two thirds of the row, the path and year in what is left. */
+.browse .rows .icon + span { margin-right: auto; flex: 0 0 auto; max-width: 66%; }
+.browse .rows .icon + span + .muted { flex: 1 1 0; min-width: 0; text-align: right; }
 .browse .rows .kept .icon, .browse .kept-view .icon { color: var(--accent-2); }
 .browse .rows .kept .muted { color: var(--accent-2); }
 .browse .kept-view { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; }
@@ -116,7 +118,7 @@
 .empty .choice { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lab main.drag .empty, .lab main.drag .timeline { border-color: var(--accent); }
 
-.bench { display: grid; grid-template-columns: 220px minmax(0, 1fr) 380px; grid-template-areas: "instruments timeline note" "registers registers registers" "findings findings findings"; gap: 12px; align-items: start; }
+.bench { display: grid; grid-template-columns: 220px minmax(0, 1fr) 380px; grid-template-areas: "instruments timeline note" "registers registers registers" "findings findings findings" "activity activity activity"; gap: 12px; align-items: start; }
 .lab .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-width: 0; }
 .card.instruments { grid-area: instruments; } .card.timeline { grid-area: timeline; position: relative; }
 .bench .side { grid-area: note; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: var(--tall, 1000px); align-items: stretch; }   /* stretch: the front page's .side centers */
@@ -202,7 +204,37 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 #instruments .item button.name .count { grid-column: 3; grid-row: 2; font-size: 0.75rem; line-height: 1; }
 #instruments .item .mark { width: 0; height: 7px; border-radius: 50%; background: var(--accent-2); visibility: hidden; }
 #instruments .item.edited .mark { width: 7px; visibility: visible; }
-.card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; }
+.card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; } .card.activity { grid-area: activity; }
+#activity { display: flex; flex-direction: column; gap: 10px; }
+#activity > p { margin: 0; }
+#activity .tgroups { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: start; }
+#activity .tgroup { display: block; padding: 6px 10px 8px; }
+#activity .tgroup h3 { display: flex; justify-content: space-between; margin: 0 0 2px; }
+#activity .techtop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; }
+#activity .lead { flex: 0 1 320px; display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
+#activity .score { display: flex; align-items: center; gap: 10px; }
+#activity .score .number { white-space: nowrap; }
+#activity .score .about { display: flex; flex-direction: column; line-height: 1.25; }
+#activity .score b { font-size: 2.4rem; line-height: 1; color: var(--accent-2); font-variant-numeric: tabular-nums; }
+#activity .score .kind { font-size: 1.05rem; }
+
+#activity .world { flex: 1 1 260px; max-width: 460px; }
+#activity .world svg { width: 100%; height: 56px; display: block; }
+#activity .world .axis { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--muted); }
+#activity .shapebox svg { width: 150px; height: 118px; display: block; }
+#activity svg .world { fill: var(--accent); opacity: 0.35; }
+#activity svg line.tune { stroke: var(--accent-2); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+#activity svg line.tune.warm { stroke: var(--warn); }
+#activity .radar .grid polygon, #activity .radar .grid line { fill: none; stroke: var(--muted); stroke-opacity: 0.35; stroke-width: 1; }
+#activity .radar .shape { fill: var(--accent); fill-opacity: 0.35; stroke: var(--accent-2); stroke-width: 2; }
+#activity .radar text { font-size: 10px; fill: var(--muted); }
+#activity .tgroup .stat { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 6px; margin: 4px 0 0; font-size: 0.8rem; align-items: baseline; }
+#activity .stat .what { grid-column: 1; } #activity .stat .where { grid-column: 2; } #activity .stat .value { grid-column: 3; font-variant-numeric: tabular-nums; }
+#activity .stat .spreadbox { grid-column: 1 / -1; height: 14px; background: none; border-radius: 0; overflow: visible; }
+#activity .stat .spreadbox svg { width: 100%; height: 14px; display: block; }
+#activity .stat .where { font-size: 0.7rem; color: var(--muted); }
+#activity .stat .where.warm { color: var(--warn); }
+#activity .score b { font-size: 2rem; color: var(--accent-2); font-variant-numeric: tabular-nums; }
 #findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 #findings > p { margin: 0; }
 .tile { min-width: 0; padding: 8px 10px; background: var(--panel-2); border-radius: 6px; font-size: 0.8rem; line-height: 1.35; }
@@ -340,7 +372,7 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
   #registers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1180px) {
-  .bench { grid-template-columns: 200px minmax(0, 1fr); grid-template-areas: "timeline timeline" "instruments note" "registers registers" "findings findings"; }
+  .bench { grid-template-columns: 200px minmax(0, 1fr); grid-template-areas: "timeline timeline" "instruments note" "registers registers" "findings findings" "activity activity"; }
   .card.instruments { max-height: 640px; }
   .bench .side { max-height: 740px; }
   #registers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -351,7 +383,7 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
 @media (max-width: 640px) {
   .wide { padding: 0 10px; }
   .bar .push { margin-left: 0; }
-  .bench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "timeline" "note" "instruments" "registers" "findings"; }
+  .bench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "timeline" "note" "instruments" "registers" "findings" "activity"; }
   .lab .card { padding: 8px; }
   #registers { grid-template-columns: minmax(0, 1fr); }
   /* The bar is narrow: the waveforms take its width. */
@@ -394,7 +426,7 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
   .bench .side { display: contents; }
   .bench > .card:not(.timeline), .bench .side > .card { grid-area: panel; max-height: none; }
   .bench:not([data-tab="instruments"]) .card.instruments, .bench:not([data-tab="filter"]) .card.filtercard, .bench:not([data-tab="note"]) .card.note, .bench:not([data-tab="keys"]) .card.keys,
-  .bench:not([data-tab="registers"]) .card.registers, .bench:not([data-tab="match"]) .card.match, .bench:not([data-tab="findings"]) .card.findings { display: none; }
+  .bench:not([data-tab="registers"]) .card.registers, .bench:not([data-tab="match"]) .card.match, .bench:not([data-tab="findings"]) .card.findings, .bench:not([data-tab="activity"]) .card.activity { display: none; }
   /* One card at a time: none folds. */
   .lab .card h2 button.fold { display: none; }
   .side .card > h2 { cursor: auto; }}

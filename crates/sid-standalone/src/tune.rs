@@ -1,6 +1,6 @@
 //! Tune mode's checks: the extractor's own synth as the reference for what an instrument
 //! taken from a tune should sound like, and renders to compare against it. See
-//! "Tune-extracted patches" in agent_docs/plan.md. The playing is done by the ordinary
+//! "History" in agent_docs/architecture-tune-patches.md. The playing is done by the ordinary
 //! instrument (`sid_params::tune::to_knobs` and `to_program`).
 //!
 //! `undead-sid --sid tune.sid` runs the tune in `sid-player`, lets its extractor cluster

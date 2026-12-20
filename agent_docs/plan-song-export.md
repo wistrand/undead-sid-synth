@@ -421,14 +421,14 @@ edits a note, and finds everything again after reopening the project.
 
 - One instance per track is not one chip (above). The exported projects leave every
   instance at one chip: an instrument's track rarely holds more than three notes, and the
-  chip count (2026-12-14, [plan.md](plan.md), "More voices") is the user's to raise.
+  chip count (2026-12-14, [architecture-plugin.md](architecture-plugin.md), "More voices") is the user's to raise.
 - The plugin plays `Program`, not `PatchSynth`: at most eight waveform steps and 64 pitch
   steps, no test bit. The reconstruction check in
   `undead-sid` measures `PatchSynth`, so the plugin is further from the tune than that
   check reports. `mapping.json` lists what was dropped per patch.
 - Notes on a voice that still sounds mostly start about 33 ms late, as the tune's own did.
   The projects and `--replay` have the plugin's TIGHT off for that reason: with it on,
-  `clean_room.sid` ran 30 ms ahead of the tune ([plan.md](plan.md), "Tight timing").
+  `clean_room.sid` ran 30 ms ahead of the tune ([architecture-plugin.md](architecture-plugin.md), "Tight timing").
 - The plugin steps programs from its own sample count (50 times a second, times
   `Program::speed`), not from the tune's frames. A note starts on its sample, and its
   program then runs on a grid up to one step off the tune's.
@@ -503,3 +503,12 @@ Asked by the user: the export from the plugin too, as on the page. An EXPORT but
 - Label (user, 2026-12-14: an exported project's plugin did not show that it held a tune's sound): each track's state carries a `NAME` section with the instrument's name and the tune's title, which the panel shows when the project is opened. Checked: all 67 plugin states of a `kite_circuit.sid` export hold it, and a rendered panel with a program and a label shows both. The build with the stepper, PLAY and the label works in REAPER on Linux (user, 2026-12-14: "works", with no detail on what was tried).
 - PLAY (user, 2026-12-14: "just to provide feedback that we have the right thing"): a button in the place of the TUNE label plays the tune itself, and follows the stepper. How it reaches the audio side is in [architecture-tune-patches.md](architecture-tune-patches.md), "Playing the tune itself". Checked headless with `--example panel_play`: nothing before PLAY, two seconds of sound without a gap after it (rendered in 0.1 s), it goes on after a step, nothing after STOP. The page's carrying of samples has not been run in a browser. The build with the stepper, PLAY and the label works in REAPER on Linux (user, 2026-12-14: "works", with no detail on what was tried).
 - Checked headless with `cargo run --release -p sid-params --features editor,tune --example panel_export -- TUNE.sid [+-...]`: reads the tune, presses the button, and the archive with six files is in the folder; a second run writes `-export-2.zip`; with a `user-dirs.dirs` naming `Dokument` it goes there. Run with `HOME` set to a scratch folder. In REAPER on Linux the button exported several tunes into the folder (user, 2026-12-14). Two tunes came out twice with identical bytes; whether from two presses is not known.
+
+## Built, as the plan recorded it
+
+**New in v2026.12.1 (2026-12-14): exports of 1, 3 or 5 minutes, a packed Live set, no stall at the end of an export.** In [plan-song-export.md](plan-song-export.md). The build of 2026-12-14 20:56 with these works in REAPER on Linux (user: "works", with no detail on what was tried).
+
+**Export from the panel and as a Live set (2026-12-14).** An EXPORT button on the panel writes a dropped tune's archive to `UndeadSID` in the user's documents; the archive can hold an Ableton Live set beside the REAPER project. Both are in [plan-song-export.md](plan-song-export.md).
+- Record of the first spike (2026-12-13): extraction and playback already existed in `sid-player`; `PatchSynth::frame` allocates and starts notes on a 20 ms grid, so the plugin plays programs through `sid-instrument` instead. The first distance figures (knobs 16 to 30 dB off for arpeggios, noise and swept basses) compared raw chip output against the instrument's output stage, without aligning the starts and over the silent tail; the figures in the architecture doc replace them. Extraction of a one-minute tune takes about 1.2 s native and 1.6 s in wasm. The page's wasm grew from 148 kB to about 300 kB. baseview sets `WM_NAME` and not `_NET_WM_NAME`, so the standalone window shows no title on GNOME Wayland (inferred from `xprop`).
+
+**Song export (2026-12-14): steps 1 to 4 built.** A tune as a MIDI file plus its instruments, to open in a DAW and play with this plugin: a dropped `.sidpatch` bank loads, `undead-sid --export` and the page's export button write the archive, on request with a REAPER project that has every track set up and with the tune's sampled sound as a file. The REAPER projects open in REAPER (user, 2026-12-14); the written DAW workflow (step 5) is not done, and program change and multitimbral playback are open. Its own plan: [plan-song-export.md](plan-song-export.md). It makes one existing open item matter more: the program list.
