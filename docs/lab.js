@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.3zzzzx';
+const VERSION = '2026.12.4';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs

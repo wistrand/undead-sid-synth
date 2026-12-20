@@ -6,7 +6,7 @@ members = ["crates/*"]
 
 [workspace.package]
 # Year, month, and the count of releases that month. Cargo allows no leading zeros.
-version = "2026.12.3"
+version = "2026.12.4"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/wistrand/undead-sid-synth"
