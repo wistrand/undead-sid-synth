@@ -135,8 +135,8 @@
 /* Ivory and ebony in either theme. */
 .lab .piano .white { height: 100%; background: #f2f0ea; border: 1px solid #8a8a8a; }
 .lab .piano .black { z-index: 1; height: 58%; background: #1d1d22; border: 1px solid #000; }
-.lab .piano .white:hover { background: #fff; }
-.lab .piano .black:hover { background: #33333a; }
+.lab .piano .white:not(.down):hover { background: #fff; }
+.lab .piano .black:not(.down):hover { background: #33333a; }
 .lab .piano button.down { background: var(--accent-2); border-color: var(--accent); }
 .piano span { position: absolute; bottom: 3px; left: 0; right: 0; font-size: 0.6rem; color: #555; text-align: center; pointer-events: none; }
 /* Cards that fold (lab.js): the title stays. */
