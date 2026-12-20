@@ -17,6 +17,33 @@ The lab already has both for every instrument: `notes_instruments`
 (`crates/sid-lab/src/keys.rs`) gives them to the keyboard (`docs/lab-keys.js`), which plays
 them in the front page's worklet as the plugin does.
 
+## What it edits (user, 2026-12-20)
+
+Everything the published formats express, nothing that needs a new one.
+
+| Effect                                      | Where   | In the editor                                                   |
+|---------------------------------------------|---------|-----------------------------------------------------------------|
+| Envelope, voice tune, filter routing        | knobs   | edited from the first version; read with or without a program   |
+| Filter cutoff, resonance, mode              | knobs   | edited from the first version; fixed per patch                  |
+| Ring, sync, pitch sweep                     | knobs   | edited from the first version, for patches without a program    |
+| Waveform steps (8, a loop), gate ticks      | program | edited from the first version, as cells                         |
+| Combined waveforms                          | program | edited from the first version, other bits of the same cell      |
+| Pulse: fixed, sweep, swing, wrap            | program | edited from the first version                                   |
+| Arpeggio, fall                              | program | edited from the first version                                   |
+| Pitch table, swell, speed, cut              | program | shown first (step 3), edited later (step 4)                     |
+| Ring and sync bits in program steps         | program | shown with a warning and a way to clear them, never offered     |
+| Test bit, filter sweeps                     | none    | not edited: no published format has them                        |
+
+- Always grey out the knobs a program replaces: waveform, pulse width and its sweep,
+  arpeggio, vibrato, ring, sync and pitch sweep are not read while a patch has a program
+  (`sid-instrument`, `Patch::program` and `Patch::is_source`). Envelope, tune, filter and
+  routing are.
+- Never offer ring or sync in a program step: with a program no voice is kept as the
+  modulator, so the bits modulate against whatever the voice before it plays. Steps that
+  have them from a tune say so ("depends on the other voices").
+- Always offer "remove the program": the patch becomes knobs only through
+  `sid_params::tune::to_knobs`, which names what is lost.
+
 ## Steps
 
 Build 1 and 3 together, then 2. Build 4 only if 3 shows that programs are wanted for
@@ -73,6 +100,11 @@ changing and not only for reading.
 - Never require a change in the plugin: a bank saved by the lab is a bank the plugin reads.
 
 ## Open questions
+
+- A format 5, the user's decision: a filter lane (cutoff sweeps, the strongest case), a
+  modulator for ring and sync with a program (interval and waveform of the source voice),
+  in one new format number. Formats 1 to 4 stay as they are. The editor does not wait for
+  it.
 
 - Whether the panel's own patch stepper and file drop stay on in the lab, or are hidden
   there.
