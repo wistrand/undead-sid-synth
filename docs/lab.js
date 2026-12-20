@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.4';
+const VERSION = '2026.12.4b';
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -1375,9 +1375,27 @@ function showEditor() {
     make('div', { className: 'bar small' }, back, save));
 }
 
+// The cutoff under the pointer, as a fraction of the log axis from 20 Hz to 20 kHz: the
+// register value whose frequency is drawn there. The 6581 gives most of its low values
+// nearly one frequency, so many are drawn within a pixel; of those the one nearest the
+// previous is taken, so that a drag there neither jumps to 0 nor sticks, and the point stays
+// under the pointer. tolerance: a pixel as a fraction of the axis.
+const cutoffTables = [];
+function cutoffAt(fraction, previous, tolerance) {
+  if (!scope) return previous;
+  const table = cutoffTables[mos8580] ??= Float64Array.from({ length: 2048 }, (_, value) => Math.log(Math.max(20, scope.filter_cutoff(mos8580, value)) / 20) / Math.log(1000));
+  let best = previous, distance = Infinity;
+  for (let value = 0; value < 2048; value++) {
+    const off = Math.abs(table[value] - fraction), near = off <= tolerance ? Math.abs(value - previous) / 4096 : 1 + off;
+    if (near < distance) { distance = near; best = value; }
+  }
+  return best;
+}
+
 // The chip's filter for the editor's drawing, as the Filter card draws it: on the chip chosen.
 const filterChip = {
   hz: (cutoff) => scope ? scope.filter_cutoff(mos8580, cutoff) : 0,
+  pick: (fraction, previous, tolerance) => cutoffAt(fraction, previous, tolerance),
   curve(cutoff, resonance, mode, count) {
     if (!scope) return null;
     const at = scope.filter_curve(mos8580, cutoff, resonance, mode, count);
@@ -1698,20 +1716,15 @@ function buildRegisters() {
 buildRegisters();
 
 // A drag in the filter's curve holds the cutoff (left and right) and the resonance (up and
-// down), as their sliders do. The cutoff is the register value whose frequency is under
-// the pointer: the chip's own curve of them, searched.
+// down), as their sliders do. The cutoff is the one drawn under the pointer (cutoffAt).
 {
   const cutoffRow = rows.find((it) => it.fields && it.registers[0] === 21), resonanceRow = rows.find((it) => it.fields && it.registers[0] === 23);
+  let last = 0;
   const drag = (event) => {
     if (!scope || !end) return;
     const box = curve.getBoundingClientRect();
-    const hz = 20 * 1000 ** Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
-    let low = 0, high = 2047;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (scope.filter_cutoff(mos8580, middle) < hz) low = middle + 1; else high = middle;
-    }
-    cutoffRow.holdAt([low]);
+    last = cutoffAt(Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)), last, 1.5 / box.width);
+    cutoffRow.holdAt([last]);
     resonanceRow.holdAt([Math.round(15 * Math.max(0, Math.min(1, 1 - (event.clientY - box.top) / box.height)))]);
   };
   curve.title = 'Drag to hold the filter: left and right for the cutoff, up and down for the resonance. The curve is for a quiet signal: on the 6581 a loud one moves the cutoff.';
@@ -1728,7 +1741,15 @@ buildRegisters();
     if (!(registers[24] & 0x70)) holds.set('bit24.16', [[24, 0x10, 0x10]]);
     if (!(registers[23] & 7)) for (const bit of [1, 2, 4]) holds.set('bit23.' + bit, [[23, bit, bit]]);
   };
-  curve.addEventListener('pointerdown', (event) => { if (event.button || !scope || !end) return; curve.setPointerCapture(event.pointerId); event.preventDefault(); defaults(); drag(event); });
+  curve.addEventListener('pointerdown', (event) => {
+    if (event.button || !scope || !end) return;
+    curve.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    const registers = heardRegisters(registersAt(position()).registers);
+    last = registers[22] << 3 | registers[21] & 7;
+    defaults();
+    drag(event);
+  });
   curve.addEventListener('pointermove', (event) => { if (curve.hasPointerCapture(event.pointerId)) drag(event); });
 }
 

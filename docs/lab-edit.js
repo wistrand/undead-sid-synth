@@ -344,7 +344,6 @@ function pitchPlot(t, changed, done) {
 // handle is the cutoff's frequency along and the resonance up. Without: a sketch.
 const MODE_BITS = { lp: 0x10, bp: 0x20, hp: 0x40 };
 function filterPlot(f, changed, done, chip) {
-  let grab = { x: 0, cutoff: f.cutoff };
   if (chip && chip.hz(0) > 0) return plot(PW, PH, (api) => {
     const LOW = 20, HIGH = 20000, TOP = 24, BOTTOM = -48, room = PW - LEFT - RIGHT;
     const x = (hz) => LEFT + Math.log(hz / LOW) / Math.log(HIGH / LOW) * room, y = (db) => PT + (TOP - Math.max(BOTTOM, Math.min(TOP, db))) / (TOP - BOTTOM) * (PB - PT);
@@ -360,15 +359,14 @@ function filterPlot(f, changed, done, chip) {
     if (gains) line(api, gains.map((gain, i) => [LEFT + i / (count - 1) * room, y(gain)]));
     const hz = chip.hz(f.cutoff);
     api.el('line', { x1: x(hz), x2: x(hz), y1: PT, y2: PB, class: 'grid' });
-    // Dragged along by the register, the width for all of 0 to 2047, from where the drag
-    // began: the 6581 gives most of its low values nearly the same frequency, so the handle
-    // there moves little while the cutoff moves much (a search by frequency stuck at 0).
+    // The cutoff drawn under the pointer (lab.js's cutoffAt: of the many the 6581 draws within
+    // a pixel, the one nearest the last).
     api.handle(x(hz), PB - f.resonance / 15 * (PB - PT), (px, py) => {
-      const cutoff = clamp(grab.cutoff + (px - grab.x) / room * 2047, 0, 2047);
+      const cutoff = chip.pick(Math.max(0, Math.min(1, (px - LEFT) / room)), f.cutoff, 1.5 / room);
       const resonance = clamp((PB - py) / (PB - PT) * 15, 0, 15);
       if (cutoff === f.cutoff && resonance === f.resonance) return false;
       f.cutoff = cutoff; f.resonance = resonance; return true;
-    }, 'Cutoff ' + f.cutoff + ' of 2047, ' + (hz < 1000 ? hz.toFixed(0) + ' Hz' : (hz / 1000).toFixed(1) + ' kHz') + ': drag left and right for the cutoff, up and down for the resonance', (px) => { grab = { x: px, cutoff: f.cutoff }; });
+    }, 'Cutoff ' + f.cutoff + ' of 2047, ' + (hz < 1000 ? hz.toFixed(0) + ' Hz' : (hz / 1000).toFixed(1) + ' kHz') + ': drag along for the cutoff, up and down for the resonance');
   }, changed, done);
   return plot(PW, PH, (api) => {
     const x = (c) => LEFT + c / 2047 * (PW - LEFT - RIGHT), y = (g) => PB - g * (PB - PT);

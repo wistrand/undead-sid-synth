@@ -39,10 +39,12 @@ them in the front page's worklet as the plugin does.
   buttons use the lab's icons. A table is drawn and kept; a slide or a swell is named and
   kept. The filter is the chip's own response on the chosen chip, as the Filter card draws
   it (log Hz along, dB up; `filterChip` in `docs/lab.js`, user, 2026-12-20): an earlier
-  sketch over the cutoff register looked unlike the card for the same values. Its handle is
-  dragged by the register (the width for 0 to 2047, from where the drag began), not by the
-  frequency under the pointer: the 6581 gives cutoffs 0 to about 800 nearly one frequency,
-  so a search by frequency jumped to 0 and seemed stuck there.
+  sketch over the cutoff register looked unlike the card for the same values. Its handle, and the
+  Filter card's curve, take the cutoff drawn under the pointer (`cutoffAt` in
+  `docs/lab.js`). The 6581 draws its cutoffs 0 to about 800 within a few pixels, so of the
+  values within a pixel of the pointer the one nearest the last is taken: a search by
+  frequency alone jumped to 0 there and seemed stuck, and a drag by the register (tried,
+  user, 2026-12-20) left the handle away from the pointer.
 - The window is dragged by its head, kept inside the browser's window, and opens where it
   was left until the page is reloaded (user, 2026-12-20).
 - Each change is played by the keyboard at once and kept 0.4 s after the last one. An edit
