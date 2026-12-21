@@ -261,7 +261,7 @@ the track's name. Not done: the other chips' sampled sound in `samples.wav` (it 
 first chip's), and a chip model per chip. Checked: A Walk in the Countryside (3 chips,
 60 s) gives 795 notes on 28 tracks where the first chip alone had 193, with a REAPER
 project, a Live set and `replay.wav`; an export of `clean_room.sid` is byte for byte as
-before except for the two new fields in `mapping.json`. Not opened in a DAW by an agent.
+before except for the two new fields in `mapping.json`. Opened in REAPER on Linux and played by the user, 2026-12-21: works (REAPER's version not noted).
 
 ## Steps
 
