@@ -27,9 +27,48 @@ fn settled(model: ChipModel, rate: u32, clock: u32) -> SidRunner {
     runner
 }
 
+/// A tune's second or third chip: its runner, and what [TunePlayer::set_model] needs to
+/// bring another one in, as the first chip has it.
+struct Extra {
+    runner: SidRunner,
+    recent: VecDeque<(u64, u8, u8)>,
+    before: [u8; REGISTERS],
+}
+
+/// A chip of another model, brought to where the tune is: the registers as they were at
+/// cycle `from`, then the writes since.
+fn taken_over(model: ChipModel, rate: u32, clock: u32, before: &[u8; REGISTERS], recent: &VecDeque<(u64, u8, u8)>, from: u64) -> SidRunner {
+    let mut runner = SidRunner::with_clock(model, rate, clock);
+    let mut held = *before;
+    let since = recent.iter().position(|(cycle, ..)| *cycle >= from).unwrap_or(recent.len());
+    recent.iter().take(since).filter(|(_, register, _)| (*register as usize) < REGISTERS).for_each(|(_, register, value)| held[*register as usize] = *value);
+    for (register, value) in held.iter().enumerate() {
+        runner.enqueue(0, register as u8, *value);
+    }
+    for (cycle, register, value) in recent.iter().skip(since) {
+        runner.enqueue(cycle - from, *register, *value);
+    }
+    runner
+}
+
+/// Drops the writes before `old` from `recent` into `before`.
+fn forget(recent: &mut VecDeque<(u64, u8, u8)>, before: &mut [u8; REGISTERS], old: u64) {
+    while recent.front().is_some_and(|(cycle, ..)| *cycle < old) {
+        if let Some((_, register, value)) = recent.pop_front() {
+            if let Some(held) = before.get_mut(register as usize) {
+                *held = value;
+            }
+        }
+    }
+}
+
 pub struct TunePlayer {
     tune: Tune,
     runner: SidRunner,
+    /// The chips of a tune written for two or three, all of the model chosen, summed with
+    /// the first as `sid_player::stream::TuneStream` sums them.
+    extra: Vec<Extra>,
+    scratch: Vec<f32>,
     path: OutputPath,
     model: ChipModel,
     rate: u64,
@@ -59,10 +98,13 @@ impl TunePlayer {
         if !(8_000..=192_000).contains(&rate) {
             return Err(format!("unsupported sample rate {rate}"));
         }
-        let video = sid_player::psid::Psid::parse_any(bytes)?.video;
+        let head = sid_player::psid::Psid::parse_any(bytes)?;
+        let video = head.video;
         Ok(TunePlayer {
             tune: Tune::load_as(bytes, subsong, video)?,
             runner: settled(model, rate, video.clock_hz()),
+            extra: head.extra_sids.iter().map(|_| Extra { runner: settled(model, rate, video.clock_hz()), recent: VecDeque::new(), before: [0; REGISTERS] }).collect(),
+            scratch: Vec::new(),
             clock: video.clock_hz(),
             path: OutputPath::c64(rate as f64),
             model,
@@ -97,7 +139,8 @@ impl TunePlayer {
         samples * self.clock as u64 / self.rate
     }
 
-    /// Goes on with the tune on another chip, from the next sample on.
+    /// Goes on with the tune on another chip, from the next sample on. A tune's other chips
+    /// change with it.
     pub fn set_model(&mut self, model: ChipModel) {
         if model == self.model {
             return;
@@ -107,32 +150,47 @@ impl TunePlayer {
         if self.samples > 0 && self.stopped.is_none() {
             self.tail_length = (self.rate / FADE_PER_SECOND) as usize;
             let mut tail = vec![0.0; self.tail_length];
-            self.runner.process(&mut tail);
-            self.path.process_buf(&mut tail);
+            self.mix(&mut tail);
             self.tail = tail.into();
         }
-        self.runner = SidRunner::with_clock(model, self.rate as u32, self.clock);
         self.path = OutputPath::c64(self.rate as f64);
         self.base = self.samples - warm;
         let from = self.cycle_at(self.base);
-        // The registers as they were there; then what has been written since.
-        let mut held = self.before;
-        let since = self.recent.iter().position(|(cycle, ..)| *cycle >= from).unwrap_or(self.recent.len());
-        self.recent.iter().take(since).filter(|(_, register, _)| (*register as usize) < REGISTERS).for_each(|(_, register, value)| held[*register as usize] = *value);
-        for (register, value) in held.iter().enumerate() {
-            self.runner.enqueue(0, register as u8, *value);
+        let (rate, clock) = (self.rate as u32, self.clock);
+        self.runner = taken_over(model, rate, clock, &self.before, &self.recent, from);
+        for chip in &mut self.extra {
+            chip.runner = taken_over(model, rate, clock, &chip.before, &chip.recent, from);
         }
-        for (cycle, register, value) in self.recent.iter().skip(since) {
-            self.runner.enqueue(cycle - from, *register, *value);
-        }
+        // Silently up to where the tune is, through the output path as the sound will be.
         let mut silent = [0.0f32; 512];
         let mut left = warm as usize;
         while left > 0 {
             let count = left.min(silent.len());
-            self.runner.process(&mut silent[..count]);
-            self.path.process_buf(&mut silent[..count]);
+            self.mix(&mut silent[..count]);
             left -= count;
         }
+    }
+
+    /// The chips' next samples, summed, through the output path.
+    fn mix(&mut self, out: &mut [f32]) {
+        self.runner.process(out);
+        if !self.extra.is_empty() {
+            if self.scratch.len() < out.len() {
+                self.scratch.resize(out.len(), 0.0);
+            }
+            let gain = sid_player::chip_mix_gain(1 + self.extra.len());
+            for chip in &mut self.extra {
+                let scratch = &mut self.scratch[..out.len()];
+                chip.runner.process(scratch);
+                for (sum, sample) in out.iter_mut().zip(scratch.iter()) {
+                    *sum += *sample;
+                }
+            }
+            for sum in out.iter_mut() {
+                *sum *= gain;
+            }
+        }
+        self.path.process_buf(out);
     }
 
     /// The next samples. Once the tune's code has stopped (a runaway, an opcode that
@@ -154,10 +212,16 @@ impl TunePlayer {
                     *register = write.val;
                 }
             }
+            if !self.extra.is_empty() {
+                for (chip, write) in self.tune.take_extra_writes() {
+                    let Some(chip) = (chip as usize).checked_sub(1).and_then(|index| self.extra.get_mut(index)) else { continue };
+                    chip.runner.enqueue(write.cycle.saturating_sub(from), write.addr, write.val);
+                    chip.recent.push_back((write.cycle, write.addr, write.val));
+                }
+            }
             self.calls.push_back((cycle, self.written));
         }
-        self.runner.process(out);
-        self.path.process_buf(out);
+        self.mix(out);
         self.samples += out.len() as u64;
         for sample in out.iter_mut() {
             let Some(old) = self.tail.pop_front() else { break };
@@ -172,12 +236,9 @@ impl TunePlayer {
             }
         }
         let old = self.cycle_at(self.samples.saturating_sub(WARM_SECONDS * self.rate));
-        while self.recent.front().is_some_and(|(cycle, ..)| *cycle < old) {
-            if let Some((_, register, value)) = self.recent.pop_front() {
-                if let Some(held) = self.before.get_mut(register as usize) {
-                    *held = value;
-                }
-            }
+        forget(&mut self.recent, &mut self.before, old);
+        for chip in &mut self.extra {
+            forget(&mut chip.recent, &mut chip.before, old);
         }
         Ok(())
     }

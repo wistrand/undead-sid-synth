@@ -204,7 +204,7 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 #instruments .item button.name .count { grid-column: 3; grid-row: 2; font-size: 0.75rem; line-height: 1; }
 #instruments .item .mark { width: 0; height: 7px; border-radius: 50%; background: var(--accent-2); visibility: hidden; }
 #instruments .item.edited .mark { width: 7px; visibility: visible; }
-.card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; } .card.activity { grid-area: activity; }
+.card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; } .card.activity { grid-area: activity; } .card.activity[hidden] { display: none; }
 #activity { display: flex; flex-direction: column; gap: 10px; }
 #activity > p { margin: 0; }
 #activity .tgroups { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: start; }
@@ -242,7 +242,8 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 #activity .stat .where.warm { color: var(--warn); }
 #activity .score b { font-size: 2rem; color: var(--accent-2); font-variant-numeric: tabular-nums; }
 #findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
-#findings > p { margin: 0; }
+#findings > p { margin: 0; grid-column: 1 / -1; }
+#findings > p.warn { font-size: 0.85rem; max-width: none; }
 .tile { min-width: 0; padding: 8px 10px; background: var(--panel-2); border-radius: 6px; font-size: 0.8rem; line-height: 1.35; }
 .tile h3 { display: flex; align-items: center; margin: 0 0 8px; font-size: 0.85rem; }
 .tile p { margin: 0 0 6px; max-width: none; }

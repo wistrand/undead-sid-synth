@@ -28,6 +28,13 @@ pub struct Recorder {
     /// What the last step recorded.
     pub writes: Vec<u32>,
     pub frames: Vec<u32>,
+    /// The step's writes to the tune's second and third chip, where it has them, apart from
+    /// [Recorder::writes]: the cycle, then the register in the low byte, the value in the
+    /// next and the chip in the third (1 for the second chip). For the sound only: the
+    /// timeline, the notes, the findings and the export read the first chip.
+    pub extra: Vec<u32>,
+    extra_last: u64,
+    extra_total: u32,
     /// Why the recording ended before its length, if it did.
     pub stopped: Option<String>,
 }
@@ -44,21 +51,13 @@ fn word(bytes: &[u8], at: usize) -> u16 {
 }
 
 /// The chip the header names (version 2 and later: flag bits 4 and 5): "" when it names none,
-/// "6581", "8580" or "either" (made to sound right on both).
+/// "6581", "8580" or "either" (made to sound right on both). Read here because `Psid::model`
+/// is None for "either" and for none alike.
 fn model(bytes: &[u8]) -> &'static str {
     if word(bytes, 4) < 2 {
         return "";
     }
     ["", "6581", "8580", "either"][(word(bytes, 0x76) >> 4 & 3) as usize]
-}
-
-/// How many chips the tune plays: version 3 names a second chip's address at $7A, version 4 a
-/// third's at $7B, as the middle byte of $Dxx0 ($42 to $7F or $E0 to $FE, even). The lab
-/// models one, so the others' writes land on it.
-fn chips(bytes: &[u8]) -> u32 {
-    let named = |at: usize| bytes.get(at).is_some_and(|&byte| byte % 2 == 0 && ((0x42..=0x7F).contains(&byte) || (0xE0..=0xFE).contains(&byte)));
-    let version = word(bytes, 4);
-    1 + u32::from(version >= 3 && named(0x7A)) + u32::from(version >= 4 && named(0x7B))
 }
 
 /// Whether a PSID file says it is made for PlaySID's samples (flag bit 1, version 2 and later;
@@ -81,9 +80,9 @@ impl Recorder {
             header.songs,
             subsong,
             if matches!(tune, Tune::Rsid(_)) { "RSID" } else { "PSID" },
-            model(bytes) == "8580",
+            header.model == Some(sid_core::ChipModel::Mos8580),
             model(bytes),
-            chips(bytes),
+            header.sids,
             playsid(bytes),
             clock as f64 / tune.frame_cycles().max(1) as f64,
             clock,
@@ -92,7 +91,7 @@ impl Recorder {
         let target = (seconds.clamp(1.0, MAX_SECONDS) * clock as f64) as u64;
         let findings = crate::findings::Findings::new(clock, tune.frame_cycles().min(u32::MAX as u64) as u32, header.video.frame_cycles() as u32, matches!(tune, Tune::Rsid(_)));
         let activity = crate::activity::Activity::new(clock, header.video.frame_cycles() as u64, tune.frame_cycles(), bytes.len().saturating_sub(header.data_offset), matches!(tune, Tune::Rsid(_)));
-        Ok((Recorder { findings, activity, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), stopped: None }, about))
+        Ok((Recorder { findings, activity, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), extra: Vec::new(), extra_last: 0, extra_total: 0, stopped: None }, about))
     }
 
     pub fn end(&self) -> u64 {
@@ -102,6 +101,7 @@ impl Recorder {
     pub fn step(&mut self, frames: u32) -> f64 {
         self.writes.clear();
         self.frames.clear();
+        self.extra.clear();
         for _ in 0..frames {
             if self.over || self.end() >= self.target {
                 self.over = true;
@@ -125,6 +125,13 @@ impl Recorder {
                 return;
             }
         };
+        for (chip, write) in self.tune.take_extra_writes() {
+            // In order, as the first chip's are.
+            self.extra_last = self.extra_last.max(write.cycle);
+            self.extra.push(self.extra_last as u32);
+            self.extra.push(write.addr as u32 | (write.val as u32) << 8 | (chip as u32) << 16);
+            self.extra_total += 1;
+        }
         // Searched by cycle later, so they have to be in order; they nearly always are.
         if writes.windows(2).any(|pair| pair[1].cycle < pair[0].cycle) {
             writes.sort_by_key(|write| write.cycle);
@@ -154,8 +161,9 @@ impl Recorder {
         self.frames.push(busy.min(u32::MAX as u64) as u32);
         self.findings.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8, write.val)), busy);
         self.activity.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8 & 0x1F, write.val)), busy);
-        if self.total >= MAX_WRITES {
-            self.stopped = Some(format!("too many register writes ({:.0} million)", self.total as f64 / 1e6));
+        // Each chip may write as much as the first.
+        if self.total >= MAX_WRITES || self.extra_total >= 2 * MAX_WRITES {
+            self.stopped = Some(format!("too many register writes ({:.0} million)", (self.total + self.extra_total) as f64 / 1e6));
             self.over = true;
         }
     }

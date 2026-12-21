@@ -140,12 +140,9 @@ impl sid_editor::PreviewJob for Previewing {
 /// it names none or says that both will do.
 #[cfg(feature = "tune")]
 fn chip_of(bytes: &[u8]) -> Option<usize> {
-    // Header version 2 and up: bits 4 and 5 of the flags at 0x76.
-    let version = bytes.get(4..6).map_or(1, |field| u16::from_be_bytes([field[0], field[1]]));
-    match bytes.get(0x77).filter(|_| version >= 2).map(|flags| flags >> 4 & 3) {
-        Some(1) => Some(0),
-        Some(2) => Some(1),
-        _ => None,
+    match sid_player::psid::Psid::parse_any(bytes).ok()?.model? {
+        sid_core::ChipModel::Mos6581 => Some(0),
+        sid_core::ChipModel::Mos8580 => Some(1),
     }
 }
 

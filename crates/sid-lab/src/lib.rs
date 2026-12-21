@@ -38,7 +38,7 @@ static mut NOTES: Option<notes::Search> = None;
 static mut SONG: Option<sid_player::song::Song> = None;
 static mut REPLAY: Option<replay::Replay> = None;
 static mut STATES: Option<state::States> = None;
-static mut CHIPS: Option<[play::Chip; 2]> = None;
+static mut CHIPS: Option<[play::Chip; 6]> = None;
 static mut SCOPE: Option<scope::Scope> = None;
 /// The clock of the machine the recording at hand was made on.
 static mut CLOCK: u32 = sid_core::PAL_CLOCK_HZ;
@@ -125,6 +125,18 @@ pub extern "C" fn trace_writes_length() -> u32 {
     global!(TRACE).as_ref().map_or(0, |recorder| recorder.writes.len() as u32)
 }
 
+/// The step's writes to the tune's second and third chip, two words each: the cycle, then
+/// the register in the low byte, the value in the next and the chip (1 or 2) in the third.
+#[no_mangle]
+pub extern "C" fn trace_extra() -> *const u32 {
+    global!(TRACE).as_ref().map_or(core::ptr::null(), |recorder| recorder.extra.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn trace_extra_length() -> u32 {
+    global!(TRACE).as_ref().map_or(0, |recorder| recorder.extra.len() as u32)
+}
+
 /// The step's calls of the player, [trace::FRAME_WORDS] words each.
 #[no_mangle]
 pub extern "C" fn trace_frames() -> *const u32 {
@@ -181,6 +193,10 @@ pub extern "C" fn notes_step(frames: u32) -> f64 {
 pub extern "C" fn notes_finish() -> i32 {
     match global!(NOTES).take() {
         Some(search) => answer(search.finish().map(|song| {
+            // Of a tune for several chips, the first chip's notes: the page's lanes, its
+            // comparison and the notes played back are one chip's. The instruments are all
+            // chips', so those the other chips alone play have no notes here.
+            let song = if song.chips > 1 { song.of_chip(0) } else { song };
             let text = notes::json(&song);
             *global!(SONG) = Some(song);
             text
@@ -340,17 +356,25 @@ pub extern "C" fn point_interval() -> u32 {
     state::POINT as u32
 }
 
-// ---- the two chips that play --------------------------------------------------
+// ---- the chips that play ------------------------------------------------------
+// Chips 0 and 1 are the two that play a recording, one heard and one prepared. Chips 2 and 3
+// are the second and third chip of a tune beside chip 0, and 4 and 5 those beside chip 1.
 
 fn chip(index: u32) -> Option<&'static mut play::Chip> {
     global!(CHIPS).as_mut().and_then(|chips| chips.get_mut(index as usize))
 }
 
-/// Builds both chips. Allocates, as [lab_input] does: call both when the worklet is set
+/// What the sum of a tune's chips is scaled by, as the tune's own player has it.
+#[no_mangle]
+pub extern "C" fn chip_gain(chips: u32) -> f32 {
+    sid_player::chip_mix_gain(chips as usize)
+}
+
+/// Builds the chips. Allocates, as [lab_input] does: call both when the worklet is set
 /// up. No other `chip_*` call allocates.
 #[no_mangle]
 pub extern "C" fn chip_init(rate: f64) {
-    let mut chips = [play::Chip::new(rate as u32), play::Chip::new(rate as u32)];
+    let mut chips: [play::Chip; 6] = std::array::from_fn(|_| play::Chip::new(rate as u32));
     chips.iter_mut().for_each(|chip| chip.set_clock(*global!(CLOCK)));
     *global!(CHIPS) = Some(chips);
 }

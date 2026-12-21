@@ -196,7 +196,9 @@ that a tune dropped again is recognized. Never save its path, which can hold a u
 
 The PLAY button, in the place of the TUNE label, plays the dropped tune's own code on the
 chip (`sid_params::preview::TunePlayer`), so the user hears which tune and subsong the
-patches are from. It is not the patches playing.
+patches are from. It is not the patches playing. A tune written for two or three chips
+plays with all of them, each of the model chosen (2026-12-21, user); see
+[architecture-editor.md](architecture-editor.md).
 
 - The editor renders it, never the audio thread: `TunePlayer` allocates. `Ui::tick`
   keeps a quarter of a second ahead in a ring in the `Monitor` (one writer, one reader,
@@ -226,6 +228,11 @@ patches are from. It is not the patches playing.
 
 ## Known gaps
 
+- A tune written for two or three chips gives the instruments of all its chips as
+  patches (the extractor follows every chip and keeps one bank, `undead-sid` 2026-12-21).
+  The plugin itself plays one instrument on one chip, as for any tune. The header's chip
+  and chip count come from `sid_player::psid::Psid` (`model`, `sids`); every plugin of
+  an export is set to the first chip's model, whatever the header names for the others.
 - The host's undo of a patch change restores the parameters, not the program.
 - A stepped-to subsong is not remembered: a new drop, a reloaded page and a reloaded
   project start at the first subsong (the header's start song is not used either).

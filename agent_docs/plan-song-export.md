@@ -227,7 +227,7 @@ hand (as `undead-sid` writes the MIDI file by hand). The files in it are small.
 | `README.txt`                | how to use it, what is lost, and the tune notice                                                                 | this repository                                |
 | `song.rpp`                  | optional: a REAPER project, a track per instrument with its notes and the plugin                                 | this repository                                |
 | `samples.wav`               | optional: the tune's sampled sound alone, if it plays any through the volume register                            | this repository                                |
-| `reference.wav`             | optional: the tune itself, rendered by `sid-player`, for comparison by ear                                       | this repository                                |
+| `reference.wav`             | optional: the tune itself, rendered by `sid-player`, for comparison by ear; all chips of a tune for more than one | this repository                                |
 
 `mapping.json` is written, never parsed here, so it needs no JSON library either. As built
 (`"format": 1`, written by `export.rs`; numbers a user sees count from 1):
@@ -249,6 +249,19 @@ represent. `Song` has neither to give (inferred from its fields).
 
 Reference audio makes the package megabytes instead of kilobytes and is the part most
 plainly a copy of the tune's sound. Off unless asked for.
+
+**Tunes for two or three chips (2026-12-21, user).** The song has every chip's notes
+(`SongNote::chip`) and one bank. `midi::to_midi` gives such a song a track for each chip
+and instrument that chip plays, named `sid 2: lead-3`, so track N is not instrument N:
+`export.rs` takes each track's instrument and chip from `MidiFile::patches` and
+`MidiFile::chips` (`track_sound`, the loop in `package`, `legato_track`), never from
+the track's index or name. Each track still has a plugin of its own. `mapping.json` has
+`"chip"` per track and `"chips"` in `source`; the README's steps name instruments by
+the track's name. Not done: the other chips' sampled sound in `samples.wav` (it is the
+first chip's), and a chip model per chip. Checked: A Walk in the Countryside (3 chips,
+60 s) gives 795 notes on 28 tracks where the first chip alone had 193, with a REAPER
+project, a Live set and `replay.wav`; an export of `clean_room.sid` is byte for byte as
+before except for the two new fields in `mapping.json`. Not opened in a DAW by an agent.
 
 ## Steps
 

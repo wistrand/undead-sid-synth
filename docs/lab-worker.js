@@ -24,7 +24,9 @@ function trace(m) {
     progress = x.trace_step(100);
     const writes = words(x.trace_writes(), x.trace_writes_length());
     const frames = words(x.trace_frames(), x.trace_frames_length());
-    postMessage({ type: 'trace', writes, frames, end: x.trace_end(), progress, stopped: progress < 1 ? '' : text() }, [writes.buffer, frames.buffer]);
+    // The writes to a tune's second and third chip, apart from the first chip's.
+    const extra = words(x.trace_extra(), x.trace_extra_length());
+    postMessage({ type: 'trace', writes, frames, extra, end: x.trace_end(), progress, stopped: progress < 1 ? '' : text() }, [writes.buffer, frames.buffer, extra.buffer]);
   }
   // What the whole recording says about the tune.
   if (x.trace_findings && x.trace_findings()) postMessage({ type: 'findings', found: JSON.parse(text()) });

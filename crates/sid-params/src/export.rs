@@ -63,6 +63,9 @@ pub struct Source {
     /// The machine the header names, which the tune is run on. The package is for the
     /// plugin's chip, a PAL one, whatever this is ([crate::tune::on_pal]).
     pub video: sid_player::Video,
+    /// How many chips the file is written for. The song has the notes of all of them, a
+    /// track for each chip and instrument.
+    pub sids: u32,
 }
 
 impl Source {
@@ -82,9 +85,10 @@ impl Source {
         if subsong >= songs.max(1) {
             return Err(format!("the file has {songs} subsongs; {subsong} is not one of them (0 is the first)"));
         }
-        // Version 2 and later: flag bits 4 and 5 name the chip; 2 is the 8580 alone.
-        let model = if word(4) >= 2 && word(0x76) >> 4 & 3 == 2 { ChipModel::Mos8580 } else { ChipModel::Mos6581 };
-        Ok(Source { title: header_text(bytes, 0x16), author: header_text(bytes, 0x36), released: header_text(bytes, 0x56), kind, songs, subsong, file_bytes: bytes.len(), model, video: sid_player::psid::Psid::parse_any(bytes)?.video })
+        let head = sid_player::psid::Psid::parse_any(bytes)?;
+        // The 8580 only where the header names it alone; the 6581 for none and for either.
+        let model = head.model.unwrap_or(ChipModel::Mos6581);
+        Ok(Source { title: header_text(bytes, 0x16), author: header_text(bytes, 0x36), released: header_text(bytes, 0x56), kind, songs, subsong, file_bytes: bytes.len(), model, video: head.video, sids: head.sids })
     }
 }
 
@@ -472,7 +476,9 @@ fn with_copyright(mut midi: Vec<u8>, text: &str) -> Vec<u8> {
 fn bank(song: &Song, source: &Source) -> String {
     let name = if source.title.is_empty() { "a tune" } else { source.title.as_str() };
     // `#` starts a comment in the format, so it cannot be part of one.
-    let mut text = format!("# sidpatch v0: the instruments of {} (subsong {}), in the track order of song.mid\n", name.replace('#', "?"), source.subsong);
+    // A song for several chips has a track per chip and instrument: mapping.json says which.
+    let order = if song.chips > 1 { "of all its chips; mapping.json has each track's line" } else { "in the track order of song.mid" };
+    let mut text = format!("# sidpatch v0: the instruments of {} (subsong {}), {order}\n", name.replace('#', "?"), source.subsong);
     text.push_str(&format!("# {}\n", label(source).replace('#', "?")));
     // The plugin reads this line to play the programs at the tune's speed.
     if song.frame_cycles as u64 != sid_player::PAL_FRAME_CYCLES {
@@ -492,11 +498,12 @@ fn overlaps(note: &SongNote) -> bool {
     note.tied && !note.restarts
 }
 
-/// Whether the notes of track `index` can be played with the plugin's legato on: some
-/// are tied, and no two sound together otherwise. Legato ties a note to the one note
-/// held, so a track that also plays chords would lose them to it.
-fn legato_track(song: &Song, index: usize) -> bool {
-    let mut notes: Vec<_> = song.notes.iter().filter(|note| note.root.is_some() && note.patch == Some(index)).collect();
+/// Whether the notes a chip plays with instrument `index`, which are one track, can be
+/// played with the plugin's legato on: some are tied, and no two sound together
+/// otherwise. Legato ties a note to the one note held, so a track that also plays chords
+/// would lose them to it.
+fn legato_track(song: &Song, chip: u8, index: usize) -> bool {
+    let mut notes: Vec<_> = song.notes.iter().filter(|note| note.root.is_some() && note.chip == chip && note.patch == Some(index)).collect();
     notes.sort_by_key(|note| note.start_cycle);
     notes.iter().any(|note| overlaps(note)) && notes.windows(2).all(|pair| pair[1].tied || pair[1].start_cycle >= pair[0].end_cycle)
 }
@@ -504,10 +511,14 @@ fn legato_track(song: &Song, index: usize) -> bool {
 /// What a project holds for each track of the MIDI file: the track's name, the plugin's
 /// parameter values and its saved state. The plugin has the track's instrument, its
 /// program on, on the tune's chip.
-/// What the plugin of track `index` is set to: its knobs and its register program.
-fn track_sound(song: &Song, model: i32, index: usize) -> ([i32; params::COUNT], Option<sid_instrument::Program>) {
-    // Past the last patch: the notes with no instrument, on the default sound.
-    let (mut plain, program) = match song.patches.get(index) {
+/// What the plugin of track `index` of the MIDI file is set to: its knobs and its register
+/// program. The track's instrument and chip are the MIDI writer's own account
+/// (`MidiFile::patches`, `chips`): in a song for several chips track N is not instrument N.
+fn track_sound(song: &Song, model: i32, midi: &midi::MidiFile, index: usize) -> ([i32; params::COUNT], Option<sid_instrument::Program>) {
+    let patch = midi.patches.get(index).copied().flatten();
+    let chip = midi.chips.get(index).copied().unwrap_or(0);
+    // No instrument: the notes with none, on the default sound.
+    let (mut plain, program) = match patch.and_then(|patch| song.patches.get(patch)) {
         Some(patch) => (to_knobs(&at_frame_rate(patch, song.frame_cycles)).plain, Some(to_program(patch, song.frame_cycles).0)),
         None => (params::default_plain(), None),
     };
@@ -515,7 +526,7 @@ fn track_sound(song: &Song, model: i32, index: usize) -> ([i32; params::COUNT], 
         plain[at] = model;
     }
     if let Some(at) = params::index_of(params::LEGATO) {
-        plain[at] = (index < song.patches.len() && legato_track(song, index)) as i32;
+        plain[at] = patch.is_some_and(|patch| patch < song.patches.len() && legato_track(song, chip, patch)) as i32;
     }
     // The notes are timed where the tune raised the gate, and the tune's own sound was as
     // late as the chip makes it. Starting them on time puts them ahead of it: 30 ms in
@@ -537,7 +548,7 @@ fn replay(song: &Song, source: &Source, midi: &midi::MidiFile) -> Option<Vec<f32
     let mut mix = vec![0.0f32; wanted];
     let mut one = vec![0.0f32; wanted];
     for (index, events) in found.tracks.iter().skip(1).enumerate() {
-        let (plain, program) = track_sound(song, model, index);
+        let (plain, program) = track_sound(song, model, midi, index);
         let mut player = crate::player::Player::new(REFERENCE_RATE);
         player.set_plain(&plain);
         player.set_program(program);
@@ -562,7 +573,7 @@ fn project_tracks(song: &Song, source: &Source, midi: &midi::MidiFile) -> Vec<(S
         .iter()
         .enumerate()
         .map(|(index, name)| {
-            let (plain, program) = track_sound(song, model, index);
+            let (plain, program) = track_sound(song, model, midi, index);
             (format!("{:02} {name}", index + 1), plain, reaper::plugin_state_labelled(&plain, program.as_ref(), &crate::program::label(name, &source.title)))
         })
         .collect()
@@ -593,24 +604,30 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     let mut tracks = Vec::new();
     let mut entries = Vec::new();
     for (index, name) in midi.tracks.iter().enumerate() {
-        let patch = song.patches.get(index);
-        // The notes the MIDI writer put in this track: those with a pitch and this patch,
-        // or, past the last patch, those with a pitch and no patch.
+        // Which instrument and chip the MIDI writer made the track for.
+        let of = midi.patches.get(index).copied().flatten().filter(|of| *of < song.patches.len());
+        let chip = midi.chips.get(index).copied().unwrap_or(0);
+        let patch = of.and_then(|of| song.patches.get(of));
+        // The notes the MIDI writer put in this track: those of its chip with a pitch and
+        // this patch, or, for the track without one, those with a pitch and no patch.
         let notes: Vec<_> = song
             .notes
             .iter()
-            .filter(|note| note.root.is_some())
-            .filter(|note| match patch {
-                Some(_) => note.patch == Some(index),
+            .filter(|note| note.root.is_some() && note.chip == chip)
+            .filter(|note| match of {
+                Some(of) => note.patch == Some(of),
                 None => note.patch.is_none_or(|of| of >= song.patches.len()),
             })
             .collect();
+        // The channel is the instrument's, as the MIDI writer has it.
+        let slot = of.unwrap_or(song.patches.len());
         tracks.push(Track { name: name.clone(), notes: notes.len() });
         let mut fields = vec![
             format!("\"track\": {}", index + 1),
-            format!("\"channel\": {}", index % 16 + 1),
+            format!("\"channel\": {}", slot % 16 + 1),
             format!("\"name\": {}", quoted(name)),
-            format!("\"bank_patch\": {}", if patch.is_some() { (index + 1).to_string() } else { "null".to_string() }),
+            format!("\"chip\": {}", chip + 1),
+            format!("\"bank_patch\": {}", of.map_or("null".to_string(), |of| (of + 1).to_string())),
             format!("\"notes\": {}", notes.len()),
         ];
         let voices: Vec<String> = (0..3u8).filter(|voice| notes.iter().any(|note| note.voice == *voice)).map(|voice| (voice + 1).to_string()).collect();
@@ -626,7 +643,7 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
             fields.push(format!("\"patch\": {}", quoted(&patch.to_line())));
             // Tied notes, and none that sound together: the plugin's Legato can play it.
             fields.push(format!("\"tied_notes\": {}", notes.iter().filter(|note| overlaps(note)).count()));
-            fields.push(format!("\"legato\": {}", legato_track(song, index)));
+            fields.push(format!("\"legato\": {}", of.is_some_and(|of| legato_track(song, chip, of))));
             let lost = |items: Vec<String>| list(&items.iter().map(|item| quoted(item)).collect::<Vec<_>>());
             // As the plugin plays it: the program at the tune's own rate, the knobs once
             // a frame.
@@ -644,7 +661,7 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     line(
         "source",
         format!(
-            "{{\"title\": {}, \"author\": {}, \"released\": {}, \"kind\": {}, \"subsongs\": {}, \"subsong\": {}, \"file_bytes\": {}, \"chip\": {}}}",
+            "{{\"title\": {}, \"author\": {}, \"released\": {}, \"kind\": {}, \"subsongs\": {}, \"subsong\": {}, \"file_bytes\": {}, \"chip\": {}, \"chips\": {}}}",
             quoted(&source.title),
             quoted(&source.author),
             quoted(&source.released),
@@ -652,7 +669,8 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
             source.songs,
             source.subsong + 1,
             source.file_bytes,
-            quoted(model_name(source.model))
+            quoted(model_name(source.model)),
+            source.sids
         ),
     );
     // The plugin's chip, for which the bank and the frame below are; the tune's own machine beside it.
@@ -664,7 +682,7 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     line("frame_cycles", song.frame_cycles.to_string());
     line("player_calls_per_frame", calls_in(source.frame(), song.frame_cycles).to_string());
     line("seconds", format!("{seconds:.3}"));
-    line("midi", format!("{{\"file\": \"song.mid\", \"layout\": \"one track per patch\", \"ticks_per_second\": {}, \"velocity\": {}}}", midi::TICKS_PER_SECOND, midi::VELOCITY));
+    line("midi", format!("{{\"file\": \"song.mid\", \"layout\": {}, \"ticks_per_second\": {}, \"velocity\": {}}}", quoted(if song.chips > 1 { "one track per chip and patch" } else { "one track per patch" }), midi::TICKS_PER_SECOND, midi::VELOCITY));
     line("bank", format!("{{\"file\": \"song.sidpatch\", \"patches\": {}}}", song.patches.len()));
     let sample_frames = samples.as_ref().map(|samples| samples.frames);
     let sampled = samples.and_then(|samples| samples.wav.map(|wav| (wav, samples.frames)));
@@ -733,8 +751,14 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
     say(NOTICE);
     say("");
     say("FILES");
-    say("  song.mid       the notes, one track per instrument");
-    say("  song.sidpatch  the instruments, one per line, in track order");
+    let several = song.chips > 1;
+    if several {
+        say("  song.mid       the notes, one track per chip and instrument");
+        say("  song.sidpatch  the instruments of all chips, one per line");
+    } else {
+        say("  song.mid       the notes, one track per instrument");
+        say("  song.sidpatch  the instruments, one per line, in track order");
+    }
     say("  mapping.json   which track plays which instrument, and what was lost");
     if project {
         say("  song.rpp       a REAPER project: every track with its notes and its instrument");
@@ -781,13 +805,25 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
         say("");
     }
     say(if project || live_set { "IN ANOTHER DAW" } else { "HOW TO USE IT" });
-    say("  1. Import song.mid in your DAW. Each track is one instrument.");
-    say("  2. Put one UndeadSID on each track.");
-    say("  3. Drop song.sidpatch on the plugin's panel. Its instruments follow the");
-    say("     factory patches in the patch selector, in track order.");
-    say("  4. On track N choose instrument N and turn the PROGRAM switch on: the");
-    say("     instrument then plays as the tune played it. Off, it is the nearest");
-    say("     setting of the knobs, which you can edit.");
+    if several {
+        say("  1. Import song.mid in your DAW. Each track is one instrument on one of");
+        say("     the tune's chips, and is named after both: \"sid 2: lead-3\".");
+        say("  2. Put one UndeadSID on each track.");
+        say("  3. Drop song.sidpatch on the plugin's panel. Its instruments follow the");
+        say("     factory patches in the patch selector.");
+        say("  4. On each track choose the instrument in the track's name and turn the");
+        say("     PROGRAM switch on: the instrument then plays as the tune played it.");
+        say("     Off, it is the nearest setting of the knobs, which you can edit.");
+        say("     mapping.json has each track's line of the bank as \"bank_patch\".");
+    } else {
+        say("  1. Import song.mid in your DAW. Each track is one instrument.");
+        say("  2. Put one UndeadSID on each track.");
+        say("  3. Drop song.sidpatch on the plugin's panel. Its instruments follow the");
+        say("     factory patches in the patch selector, in track order.");
+        say("  4. On track N choose instrument N and turn the PROGRAM switch on: the");
+        say("     instrument then plays as the tune played it. Off, it is the nearest");
+        say("     setting of the knobs, which you can edit.");
+    }
     say("  5. Save the project. Each plugin keeps its own instrument.");
     if sample_frames.is_some() {
         say("  6. Put samples.wav on an audio track of its own, at the start.");
@@ -798,7 +834,14 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
     say("");
     say("WHAT THIS IS NOT");
     say("  It is not the tune. It is a reconstruction to edit and build on.");
-    say("  - Each plugin is a chip of its own. The tune had one chip: one filter");
+    if source.sids > 1 {
+        say(&format!("  - The tune is written for {} chips. The tracks are grouped by chip", source.sids));
+        say("    (\"sid 1\", \"sid 2\"), and every plugin is set to the first chip's model.");
+        if sample_frames.is_some() {
+            say("    samples.wav is the first chip's sampled sound.");
+        }
+    }
+    say(if source.sids > 1 { "  - Each plugin is a chip of its own. In the tune a chip had one filter" } else { "  - Each plugin is a chip of its own. The tune had one chip: one filter" });
     say("    shared by three voices, and voices that could modulate each other.");
     say("  - Timing is the tune's own, in milliseconds. The tempo in the file (60)");
     say("    is not the tune's tempo, so the notes do not sit on your DAW's grid.");
@@ -870,7 +913,7 @@ mod tests {
             plain.extend((body.len() as u32).to_be_bytes());
             plain.extend(body);
         }
-        let mut source = Source { title: "Title".to_string(), author: "Someone".to_string(), released: "1987 A Group".to_string(), video: sid_player::Video::Pal, kind: "PSID", songs: 1, subsong: 0, file_bytes: 0, model: ChipModel::Mos6581 };
+        let mut source = Source { title: "Title".to_string(), author: "Someone".to_string(), released: "1987 A Group".to_string(), video: sid_player::Video::Pal, sids: 1, kind: "PSID", songs: 1, subsong: 0, file_bytes: 0, model: ChipModel::Mos6581 };
         let text = label(&source);
         assert_eq!(text, "Derived from the tune: Title, by: Someone, released: 1987 A Group. The rights to the tune stay with its original rights holders.");
         let labelled = with_copyright(plain.clone(), &text);

@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.4k';
-import { edited } from './lab-edited.js?v=2026.12.4k';   // shared with lab-worklet.js
+const VERSION = '2026.12.4q';
+import { edited } from './lab-edited.js?v=2026.12.4q';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -106,7 +106,8 @@ function clearRecording() {
   points = [new Uint8Array(1 << 14), new Uint8Array(1 << 14)]; pointCount = [0, 0];
   states = [[], []]; stateSize = 0; ready = [0, 0];
   take = 0; match = null;
-  takes = [{ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready, asked: [false, false] }];
+  // 'extra': the writes to a tune's second and third chip, in parts, for the sound alone.
+  takes = [{ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready, asked: [false, false], extra: [] }];
   workersStarted = 0;
   progress = { trace: 0, notes: 0 };
 }
@@ -370,7 +371,9 @@ const ACTIVITY = [
 // hundred reaches, squared and weighed, so a few rare figures count for more than many common
 // ones, and folds the sum into 0 to 10.
 let STATS = null;
-import('./lab-activity.js?v=' + VERSION).then((m) => { STATS = m.default; showActivity(); }).catch(() => {});
+// The card is hidden for now (user, 2026-12-21): nothing is loaded or drawn for it.
+const ACTIVITY_CARD = !document.querySelector('.card.activity')?.hidden;
+if (ACTIVITY_CARD) import('./lab-activity.js?v=' + VERSION).then((m) => { STATS = m.default; showActivity(); }).catch(() => {});
 const SCORED_ = () => STATS.levels;
 // Where a value stands in a table of percentiles: the share of tunes below it, 0 to 100.
 function percentile(table, value) {
@@ -487,6 +490,7 @@ function eraBars(likeness, released) {
   return [s + '</svg>', names[best], own >= 0 ? names[own] : null];
 }
 function showActivity() {
+  if (!ACTIVITY_CARD) return;
   const box = $('activity');
   const t = found?.activity;
   if (!t || !STATS) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
@@ -651,7 +655,7 @@ function onTrace(m, it) {
   if (m.type === 'about') {
     about = m.about;
     CLOCK = about.clock || 985248;
-    if (node) node.port.postMessage({ type: 'clock', clock: CLOCK });
+    if (node) node.port.postMessage({ type: 'clock', clock: CLOCK, chips: about.chips });
     if (!chipChosen && about.mos8580 !== Boolean(mos8580)) setChip(about.mos8580 ? 1 : 0);
     stateWorker(mos8580);
     return show();
@@ -669,7 +673,8 @@ function onTrace(m, it) {
     setTimeout(() => { if (mine === opening) remember(tune); }, 2000);
   }
   progress.trace = m.progress;
-  if (node) node.port.postMessage({ type: 'trace', take: 0, writes: m.writes, end, complete });
+  if (m.extra?.length) takes[0].extra.push(m.extra);
+  if (node) node.port.postMessage({ type: 'trace', take: 0, writes: m.writes, extra: m.extra, end, complete });
   if (complete && m.stopped) progress.stopped = m.stopped;
   if (early) { updateButtons(); }
   if (autoplay && end > 0) { autoplay = false; play(); }
@@ -890,9 +895,10 @@ function audio() {
 
 function sendRecording() {
   node.port.postMessage({ type: 'reset', mos8580 });
-  node.port.postMessage({ type: 'clock', clock: CLOCK });
+  node.port.postMessage({ type: 'clock', clock: CLOCK, chips: about?.chips || 1 });
   takes.forEach((it, take) => {
     node.port.postMessage({ type: 'trace', take, writes: it.writes.slice(0, it.writeCount * 2), end: it.end, complete: it.complete });
+    for (const extra of it.extra || []) node.port.postMessage({ type: 'trace', take, writes: [], extra, end: it.end, complete: it.complete });
     it.states.forEach((list, chip) => list.forEach((blobs) => node.port.postMessage({ type: 'states', take, mos8580: chip, blobs, size: stateSize })));
   });
   node.port.postMessage({ type: 'loop', loop });
@@ -1189,7 +1195,7 @@ const madeFor = (model) => model === 'either' ? 'made for either chip' : model ?
 const tuneCaveats = () => about ? caveatsOf(about) : [];
 function caveatsOf(about) {
   const caveats = [];
-  if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: the lab models one, so the chips\' writes land on it, and the sound, notes, instruments, findings and export mix them.');
+  if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: all of them are heard, but the timeline, the notes and the findings are the first chip\'s alone; the instruments and the export are those of all chips. Mutes, held registers and the waveforms are the first chip\'s too; the pitch changes all.');
   if (about.playsid) caveats.push('Made for PlaySID, which plays samples differently from a C64: what the lab finds about samples may be wrong.');
   return caveats;
 }

@@ -24,7 +24,7 @@ cd "$(dirname "$0")/.."
 chip=../undead-sid
 notes=.github/release-notes
 pages="docs/index.html docs/reference.html docs/lab.html docs/activity.html"
-scripts="docs/player.js docs/lab.js"
+scripts="docs/player.js docs/lab.js docs/lab-worklet.js"
 wasm="docs/undead_sid.wasm docs/sid_lab.wasm"
 only_check=0
 publish=0
@@ -159,7 +159,7 @@ sed -i '/<!-- unreleased -->/,/<!-- \/unreleased -->/d' $pages
 # Browsers keep the old wasm and script until the address changes.
 sed -i "s/?v=[0-9A-Za-z.]*/?v=$version/g" $pages
 # The scripts' static imports carry it too; a bare ?v=' + VERSION is left as it is.
-sed -i "s/?v=[0-9A-Za-z.][0-9A-Za-z.]*/?v=$version/g" $scripts docs/lab-worklet.js
+sed -i "s/?v=[0-9A-Za-z.][0-9A-Za-z.]*/?v=$version/g" $scripts
 sed -i "s/const VERSION = '[^']*'/const VERSION = '$version'/" $scripts
 scripts/build-web.sh
 git add -- $changed "$notes/$tag.md"

@@ -745,15 +745,15 @@ mod retime_tests {
     fn an_ntsc_song_is_made_one_for_the_pal_chip() {
         use sid_player::song::{Song, SongNote};
         let patches = vec![patch("patch a 0A0A 41 - steady -")];
-        let pal = Song { clock_hz: sid_core::PAL_CLOCK_HZ, frame_cycles: 19_656, duration_cycles: 985_248, patches: patches.clone(), notes: Vec::new() };
+        let pal = Song { clock_hz: sid_core::PAL_CLOCK_HZ, frame_cycles: 19_656, duration_cycles: 985_248, chips: 1, patches: patches.clone(), notes: Vec::new() };
         assert_eq!(on_pal(pal.clone()), pal);
 
         let mut slide = patches[0].clone();
         slide.pitch = PitchProg::Table { steps: vec![PitchStep::Abs(10_000), PitchStep::Rel(-300)], end: TableEnd::Slide { step: -100, frames: 7 } };
         let mut swell = patches[0].clone();
         swell.pitch = PitchProg::Swell(Swell { delay: 2, low: -2, high: 2, start: 1, depth: 30, growth: 1000, frames: 9 });
-        let note = SongNote { start_cycle: 1_022_727, end_cycle: 2 * 1_022_727, voice: 0, root: Some(60), tuning_cents: 3, patch: Some(0), tied: false, restarts: false, restruck: false };
-        let song = on_pal(Song { clock_hz: sid_core::NTSC_CLOCK_HZ, frame_cycles: 17_095, duration_cycles: 3 * 1_022_727, patches: vec![slide, swell], notes: vec![note.clone()] });
+        let note = SongNote { start_cycle: 1_022_727, end_cycle: 2 * 1_022_727, voice: 0, chip: 0, root: Some(60), tuning_cents: 3, patch: Some(0), tied: false, restarts: false, restruck: false };
+        let song = on_pal(Song { clock_hz: sid_core::NTSC_CLOCK_HZ, frame_cycles: 17_095, duration_cycles: 3 * 1_022_727, chips: 1, patches: vec![slide, swell], notes: vec![note.clone()] });
         // A second is a second, and a step lasts as long as it did.
         assert_eq!((song.clock_hz, song.frame_cycles, song.duration_cycles), (985_248, 16_469, 3 * 985_248));
         assert_eq!(song.notes, [SongNote { start_cycle: 985_248, end_cycle: 2 * 985_248, ..note }]);
