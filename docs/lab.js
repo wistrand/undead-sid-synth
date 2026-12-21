@@ -2,6 +2,7 @@
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
 const VERSION = '2026.12.4k';
+import { edited } from './lab-edited.js?v=2026.12.4k';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -1015,18 +1016,6 @@ function editOf() {
 }
 let edit = editOf();
 
-// The same as in lab-worklet.js: always change both.
-function edited(shadow, register, edit, by) {
-  const told = (r) => shadow[r] < 0 ? 0 : shadow[r];
-  let value = told(register);
-  const ratio = register < 21 ? edit.ratio * (by ? by[Math.floor(register / 7)] : 1) : 1;
-  if (register < 21 && register % 7 < 2 && ratio !== 1) {
-    const low = register - register % 7;
-    const frequency = Math.min(65535, Math.round((told(low) | told(low + 1) << 8) * ratio));
-    value = register % 7 ? frequency >> 8 : frequency & 255;
-  }
-  return value & edit.keep[register] | edit.set[register];
-}
 // The registers as the chip has them, from what the tune wrote.
 const heardRegisters = (registers, cycle = position()) => { if (!changed()) return registers; const by = byAt(cycle); return registers.map((value, register) => edited(registers, register, edit, by)); };
 

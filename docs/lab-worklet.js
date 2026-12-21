@@ -2,6 +2,7 @@
 // two chips (crates/sid-lab/src/play.rs): one is heard while the other is brought to where
 // playback goes next, for a jump, the start of a loop, other mutes or another model. Then they
 // swap, so the sound does not stop.
+import { edited } from './lab-edited.js?v=2026.12.4k';   // how held registers change a write
 let CLOCK = 985248;   // of the machine the recording is of; the page says when it is the NTSC one
 const REPORT_SAMPLES = 1024;
 const PREPARE = 384;                   // samples a preparing chip plays per block, unheard
@@ -9,21 +10,6 @@ const WARM_UP = CLOCK / 4;             // how long a chip with no saved state ru
 const LOOP_AHEAD = CLOCK * 0.4;        // when the loop's start begins to be prepared
 const SWAP_AHEAD = CLOCK * 0.12;       // how far ahead a change of chip model is prepared
 
-// A register's value as the chip gets it, from what the tune wrote ('shadow', below 0 where
-// nothing was written yet) and the changes the page asks for: the voices' frequencies times
-// 'ratio' and times the voice's own in 'by' (an instrument's transposition), then bits held
-// ('keep' clears them, 'set' gives them). The same as in lab.js: always change both.
-function edited(shadow, register, edit, by) {
-  const told = (r) => shadow[r] < 0 ? 0 : shadow[r];
-  let value = told(register);
-  const ratio = register < 21 ? edit.ratio * (by ? by[Math.floor(register / 7)] : 1) : 1;
-  if (register < 21 && register % 7 < 2 && ratio !== 1) {
-    const low = register - register % 7;
-    const frequency = Math.min(65535, Math.round((told(low) | told(low + 1) << 8) * ratio));
-    value = register % 7 ? frequency >> 8 : frequency & 255;
-  }
-  return value & edit.keep[register] | edit.set[register];
-}
 const UNCHANGED = { keep: new Uint8Array(25).fill(255), set: new Uint8Array(25), ratio: 1 };
 
 class LabProcessor extends AudioWorkletProcessor {

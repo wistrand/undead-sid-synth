@@ -158,6 +158,8 @@ mv "$notes/next.md.new" "$notes/next.md"
 sed -i '/<!-- unreleased -->/,/<!-- \/unreleased -->/d' $pages
 # Browsers keep the old wasm and script until the address changes.
 sed -i "s/?v=[0-9A-Za-z.]*/?v=$version/g" $pages
+# The scripts' static imports carry it too; a bare ?v=' + VERSION is left as it is.
+sed -i "s/?v=[0-9A-Za-z.][0-9A-Za-z.]*/?v=$version/g" $scripts docs/lab-worklet.js
 sed -i "s/const VERSION = '[^']*'/const VERSION = '$version'/" $scripts
 scripts/build-web.sh
 git add -- $changed "$notes/$tag.md"
