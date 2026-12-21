@@ -86,6 +86,10 @@ These are planned build commands. Packaging the native library into a VST3 bundl
 
 ## Releases
 
+**v2026.12.5 is published** (user, 2026-12-21, a pre-release): <https://github.com/wistrand/undead-sid-synth/releases/tag/v2026.12.5>, from this repository at `6583544` and `undead-sid` at `9a91f7d`. New: what `.github/release-notes/v2026.12.5.md` says, most of it tunes for two or three SID chips. Tried by the user before publishing: the draft's macOS archive in Ableton Live on macOS, with a three-chip tune's exported Live set. The Linux plugin tried in REAPER the same day was a local build of the same code, not the draft's archive (inferred: no download of it was seen). Windows is untried.
+
+**v2026.12.4 is published** (user, 2026-12-20, a pre-release): what `.github/release-notes/v2026.12.4.md` says.
+
 **v2026.12.3 is published** (user, 2026-12-17, a pre-release): <https://github.com/wistrand/undead-sid-synth/releases/tag/v2026.12.3>, tested and built in 4 min 14 s from this repository at `8542556` and `undead-sid` at `c8f6da7`. New: what `.github/release-notes/v2026.12.3.md` lists; it is the first release that writes program format 4. Archives: Linux 959 kB, macOS universal 1,357 kB, Windows 710 kB; downloaded and their checksums match. Tested in REAPER on Linux and Ableton Live on macOS by its notes; a newly exported Live set, with the rights notice in it, opened fine in Live (user, 2026-12-17). Windows has still not been run in a host.
 
 **v2026.12.2 is published** (user, 2026-12-15, a pre-release): <https://github.com/wistrand/undead-sid-synth/releases/tag/v2026.12.2>, the first one made with `scripts/release.sh`, tested and built in 3 min 47 s from this repository at `be0ad78` and `undead-sid` at `5af7a9a`. New: the back of the panel, and a damaged `.sid` file no longer ends the editor. Archives: Linux 842 kB, macOS universal 1,141 kB, Windows 586 kB; downloaded and their checksums match. Tested in Ableton Live on macOS by its notes; REAPER is not named there, and Windows has still not been run in a host.

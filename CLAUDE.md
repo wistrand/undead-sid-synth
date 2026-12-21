@@ -11,7 +11,7 @@ standalone, the web page, the tune export and the packaging. The chip, the 6502 
 stay in `undead-sid` and are used as a pinned git dependency.
 
 Status: milestones 1 to 4 in progress, tested in REAPER on Linux x64 and in Ableton Live 12
-Beta on macOS. Windows is untested. v2026.12.4 is published as a pre-release (2026-12-20; before it v2026.12.3, v2026.12.2, v2026.12.1 and v0.1.0), so
+Beta on macOS. Windows is untested. v2026.12.5 is published as a pre-release (2026-12-21; before it v2026.12.4, v2026.12.3, v2026.12.2, v2026.12.1 and v0.1.0), so
 the invariants below about published builds are in force. `sid-vst3`
 plays one to four chips through `sid-instrument` with host parameters and saves its settings in the
 project. The editor has every control (legato and tight timing switches among them), a live monitor, a keyboard,
@@ -19,7 +19,7 @@ factory patches and a resizable window. A dropped `.sid` file or `.sidpatch` ban
 patches, each with a register program that the project saves with a label naming it; the tune itself is never saved. The panel steps through a
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
-The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. The back of the panel (a click on the logo turns it over and shows the chip's registers at work) is new in v2026.12.2. Program format 4, the chip chosen by a loaded tune, the rights notice in every exported file and much faster loading are new in v2026.12.3. The lab's instrument editor, its MIDI keyboard with Ableton Push pads, folder browsing and findings are new in v2026.12.4; what the next release adds is in `.github/release-notes/next.md`. It needs the sibling checkout at
+The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. The back of the panel (a click on the logo turns it over and shows the chip's registers at work) is new in v2026.12.2. Program format 4, the chip chosen by a loaded tune, the rights notice in every exported file and much faster loading are new in v2026.12.3. The lab's instrument editor, its MIDI keyboard with Ableton Push pads, folder browsing and findings are new in v2026.12.4. Tunes for two or three SID chips (all chips in PLAY and the lab, an export with a track for each chip and instrument, the lab's SID 1, 2 and 3) are new in v2026.12.5; what the next release adds is in `.github/release-notes/next.md`. It needs the sibling checkout at
 `../undead-sid` to build, at `e6b3273` or later (`Tune::take_extra_writes`, `Psid::sids`, `SongNote::chip`, `MidiFile::patches`; temporary path dependency, see the
 plan).
 
