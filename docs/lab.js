@@ -1,19 +1,19 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.4q';
-import { edited } from './lab-edited.js?v=2026.12.4q';   // shared with lab-worklet.js
+const VERSION = '2026.12.4v';
+import { edited } from './lab-edited.js?v=2026.12.4v';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
 const COLORS = 8;           // instruments with a color of their own, the most used first
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, RESTRUCK = 8;
+const START = 0, END = 1, VOICE = 2, ROOT = 3, CENTS = 4, PATCH = 5, TIED = 6, RESTRUCK = 8, CHIP = 9;
 
 const $ = (id) => document.getElementById(id);
 // Which build of the page this is: the script's own, so an old copy kept by the browser shows.
 $('build').textContent = VERSION;
-const el = Object.fromEntries(['boxTool', 'groupBar', 'groupText', 'groupDown12', 'groupDown', 'groupUp', 'groupUp12', 'groupOff', 'machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'caveat', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
+const el = Object.fromEntries(['sids', 'boxTool', 'groupBar', 'groupText', 'groupDown12', 'groupDown', 'groupUp', 'groupUp12', 'groupOff', 'machine0', 'machine1', 'filterFree', 'filterCurve', 'filterRows', 'speed', 'pitch', 'editsOff', 'lab', 'open', 'file', 'title', 'by', 'caveat', 'songs', 'songBack', 'song', 'songOn', 'length', 'forget', 'exportOpen', 'exportBar', 'withReaper', 'withAbleton', 'withSound', 'withSamples', 'exportRun', 'exportStatus', 'play', 'time', 'mix', 'loop', 'chip0', 'chip1', 'take0', 'take1', 'match', 'matchNote', 'byInstrument', 'byVoice', 'zoomOut', 'zoomIn', 'zoomAll', 'follow', 'volume', 'status', 'empty', 'bench', 'instruments', 'muteBar', 'muteAll', 'unmute', 'overview', 'lanes', 'tip', 'legend', 'noteBack', 'noteOn', 'noteLoop', 'note', 'regTime', 'registers', 'waveforms'].map((id) => [id, $(id)]));
 // The keyboard (lab-keys.js), what the analyzer gave for it until it is there, and its chip
 // while it sounds: { registers, envelopes }.
 let keyboard = null, instrumentsMade = null, live = null;
@@ -82,7 +82,11 @@ let points, pointCount, states, stateSize, ready;   // by chip, 6581 and 8580
 let interval = 98280, point = 4914;
 let score = null;         // the analyzer's answer
 let noise = [];           // per note, whether it is played with noise
+// 0 the tune's own first chip, 1 the extracted notes, 2 and 3 the tune's second and third
+// chip: looked at, never sent to the audio thread, which has their writes as 'extra'.
 let takes = [];
+let shown = 0;            // the chip the page shows, 0 the first
+let scores = [], founds = [], matches = [];   // by chip
 let workersStarted = 0;   // for this tune
 let take = 0;
 let match = null;         // how far the second is the first, and when its notes start
@@ -105,7 +109,7 @@ function clearRecording() {
   end = 0; complete = false;
   points = [new Uint8Array(1 << 14), new Uint8Array(1 << 14)]; pointCount = [0, 0];
   states = [[], []]; stateSize = 0; ready = [0, 0];
-  take = 0; match = null;
+  take = 0; match = null; shown = 0; scores = []; founds = []; matches = [];
   // 'extra': the writes to a tune's second and third chip, in parts, for the sound alone.
   takes = [{ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready, asked: [false, false], extra: [] }];
   workersStarted = 0;
@@ -113,12 +117,113 @@ function clearRecording() {
 }
 clearRecording();
 
-function keepOriginal() { Object.assign(takes[0], { writes, writeCount, frames, frameCount, end, complete }); }
+// What the page shows: the take that plays, or another chip of the tune.
+function look() {
+  ({ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready } = takes[viewed()]);
+}
+// Where a chip's recording is in 'takes': the tune's own at 0, 2 and 3, the extracted notes'
+// at 1, 4 and 5.
+const takeOf = (which, chip) => chip ? 1 + chip + 2 * which : which;
+const viewed = () => take && shown && !takes[takeOf(1, shown)] ? takeOf(0, shown) : takeOf(take, shown);
+// A recording of another chip, as the audio thread knows it: the take and which of its others.
+const otherOf = (index) => ({ take: index >= 4 ? 1 : 0, other: index % 2 });
+const blank = () => ({ writes: new Uint32Array(1 << 16), writeCount: 0, frames: new Uint32Array(1 << 14), frameCount: 0, end: 0, complete: false, points: [new Uint8Array(1 << 14), new Uint8Array(1 << 14)], pointCount: [0, 0], states: [[], []], ready: [0, 0], asked: [false, false], built: 0, from: 0, registers: new Uint8Array(25) });
+
+// The other chips' recordings, from the writes the recorder gives apart ('extra') and the
+// first chip's calls: a frame is the call's cycle, its first write, what it left in the
+// registers with the volume's changes, and the call's time, as crates/sid-lab/src/trace.rs
+// makes the first chip's.
+function addOthers(extra, which = 0) {
+  const first = takes[which];
+  for (let chip = 1; chip < (about?.chips || 1); chip++) {
+    const it = takes[takeOf(which, chip)] ||= blank();
+    if (extra?.length) {
+      const own = [];
+      for (let i = 0; i < extra.length; i += 2) if (extra[i + 1] >>> 16 === chip) own.push(extra[i], extra[i + 1] & 0xFFFF);
+      it.writes = appended(it.writes, it.writeCount * 2, own);
+      it.writeCount += own.length / 2;
+    }
+    if (it.frames.length < first.frameCount * FRAME_WORDS) {
+      const larger = new Uint32Array(Math.max(it.frames.length * 2, first.frameCount * FRAME_WORDS));
+      larger.set(it.frames);
+      it.frames = larger;
+    }
+    for (let f = it.built; f < first.frameCount; f++) {
+      // The last call may get more writes with the next part: it is made again then.
+      const open = f + 1 >= first.frameCount, until = open ? Infinity : first.frames[(f + 1) * FRAME_WORDS];
+      const registers = open ? it.registers.slice() : it.registers, tail = new Uint8Array(28);
+      let i = it.from, changes = 0, low = registers[24] & 15, high = low;
+      for (; i < it.writeCount && it.writes[i * 2] < until; i++) {
+        const register = it.writes[i * 2 + 1] & 255, value = it.writes[i * 2 + 1] >> 8 & 255;
+        if (register === 24 && (value ^ registers[24]) & 15) { changes = Math.min(255, changes + 1); low = Math.min(low, value & 15); high = Math.max(high, value & 15); }
+        if (register < 25) registers[register] = value;
+      }
+      tail.set(registers);
+      tail.set([changes, low, high], 25);
+      const at = f * FRAME_WORDS;
+      it.frames[at] = first.frames[at];
+      it.frames[at + 1] = it.from;
+      it.frames.set(new Uint32Array(tail.buffer), at + 2);
+      it.frames[at + 9] = first.frames[at + 9];
+      if (!open || first.complete) { it.built = f + 1; it.from = i; }
+    }
+    it.frameCount = first.frameCount; it.end = first.end; it.complete = first.complete;
+  }
+}
+
+// One chip's notes of the analyzer's song. The instruments are all chips': each gets the
+// count of its notes on this chip.
+function scoreOf(song, chip) {
+  const several = (about?.chips || 1) > 1;
+  const notes = several ? song.notes.filter((note) => note[CHIP] === chip) : song.notes;
+  const counts = new Map();
+  for (const note of notes) counts.set(note[PATCH], (counts.get(note[PATCH]) || 0) + 1);
+  return { ...song, notes, patches: several ? song.patches.map((patch, index) => ({ ...patch, count: counts.get(index) || 0 })) : song.patches,
+    unnamed: notes.filter((note) => note[ROOT] < 0).length, longest: notes.reduce((most, note) => Math.max(most, note[END] - note[START]), 0) };
+}
+
+// Shows another chip of a tune made for several. The sound stays that of all chips; the
+// mutes, the held registers, the transpositions and the extracted notes are the first chip's.
+function setShown(which) {
+  if (which === shown || which >= (about?.chips || 1)) return;
+  voicesBy[shown] = mutedVoices;
+  for (const it of rows) it.leave?.(shown);
+  shown = which;
+  chipEdits(shown);
+  for (const it of rows) it.enter?.(shown);
+  keyboard?.edit(edit);
+  group.clear();
+  // Before the first of its writes has come, it is empty.
+  if (shown) { takes[1 + shown] ||= blank(); stateWorker(mos8580, viewed()); }
+  look();
+  match = matches[shown] || null;
+  showMatch();
+  score = scores[shown] || null;
+  found = founds[shown] || null;
+  selected = -1;
+  if (score) {
+    if (instrument >= 0 && !score.patches[instrument]?.count) instrument = -1;
+    score.range = null;
+    findNoise();
+    if (complete) findUses();
+  }
+  for (const it of rows) it.last = -1;
+  showInstruments();
+  showNote();
+  showFindings();
+  showMutes();
+  showEdits();
+  updateButtons();
+  overviewDirty = dirty = true;
+  tell();
+}
 
 function setTake(which) {
   if (which === take || !takes[which]) return;
   take = which;
-  ({ writes, writeCount, frames, frameCount, end, complete, points, pointCount, states, ready } = takes[take]);
+  if (shown) stateWorker(mos8580, viewed());
+  look();
+  sendChipEdits(false);
   mutesChanged();
   shiftsChanged();
   showNote();
@@ -263,7 +368,8 @@ async function open(bytes, name, wanted, as = null, start = true, lengths = null
   song = wanted ?? Math.max(0, first);
   setLength();
   cursor = 0; loop = null; selected = -1; instrument = -1; following = true;
-  muted.clear(); mutedVoices = 0; group.clear();
+  mutedBy.forEach((of, chip) => { of.clear(); voicesBy[chip] = 0; mutesBy[chip] = [0, 0]; });
+  chipEdits(0); group.clear();
   mutesChanged();
   noEdits();
   view = [0, 10 * CLOCK];
@@ -278,7 +384,7 @@ async function open(bytes, name, wanted, as = null, start = true, lengths = null
 // A tune needs six: its recording, its notes, and the states of two recordings on two
 // chips. More would be a mistake in this page, and one that starts them without end can
 // stop the whole browser, so there is a limit.
-const WORKERS = 8;
+const WORKERS = 16;   // and for the states of a second and a third chip, the tune's and the extracted notes'
 const PATIENCE = 30000;   // how long one may be silent in the middle of its work, in ms
 
 function worker(first, handler) {
@@ -651,7 +757,7 @@ function showFindings() {
 
 function onTrace(m, it) {
   if (m.type === 'failed') return cannotPlay(m.text);
-  if (m.type === 'findings') { found = m.found; showFindings(); return tell(); }
+  if (m.type === 'findings') { founds = [m.found, ...(m.found.others || [])]; found = founds[shown] || null; showFindings(); return tell(); }
   if (m.type === 'about') {
     about = m.about;
     CLOCK = about.clock || 985248;
@@ -660,15 +766,17 @@ function onTrace(m, it) {
     stateWorker(mos8580);
     return show();
   }
-  writes = appended(writes, writeCount * 2, m.writes); writeCount += m.writes.length / 2;
-  frames = appended(frames, frameCount * FRAME_WORDS, m.frames); frameCount += m.frames.length / FRAME_WORDS;
-  const early = end === 0;
-  end = m.end;
-  complete = m.progress >= 1;
-  keepOriginal();
+  const first = takes[0];
+  first.writes = appended(first.writes, first.writeCount * 2, m.writes); first.writeCount += m.writes.length / 2;
+  first.frames = appended(first.frames, first.frameCount * FRAME_WORDS, m.frames); first.frameCount += m.frames.length / FRAME_WORDS;
+  const early = first.end === 0;
+  first.end = m.end;
+  first.complete = m.progress >= 1;
+  addOthers(m.extra);
+  look();
   if (complete) {
     it.busy = false;
-    if (end < CLOCK / 10 || !writeCount) return cannotPlay(m.stopped || 'it writes nothing to the chip');
+    if (end < CLOCK / 10 || !first.writeCount) return cannotPlay(m.stopped || 'it writes nothing to the chip');
     const mine = opening;
     setTimeout(() => { if (mine === opening) remember(tune); }, 2000);
   }
@@ -695,17 +803,24 @@ function askReplay() {
   songWorker = it;
   // The comparison takes the whole recording in one piece, 8 bytes a write (INPUT_MAX in
   // crates/sid-lab/src/lib.rs). A tune past that plays samples, and has no notes to compare.
-  if (takes[0].writeCount > REPLAY_WRITES) {
+  if (takes[0].writeCount + takes[0].extra.reduce((sum, part) => sum + part.length / 2, 0) > REPLAY_WRITES) {
     progress.tooLong = true;   // said in the card alone: the status line is long enough for such a tune
     showMatch();
     return tell();
   }
   it.busy = true;
   it.heard = performance.now();
-  const original = takes[0].writes.slice(0, takes[0].writeCount * 2);
-  it.postMessage({ original }, [original.buffer]);
+  const original = takes[0].writes.slice(0, takes[0].writeCount * 2), extra = extraOf();
+  it.postMessage({ original, extra }, [original.buffer, extra.buffer]);
 }
 
+// The other chips' writes of the tune, in one piece.
+function extraOf() {
+  const parts = takes[0].extra, all = new Uint32Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) { all.set(part, at); at += part.length; }
+  return all;
+}
 // The edits as the worker takes them: a line each, the instrument's number, a tab, the line.
 const editsText = () => Object.entries(edits).map(([index, { line }]) => index + '\t' + line).join('\n');
 // Plays the notes again with the edited instruments, a moment after the last change.
@@ -718,8 +833,8 @@ function replayEdits() {
     replaying = true;
     songWorker.busy = true;
     songWorker.heard = performance.now();
-    const original = takes[0].writes.slice(0, takes[0].writeCount * 2);
-    songWorker.postMessage({ original, edits: text }, [original.buffer]);
+    const original = takes[0].writes.slice(0, takes[0].writeCount * 2), extra = extraOf();
+    songWorker.postMessage({ original, extra, edits: text }, [original.buffer, extra.buffer]);
   }, 500);
 }
 
@@ -729,16 +844,24 @@ function onReplay(m) {
     replaying = false;
     replayed = m.edits;
     // The old take's state workers stop; their places count again.
-    for (const it of workers.filter((other) => other.take === 1)) it.terminate();
-    workers = workers.filter((other) => other.take !== 1);
+    const old = (other) => other.take === 1 || other.take >= 4;
+    for (const it of workers.filter(old)) it.terminate();
+    workers = workers.filter((other) => !old(other));
     workersStarted = workers.length;
     if (node) node.port.postMessage({ type: 'retake', take: 1 });
-    m.match.moves = match?.moves;
+    m.match.moves = matches[0]?.moves;
+    m.match.others.forEach((other, index) => { other.moves = matches[index + 1]?.moves; });
   }
-  match = m.match;
-  takes[1] = { writes: m.writes, writeCount: m.writes.length / 2, frames: m.frames, frameCount: m.frames.length / FRAME_WORDS, end: takes[0].end, complete: true, points: [new Uint8Array(1 << 14), new Uint8Array(1 << 14)], pointCount: [0, 0], states: [[], []], ready: [0, 0], asked: [false, false] };
-  if (node) node.port.postMessage({ type: 'trace', take: 1, writes: m.writes, end: takes[1].end, complete: true, renew: again });
+  // The first chip's, and each other chip's apart.
+  matches = [m.match, ...(m.match.others || [])];
+  match = matches[shown] || null;
+  takes[1] = { writes: m.writes, writeCount: m.writes.length / 2, frames: m.frames, frameCount: m.frames.length / FRAME_WORDS, end: takes[0].end, complete: true, points: [new Uint8Array(1 << 14), new Uint8Array(1 << 14)], pointCount: [0, 0], states: [[], []], ready: [0, 0], asked: [false, false], extra: m.extra?.length ? [m.extra] : [] };
+  takes.length = 4;   // the other chips' are made anew
+  addOthers(m.extra, 1);
+  if (node) node.port.postMessage({ type: 'trace', take: 1, writes: m.writes, extra: m.extra, end: takes[1].end, complete: true, renew: again });
   stateWorker(mos8580, 1);
+  if (take && shown) stateWorker(mos8580, viewed());
+  look();
   showMatch();
   updateButtons();
   showNote();   // the instrument's moves are known now
@@ -788,10 +911,9 @@ function onNotes(m, it) {
     return;
   }
   else if (m.type === 'notes') {
-    score = m.song;
+    scores = Array.from({ length: about?.chips || 1 }, (unused, chip) => scoreOf(m.song, chip));
+    score = scores[shown];
     recallChosen();
-    score.unnamed = score.notes.filter((note) => note[ROOT] < 0).length;
-    score.longest = score.notes.reduce((most, note) => Math.max(most, note[END] - note[START]), 0);
     progress.notes = 1;
     mutesChanged();
     shiftsChanged();
@@ -812,7 +934,8 @@ function onStates(m, it) {
   const chip = it.chip, { states, points, pointCount, ready, end, complete } = takes[it.take];
   if (m.blobs.length) {
     states[chip].push(m.blobs);
-    if (node) node.port.postMessage({ type: 'states', take: it.take, mos8580: chip, blobs: m.blobs, size: stateSize });
+    // Another chip's go with the tune's own recording, as that chip's.
+    if (node) node.port.postMessage(it.take < 2 ? { type: 'states', take: it.take, mos8580: chip, blobs: m.blobs, size: stateSize } : { type: 'states', ...otherOf(it.take), mos8580: chip, blobs: m.blobs, size: stateSize });
   }
   points[chip] = appended(points[chip], pointCount[chip] * POINT_BYTES, m.points);
   pointCount[chip] += m.points.length / POINT_BYTES;
@@ -896,15 +1019,17 @@ function audio() {
 function sendRecording() {
   node.port.postMessage({ type: 'reset', mos8580 });
   node.port.postMessage({ type: 'clock', clock: CLOCK, chips: about?.chips || 1 });
-  takes.forEach((it, take) => {
+  takes.slice(0, 2).forEach((it, take) => {
     node.port.postMessage({ type: 'trace', take, writes: it.writes.slice(0, it.writeCount * 2), end: it.end, complete: it.complete });
     for (const extra of it.extra || []) node.port.postMessage({ type: 'trace', take, writes: [], extra, end: it.end, complete: it.complete });
     it.states.forEach((list, chip) => list.forEach((blobs) => node.port.postMessage({ type: 'states', take, mos8580: chip, blobs, size: stateSize })));
   });
+  takes.forEach((it, index) => { if (index >= 2) it.states.forEach((list, chip) => list.forEach((blobs) => node.port.postMessage({ type: 'states', ...otherOf(index), mos8580: chip, blobs, size: stateSize }))); });
   node.port.postMessage({ type: 'loop', loop });
-  node.port.postMessage({ type: 'mutes', mutes, take });
-  node.port.postMessage({ type: 'edit', edit });
-  node.port.postMessage({ type: 'shifts', shifts });
+  node.port.postMessage({ type: 'mutes', mutes, take, chip: shown });
+  node.port.postMessage({ type: 'edits', edits: editsOf() });
+  node.port.postMessage({ type: 'shifts', shifts, chip: shown });
+  sendChipEdits(false);
   node.port.postMessage({ type: 'speed', speed });
 }
 
@@ -913,25 +1038,38 @@ function sendRecording() {
 // The chip can only leave out a voice, so an instrument is muted by leaving out the voice
 // it plays on from the start of each of its notes to the start of that voice's next one:
 // its release is silent too. What it does to the filter and the volume stays.
-const muted = new Set();      // instruments, and -1 for what belongs to none
+// Each chip of a tune for several has its own mutes, held registers and transpositions:
+// these are the shown chip's, and 'chipEdits' brings another chip's here.
+const mutedBy = [new Set(), new Set(), new Set()], voicesBy = [0, 0, 0], mutesBy = [[0, 0], [0, 0], [0, 0]];
+let muted = mutedBy[0];       // instruments, and -1 for what belongs to none
 let mutedVoices = 0;          // voices, a bit each
 let mutes = [0, 0];           // what that comes to: [cycle, voices left out from there, ...]
 
-function mutesChanged() {
-  if (muted.size === 1) muted.delete(-1);   // every instrument is back on
-  let bits = muted.has(-1) ? 7 : mutedVoices;
-  mutes = [0, bits];
-  if (score && muted.size) {
-    for (const note of score.notes) {
-      const bit = 1 << note[VOICE], next = mutedVoices & bit || muted.has(note[PATCH]) ? bits | bit : bits & ~bit;
+// The extracted notes are played on a fixed grid of frames, the same for every chip.
+const startOf = (note) => take ? Math.floor(note[START] / matches[0].frame) * matches[0].frame + matches[0].shift : note[START];
+function mutesFor(chip) {
+  const muted = mutedBy[chip], voices = chip === shown ? mutedVoices : voicesBy[chip];
+  let bits = muted.has(-1) ? 7 : voices;
+  const mutes = [0, bits];
+  if (scores[chip] && muted.size) {
+    for (const note of scores[chip].notes) {
+      const bit = 1 << note[VOICE], next = voices & bit || muted.has(note[PATCH]) ? bits | bit : bits & ~bit;
       if (next === bits) continue;
       bits = next;
-      // The extracted notes are played on a fixed grid of frames.
-      const start = take ? Math.floor(note[START] / match.frame) * match.frame + match.shift : note[START];
+      const start = startOf(note);
       if (mutes[mutes.length - 2] === start) mutes[mutes.length - 1] = bits; else mutes.push(start, bits);
     }
   }
-  if (node) node.port.postMessage({ type: 'mutes', mutes, take });
+  return mutes;
+}
+function mutesChanged() {
+  if (muted.size === 1) muted.delete(-1);   // every instrument is back on
+  voicesBy[shown] = mutedVoices;
+  mutes = mutesBy[shown] = mutesFor(shown);
+  if (node) node.port.postMessage({ type: 'mutes', mutes, take, chip: shown });
+  showMutes();
+}
+function showMutes() {
   for (const button of document.querySelectorAll('button.mute')) {
     const on = button.voice === undefined ? muted.has(button.patch) : Boolean(mutedVoices >> button.voice & 1);
     button.setAttribute('aria-pressed', String(on));
@@ -949,6 +1087,15 @@ function muteInstrument(index) {
 const mutedAt = (cycle) => mutes[after(mutes.length / 2, (index) => mutes[index * 2], cycle) * 2 - 1];
 el.muteAll.addEventListener('click', () => { muted.add(-1); score.patches.forEach((patch, index) => muted.add(index)); mutesChanged(); });
 el.unmute.addEventListener('click', () => { muted.clear(); mutedVoices = 0; mutesChanged(); });
+// Every chip's mutes and transpositions again, for the audio thread: the extracted notes
+// start elsewhere than the tune's, and a worklet made anew knows none.
+function sendChipEdits(all) {
+  for (let chip = 0; chip < (about?.chips || 1); chip++) {
+    if (!all && chip === shown) continue;
+    mutesBy[chip] = mutesFor(chip); shiftsBy[chip] = shiftsFor(chip);
+    if (node) { node.port.postMessage({ type: 'mutes', mutes: mutesBy[chip], take, chip }); node.port.postMessage({ type: 'shifts', shifts: shiftsBy[chip], chip }); }
+  }
+}
 
 // ---- changes to what is played ----
 
@@ -956,32 +1103,36 @@ el.unmute.addEventListener('click', () => { muted.clear(); mutedVoices = 0; mute
 // A hold replaces bits of a register in every write the chip gets, the pitch changes the
 // voices' frequencies, the speed how fast the writes come. The audio thread applies them
 // (lab-worklet.js); here they are applied to what the registers and the waveforms show.
-const holds = new Map();      // a key and what it holds: [[register, mask, bits], ...]
+const holdsBy = [new Map(), new Map(), new Map()], transposesBy = [new Map(), new Map(), new Map()], shiftsBy = [[0, 1, 1, 1], [0, 1, 1, 1], [0, 1, 1, 1]];
+let holds = holdsBy[0];       // a key and what it holds: [[register, mask, bits], ...]
 // Those of the filter: its cutoff, its resonance, and the switches of $D417 and $D418 but the volume.
 const FILTER_HOLDS = ['cutoff', 'high23', ...[1, 2, 4, 8].map((bit) => 'bit23.' + bit), ...[16, 32, 64, 128].map((bit) => 'bit24.' + bit)];
 let speed = 1, pitch = 0;     // the pitch in semitones
 // An instrument played higher or lower, in semitones: the voice it plays on has its frequency
 // changed from the start of each of its notes to the start of that voice's next one, as a
 // muted instrument's voice is left out.
-const transposes = new Map();
+let transposes = transposesBy[0];
 let shifts = [0, 1, 1, 1];    // what that comes to: [cycle, ratio of voice 1, 2, 3, ...]
 const changed = () => holds.size > 0 || pitch !== 0 || shifts.length > 4;
 const byAt = (cycle) => { const i = Math.max(0, after(shifts.length / 4, (k) => shifts[k * 4], cycle) - 1) * 4; return [shifts[i + 1], shifts[i + 2], shifts[i + 3]]; };
-function shiftsChanged() {
-  keysChoose();
-  shifts = [0, 1, 1, 1];
-  if (score && transposes.size) {
+function shiftsFor(chip) {
+  const transposes = transposesBy[chip], shifts = [0, 1, 1, 1];
+  if (scores[chip] && transposes.size) {
     const by = [1, 1, 1];
-    for (const note of score.notes) {
+    for (const note of scores[chip].notes) {
       const ratio = 2 ** ((transposes.get(note[PATCH]) || 0) / 12);
       if (by[note[VOICE]] === ratio) continue;
       by[note[VOICE]] = ratio;
-      // The extracted notes are played on a fixed grid of frames.
-      const start = take ? Math.floor(note[START] / match.frame) * match.frame + match.shift : note[START];
+      const start = startOf(note);
       if (shifts[shifts.length - 4] === start) shifts.splice(shifts.length - 3, 3, ...by); else shifts.push(start, ...by);
     }
   }
-  if (node) node.port.postMessage({ type: 'shifts', shifts });
+  return shifts;
+}
+function shiftsChanged() {
+  keysChoose();
+  shifts = shiftsBy[shown] = shiftsFor(shown);
+  if (node) node.port.postMessage({ type: 'shifts', shifts, chip: shown });
   if (score) score.range = null;   // the timeline makes room for where the notes are now
   for (const it of rows) it.last = -1;
   showEdits();
@@ -1015,12 +1166,20 @@ function transpose(index, semitones) {
   if (semitones) transposes.set(index, semitones); else transposes.delete(index);
   shiftsChanged();
 }
-function editOf() {
+function editOf(held = holds) {
   const keep = new Uint8Array(25).fill(255), set = new Uint8Array(25);
-  for (const parts of holds.values()) for (const [register, mask, bits] of parts) { keep[register] &= ~mask; set[register] = set[register] & ~mask | bits; }
+  for (const parts of held.values()) for (const [register, mask, bits] of parts) { keep[register] &= ~mask; set[register] = set[register] & ~mask | bits; }
   return { keep, set, ratio: 2 ** (pitch / 12) };
 }
 let edit = editOf();
+// Every chip's, for the audio thread: the pitch is one for all, the held registers each chip's.
+const editsOf = () => holdsBy.map((held) => editOf(held));
+// Brings a chip's mutes, held registers and transpositions to where the page reads them.
+function chipEdits(chip) {
+  muted = mutedBy[chip]; mutedVoices = voicesBy[chip]; mutes = mutesBy[chip];
+  holds = holdsBy[chip]; transposes = transposesBy[chip]; shifts = shiftsBy[chip];
+  edit = editOf();
+}
 
 // The registers as the chip has them, from what the tune wrote.
 const heardRegisters = (registers, cycle = position()) => { if (!changed()) return registers; const by = byAt(cycle); return registers.map((value, register) => edited(registers, register, edit, by)); };
@@ -1028,14 +1187,14 @@ const heardRegisters = (registers, cycle = position()) => { if (!changed()) retu
 function showEdits() {
   el.speed.value = String(speed);
   el.pitch.value = String(pitch);
-  el.editsOff.hidden = !holds.size && !pitch && speed === 1 && !transposes.size;
+  el.editsOff.hidden = !holdsBy.some((of) => of.size) && !pitch && speed === 1 && !transposesBy.some((of) => of.size);   // it undoes every chip's
   el.filterFree.hidden = !FILTER_HOLDS.some((key) => holds.has(key));
 }
 function editsChanged() {
   edit = editOf();
   keyboard?.edit(edit);
   keysChoose();
-  if (node) node.port.postMessage({ type: 'edit', edit });
+  if (node) node.port.postMessage({ type: 'edits', edits: editsOf() });
   for (const it of rows) it.last = -1;
   showEdits();
   dirty = true;
@@ -1047,10 +1206,14 @@ function setSpeed(value) {
   showEdits();
 }
 function noEdits() {
-  holds.clear();
+  for (const held of holdsBy) held.clear();
   pitch = 0;
-  if (transposes.size) { transposes.clear(); shiftsChanged(); if (score) showInstruments(); }
-  for (const it of rows) if (it.release) it.release(true);
+  if (transposesBy.some((of) => of.size)) {
+    transposesBy.forEach((of, chip) => { of.clear(); shiftsBy[chip] = [0, 1, 1, 1]; if (node && chip !== shown) node.port.postMessage({ type: 'shifts', shifts: shiftsBy[chip], chip }); });
+    shiftsChanged();
+    if (score) showInstruments();
+  }
+  for (const it of rows) { if (it.release) it.release(true); it.forget?.(); }
   editsChanged();
   setSpeed(1);
 }
@@ -1152,12 +1315,12 @@ function tell() {
   else if (progress.noNotes) parts.push('No notes were found: ' + progress.noNotes);
   else if (score) {
     const unnamed = score.unnamed;
-    parts.push(plural(score.notes.length, 'note') + ' by ' + plural(score.patches.length, 'instrument') + (unnamed ? ', ' + unnamed + ' without a MIDI note' : '') + (found?.facts.voiceSamples ? ', read from sampled sound' : ''));
+    parts.push(plural(score.notes.length, 'note') + ' by ' + plural((about?.chips || 1) > 1 ? score.patches.filter((patch) => patch.count).length : score.patches.length, 'instrument') + (about?.chips > 1 ? ' on SID ' + (shown + 1) : '') + (unnamed ? ', ' + unnamed + ' without a MIDI note' : '') + (found?.facts.voiceSamples ? ', read from sampled sound' : ''));
   }
   if (progress.stopped) parts.push('The recording ends at ' + clock(end) + ': ' + progress.stopped);
   if (progress.states) parts.push('Exact jumps are not available: ' + progress.states);
   if (progress.noReplay) parts.push('The extracted notes cannot be played: ' + progress.noReplay);
-  if (complete && !progress.states && ready[mos8580] < end - 2 * point) parts.push('Exact jumps up to ' + clock(ready[mos8580]));
+  if (complete && !progress.states && takes[take].ready[mos8580] < end - 2 * point) parts.push('Exact jumps up to ' + clock(takes[take].ready[mos8580]));
   if (playing && progress.approximate) parts.push('This is ahead of the exact part, so envelopes and filter may differ a little from what they are when played from the start');
   say(parts.join('. ') + (parts.length ? '.' : ''), progress.stopped || progress.noNotes);
 }
@@ -1179,6 +1342,8 @@ function updateButtons() {
   el.take0.setAttribute('aria-pressed', String(!take));
   el.take1.setAttribute('aria-pressed', String(Boolean(take)));
   el.take1.disabled = !takes[1];
+  el.sids.hidden = !about || about.chips < 2;
+  [...el.sids.children].forEach((button, chip) => { button.hidden = chip >= (about?.chips || 1); button.setAttribute('aria-pressed', String(chip === shown)); });
   el.byInstrument.setAttribute('aria-pressed', String(!byVoice));
   el.byVoice.setAttribute('aria-pressed', String(byVoice));
   el.follow.setAttribute('aria-pressed', String(following));
@@ -1195,7 +1360,7 @@ const madeFor = (model) => model === 'either' ? 'made for either chip' : model ?
 const tuneCaveats = () => about ? caveatsOf(about) : [];
 function caveatsOf(about) {
   const caveats = [];
-  if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: all of them are heard, but the timeline, the notes and the findings are the first chip\'s alone; the instruments and the export are those of all chips. Mutes, held registers and the waveforms are the first chip\'s too; the pitch changes all.');
+  if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: all of them are heard, and an export has them all. SID 1, 2 and 3 over the timeline choose the chip shown, each with its own mutes, held registers and transpositions.');
   if (about.playsid) caveats.push('Made for PlaySID, which plays samples differently from a C64: what the lab finds about samples may be wrong.');
   return caveats;
 }
@@ -1323,7 +1488,7 @@ function showInstruments() {
     shift.value = String(transposes.get(index) || 0);
     shift.classList.toggle('set', transposes.has(index));
     shift.addEventListener('change', () => { transpose(index, Number(shift.value)); shift.classList.toggle('set', transposes.has(index)); });
-    const item = make('div', { className: 'item' + (muted.has(index) ? ' muted' : '') + (edits[index] ? ' edited' : '') }, button, shift, mute);
+    const item = make('div', { hidden: (about?.chips || 1) > 1 && !patch.count, className: 'item' + (muted.has(index) ? ' muted' : '') + (edits[index] ? ' edited' : '') }, button, shift, mute);
     item.style.setProperty('--color', 'var(' + colorName(index) + ')');
     items.push(item);
     el.instruments.append(item);
@@ -1770,6 +1935,18 @@ function buildRegisters() {
       free();
       if (!quiet) editsChanged();
     };
+    // Another chip is shown: its own sliders, where it has them, with what they were at.
+    const kept = [null, null, null];
+    it.leave = (chip) => {
+      kept[chip] = it.editor ? sliders.map((slider) => Number(slider.value)) : null;
+      if (!it.editor) return;
+      it.editor = null;
+      what.replaceChildren();
+      what.classList.remove('held');
+      free();
+    };
+    it.enter = (chip) => { if (kept[chip]) it.holdAt(kept[chip]); };
+    it.forget = () => kept.fill(null);
     free();
     what.addEventListener('click', () => hold());
     what.addEventListener('keydown', (event) => {
@@ -3037,6 +3214,7 @@ el.play.addEventListener('click', toggle);
 el.loop.addEventListener('click', toggleLoop);
 el.chip0.addEventListener('click', () => { chipChosen = true; setChip(0); });
 el.chip1.addEventListener('click', () => { chipChosen = true; setChip(1); });
+[...el.sids.children].forEach((button, chip) => button.addEventListener('click', () => setShown(chip)));
 el.take0.addEventListener('click', () => setTake(0));
 el.take1.addEventListener('click', () => setTake(1));
 el.byInstrument.addEventListener('click', () => { byVoice = false; updateButtons(); dirty = true; });

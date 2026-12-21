@@ -12,6 +12,52 @@ pub struct Replay {
     /// As [crate::trace::Recorder]'s, a frame being one of the tune's machine.
     pub writes: Vec<u32>,
     pub frames: Vec<u32>,
+    /// The second and third chip's writes, of a song for several, as
+    /// [crate::trace::Recorder::extra] has the tune's: in order, the chip in the third byte.
+    pub extra: Vec<u32>,
+}
+
+/// The recorder's words as writes: the cycle, then the register in the low byte and the
+/// value in the next.
+pub fn writes_of(words: &[u8]) -> Vec<RegWrite> {
+    words.chunks_exact(8).map(|write| RegWrite { cycle: u32::from_le_bytes([write[0], write[1], write[2], write[3]]) as u64, addr: write[4], val: write[5] }).collect()
+}
+
+/// [make] for every chip of the song: `original` is the first chip's writes, `extra` the
+/// others' with the chip in the third byte of the second word. All start a frame at the same
+/// cycle ([shift] of the whole song), so that the page can lay the other chips' writes on
+/// the first chip's frames. The comparison is the first chip's, with the others' as
+/// "others"; `moves` adds each chip's ([crate::moves]).
+pub fn make_all(song: &Song, original: &[u8], extra: &[u8], moves: bool) -> (Replay, String) {
+    let shift = shift(song);
+    let mut answer: Option<(Replay, String)> = None;
+    let mut others = Vec::new();
+    let mut words: Vec<(u32, u32)> = Vec::new();
+    for chip in 0..song.chips.max(1) {
+        let (of_chip, theirs);
+        let (song, original) = if song.chips > 1 {
+            of_chip = song.of_chip(chip);
+            theirs = if chip == 0 { writes_of(original) } else { extra.chunks_exact(8).filter(|write| write[6] == chip).map(|write| RegWrite { cycle: u32::from_le_bytes([write[0], write[1], write[2], write[3]]) as u64, addr: write[4], val: write[5] }).collect() };
+            (&of_chip, theirs)
+        } else {
+            (song, writes_of(original))
+        };
+        let (made, mut text) = make(song, &original, shift);
+        if moves {
+            text = format!("{},\"moves\":{}}}", &text[..text.len() - 1], crate::moves::measure(song, &original, shift).json());
+        }
+        if chip == 0 {
+            answer = Some((made, text));
+        } else {
+            words.extend(made.writes.chunks_exact(2).map(|write| (write[0], write[1] | (chip as u32) << 16)));
+            others.push(text);
+        }
+    }
+    let (mut made, text) = answer.unwrap_or_else(|| (Replay { writes: Vec::new(), frames: Vec::new(), extra: Vec::new() }, "{}".to_string()));
+    // In order of cycle, each chip's own order kept.
+    words.sort_by_key(|word| word.0);
+    made.extra = words.into_iter().flat_map(|(cycle, word)| [cycle, word]).collect();
+    (made, format!("{},\"others\":[{}]}}", &text[..text.len() - 1], others.join(",")))
 }
 
 /// A video frame of the machine the song's cycles are of, in cycles.
@@ -57,15 +103,13 @@ pub fn edited(song: &Song, edits: &str) -> Result<Song, String> {
     Ok(out)
 }
 
-/// `original`: the tune's writes as the recorder's words. Also gives the comparison as JSON:
-/// the share of cases that agree, 0 to 1, or null where there was nothing to compare.
-pub fn make(song: &Song, original: &[u8]) -> (Replay, String) {
-    let original: Vec<RegWrite> =
-        original.chunks_exact(8).map(|write| RegWrite { cycle: u32::from_le_bytes([write[0], write[1], write[2], write[3]]) as u64, addr: write[4], val: write[5] }).collect();
+/// One chip's song played back, with `original`, that chip's writes of the tune. Also gives
+/// the comparison as JSON: the share of cases that agree, 0 to 1, or null where there was
+/// nothing to compare. `shift`: how far into a frame the writes are put ([shift]).
+pub fn make(song: &Song, original: &[RegWrite], shift: u64) -> (Replay, String) {
     let played = recon::replay(song);
-    let report = recon::compare(song, &original, &played);
+    let report = recon::compare(song, original, &played);
     let share = |share: Share| if share.of == 0 { "null".to_string() } else { format!("{:.5}", share.fraction()) };
-    let shift = shift(song);
     let frame_cycles = frame_cycles(song);
     let text = format!(
         "{{\"shift\":{shift},\"frame\":{frame_cycles},\"notes\":{},\"played\":{},\"gate\":{},\"waveform\":{},\"ring\":{},\"pitch\":{},\"cents\":{:.2},\"after\":{},\"pulse\":{:.5},\"routing\":{},\"mode\":{},\"cutoff\":{:.5}}}",
@@ -82,7 +126,7 @@ pub fn make(song: &Song, original: &[u8]) -> (Replay, String) {
         share(report.filter_mode),
         report.cutoff_error,
     );
-    let mut replay = Replay { writes: Vec::with_capacity(played.len() * 2), frames: Vec::new() };
+    let mut replay = Replay { writes: Vec::with_capacity(played.len() * 2), frames: Vec::new(), extra: Vec::new() };
     let (mut registers, mut next) = ([0u8; 28], 0);
     for frame in 0..song.duration_cycles.div_ceil(frame_cycles) {
         replay.frames.extend([(frame * frame_cycles + shift) as u32, next as u32]);

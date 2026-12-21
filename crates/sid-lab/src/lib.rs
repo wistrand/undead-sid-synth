@@ -157,7 +157,9 @@ pub extern "C" fn trace_findings() -> i32 {
         Some(recorder) => {
             let found = recorder.findings.json();
             let activity = recorder.activity.json(recorder.end());
-            answer(Ok(format!("{},\"activity\":{activity}}}", &found[..found.len() - 1])))
+            // "others": the same of a tune's second and third chip.
+            let others: Vec<String> = recorder.others.iter().map(|findings| findings.json()).collect();
+            answer(Ok(format!("{},\"activity\":{activity},\"others\":[{}]}}", &found[..found.len() - 1], others.join(","))))
         }
         None => answer(Err("nothing was recorded".to_string())),
     }
@@ -193,10 +195,7 @@ pub extern "C" fn notes_step(frames: u32) -> f64 {
 pub extern "C" fn notes_finish() -> i32 {
     match global!(NOTES).take() {
         Some(search) => answer(search.finish().map(|song| {
-            // Of a tune for several chips, the first chip's notes: the page's lanes, its
-            // comparison and the notes played back are one chip's. The instruments are all
-            // chips', so those the other chips alone play have no notes here.
-            let song = if song.chips > 1 { song.of_chip(0) } else { song };
+            // Every chip's notes, each with its chip: the page shows one chip at a time.
             let text = notes::json(&song);
             *global!(SONG) = Some(song);
             text
@@ -224,42 +223,54 @@ pub extern "C" fn notes_instruments() -> i32 {
     }
 }
 
-/// Plays the notes [notes_finish] found back, and compares them with the tune's `count`
-/// writes in the input, as [trace_writes] gives them. Returns 1 with the comparison as JSON
-/// in the text ([replay::make]); the writes and frames are at [replay_writes] and
-/// [replay_frames], in the form of the recording's.
+/// Plays the notes [notes_finish] found back, and compares them with the tune's writes in
+/// the input: `count` of the first chip's, as [trace_writes] gives them, then `extra` of the
+/// other chips', as [trace_extra] gives them. Returns 1 with the comparison as JSON in the
+/// text ([replay::make_all]); the writes and frames are at [replay_writes] and
+/// [replay_frames], in the form of the recording's, and the other chips' writes at
+/// [replay_extra].
 #[no_mangle]
-pub extern "C" fn replay_make(count: u32) -> i32 {
+pub extern "C" fn replay_make(count: u32, extra: u32) -> i32 {
     let Some(song) = global!(SONG) else { return answer(Err("nothing was analyzed".to_string())) };
-    let original = input(count.saturating_mul(8));
-    let (made, text) = replay::make(song, original);
-    // What the instruments do that their patches cannot hold, in the same answer.
-    let writes: Vec<sid_core::RegWrite> =
-        original.chunks_exact(8).map(|write| sid_core::RegWrite { cycle: u32::from_le_bytes([write[0], write[1], write[2], write[3]]) as u64, addr: write[4], val: write[5] }).collect();
-    let moves = moves::measure(song, &writes, replay::shift(song)).json();
-    let text = format!("{},\"moves\":{}}}", &text[..text.len() - 1], moves);
+    let length = count.saturating_mul(8) as usize;
+    let input = input((length as u32).saturating_add(extra.saturating_mul(8)));
+    let (original, extra) = input.split_at(length.min(input.len()));
+    // With what the instruments do that their patches cannot hold, in the same answer.
+    let (made, text) = replay::make_all(song, original, extra, true);
     *global!(REPLAY) = Some(made);
     answer(Ok(text))
 }
 
-/// [replay_make] again with edited instruments: the input is the tune's `count` writes, then
-/// `edits` bytes of text, a line each, the instrument's number, a tab and its patch line as
+/// [replay_make] again with edited instruments: after the writes the input has `edits` bytes
+/// of text, a line each, the instrument's number, a tab and its patch line as
 /// the lab's editor made it ([replay::edited]). The comparison is with the tune's own, so it
 /// says how far the edits took the instruments from it; without moves, which the
 /// recording alone decides.
 #[no_mangle]
-pub extern "C" fn replay_edit(count: u32, edits: u32) -> i32 {
+pub extern "C" fn replay_edit(count: u32, extra: u32, edits: u32) -> i32 {
     let Some(song) = global!(SONG) else { return answer(Err("nothing was analyzed".to_string())) };
-    let length = count.saturating_mul(8) as usize;
-    let input = input(length as u32 + edits);
-    let (original, edits) = input.split_at(length.min(input.len()));
+    let (length, more) = (count.saturating_mul(8) as usize, extra.saturating_mul(8) as usize);
+    let input = input((length + more) as u32 + edits);
+    let (original, rest) = input.split_at(length.min(input.len()));
+    let (extra, edits) = rest.split_at(more.min(rest.len()));
     let song = match replay::edited(song, &String::from_utf8_lossy(edits)) {
         Ok(song) => song,
         Err(why) => return answer(Err(why)),
     };
-    let (made, text) = replay::make(&song, original);
+    let (made, text) = replay::make_all(&song, original, extra, false);
     *global!(REPLAY) = Some(made);
     answer(Ok(text))
+}
+
+/// The second and third chip's writes of the notes played back, where the song has them.
+#[no_mangle]
+pub extern "C" fn replay_extra() -> *const u32 {
+    global!(REPLAY).as_ref().map_or(core::ptr::null(), |replay| replay.extra.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn replay_extra_length() -> u32 {
+    global!(REPLAY).as_ref().map_or(0, |replay| replay.extra.len() as u32)
 }
 
 #[no_mangle]

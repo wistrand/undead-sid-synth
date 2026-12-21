@@ -3,8 +3,9 @@
 // playback goes next, for a jump, the start of a loop, other mutes or another model. Then they
 // swap, so the sound does not stop. A tune for two or three chips has its other chips beside
 // each of the two: they start with the registers as they were, without a saved state, play
-// the same samples and are summed. The page's mutes and held registers are the first chip's.
-import { edited } from './lab-edited.js?v=2026.12.4q';   // how held registers change a write
+// the same samples and are summed. Each chip has its own mutes, held registers and
+// transpositions; the pitch is one for all.
+import { edited } from './lab-edited.js?v=2026.12.4v';   // how held registers change a write
 let CLOCK = 985248;   // of the machine the recording is of; the page says when it is the NTSC one
 const REPORT_SAMPLES = 1024;
 const PREPARE = 384;                   // samples a preparing chip plays per block, unheard
@@ -24,6 +25,9 @@ class LabProcessor extends AudioWorkletProcessor {
     // A voice's pitch times a ratio from a cycle on, for instruments that are transposed:
     // [cycle, voice 1, voice 2, voice 3, ...], the first at cycle 0.
     this.shifts = [0, 1, 1, 1];
+    // The same of every chip of the tune, the first chip's first: 'edit' and 'shifts' are those.
+    this.edits = [UNCHANGED, UNCHANGED, UNCHANGED];
+    this.shiftsOf = [this.shifts, [0, 1, 1, 1], [0, 1, 1, 1]];
     this.speed = 1;           // the tune's time against the chip's
     this.chips = 1;           // how many chips the tune is written for
     this.reset();
@@ -36,7 +40,9 @@ class LabProcessor extends AudioWorkletProcessor {
     // The tune's recording and the extracted notes': the writes in parts, the cycle they
     // reach to, and the saved states, 6581 and 8580.
     // 'extra': the writes to a second and third chip, with the chip in the third byte.
-    this.takes = [0, 1].map(() => ({ parts: [], extra: [], end: 0, complete: false, states: [[], []] }));
+    // 'others': the saved states of the second and third chip, where the page has made them.
+    this.takes = [0, 1].map(() => this.blank());
+    this.mutesOf = [[0, 0], [0, 0], [0, 0]];   // by chip; 'mutes' is the first chip's
     this.take = 0;            // the one to play
     this.mutes = [0, 0];      // which voices are muted from a cycle on: [cycle, bits, ...]
     this.mos8580 = 0;
@@ -47,6 +53,8 @@ class LabProcessor extends AudioWorkletProcessor {
     this.at = 0;              // where playback is, in cycles
     this.since = 0;
   }
+
+  blank() { return { parts: [], extra: [], end: 0, complete: false, states: [[], []], others: [[[], []], [[], []]] }; }
 
   fail(err) {
     this.x = null;
@@ -79,9 +87,10 @@ class LabProcessor extends AudioWorkletProcessor {
       if (m.renew && m.take === this.take) this.renew();
     } else if (m.type === 'retake') {
       // Made again (the lab's edited instruments): the chips that play it start over there.
-      this.takes[m.take] = { parts: [], extra: [], end: 0, complete: false, states: [[], []] };
+      this.takes[m.take] = this.blank();
     } else if (m.type === 'states') {
-      for (let at = 0; at < m.blobs.length; at += m.size) this.takes[m.take].states[m.mos8580].push(m.blobs.subarray(at, at + m.size));
+      const list = m.other === undefined ? this.takes[m.take].states[m.mos8580] : this.takes[m.take].others[m.other][m.mos8580];
+      for (let at = 0; at < m.blobs.length; at += m.size) list.push(m.blobs.subarray(at, at + m.size));
     } else if (m.type === 'loop') {
       this.loop = m.loop;
       if (this.next && this.next.swapAt !== null) this.next = null;
@@ -100,14 +109,17 @@ class LabProcessor extends AudioWorkletProcessor {
       this.mos8580 = m.mos8580;
       this.renew();
     } else if (m.type === 'mutes') {
-      this.mutes = m.mutes;
+      this.mutesOf[m.chip || 0] = m.mutes;
+      this.mutes = this.mutesOf[0];
       this.take = m.take;
       this.renew();
-    } else if (m.type === 'edit') {
+    } else if (m.type === 'edits') {
       // At once, on the chips that play: a register whose value comes out differently is
       // written again, as the tune could have done.
-      const before = this.edit;
-      this.edit = m.edit;
+      const before = this.edit, others = this.edits;
+      this.edits = m.edits;
+      this.edit = m.edits[0];
+      m.edit = this.edit;
       this.editChanges = m.edit.ratio !== 1 || m.edit.keep.some((bits) => bits !== 255) || m.edit.set.some((bits) => bits !== 0);
       this.changes = this.editChanges || this.shifts.length > 4;
       for (const voice of [this.heard, this.next]) {
@@ -118,16 +130,17 @@ class LabProcessor extends AudioWorkletProcessor {
           const now = edited(voice.shadow, r, this.edit, voice.by);
           if (now !== edited(voice.shadow, r, before, voice.by)) this.x.chip_write(voice.chip, cycle, r, now);
         }
-        // The other chips take the pitch alone: their frequencies are written again.
-        if (voice.others && before.ratio !== m.edit.ratio) {
-          voice.others.forEach((shadow, k) => {
-            for (let r = 0; r < 21; r++) if (r % 7 < 2) this.x.chip_write(this.other(voice, k), cycle, r, this.pitched(shadow, r));
-          });
+        for (const other of voice.others || []) {
+          for (let r = 0; r < 25; r++) {
+            const now = edited(other.shadow, r, this.edits[other.of], other.by);
+            if (now !== edited(other.shadow, r, others[other.of], other.by)) this.x.chip_write(other.chip, cycle, r, now);
+          }
         }
       }
     } else if (m.type === 'shifts') {
       // As with mutes: a chip is prepared with them and takes over.
-      this.shifts = m.shifts;
+      this.shiftsOf[m.chip || 0] = m.shifts;
+      this.shifts = this.shiftsOf[0];
       this.changes = this.editChanges || this.shifts.length > 4;
       this.renew();
     } else if (m.type === 'speed') {
@@ -167,10 +180,6 @@ class LabProcessor extends AudioWorkletProcessor {
 
   // A tune's second (k 0) or third chip beside one of the two that play.
   other(voice, k) { return 2 + voice.chip * 2 + k; }
-  // What one of them gets for a register: the tune's value, with the page's pitch.
-  pitched(shadow, register) {
-    return edited(shadow, register, { keep: UNCHANGED.keep, set: UNCHANGED.set, ratio: this.edit.ratio }, null);
-  }
 
   // Takes a chip's voices to the transpositions in effect at a cycle of the tune. A voice
   // whose ratio changes gets its frequency written again there, as its instrument has it.
@@ -231,7 +240,8 @@ class LabProcessor extends AudioWorkletProcessor {
       x.chip_mute(chip, cycle, next.mutes[next.mute + 1]);
       next.mute += 2;
     };
-    if (index >= 0 && start - index * this.interval <= CLOCK / 2) {
+    const saved = index >= 0 && start - index * this.interval <= CLOCK / 2;
+    if (saved) {
       const state = states[index];
       const at = x.lab_input(state.length);
       new Uint8Array(x.memory.buffer, at, state.length).set(state);
@@ -267,10 +277,26 @@ class LabProcessor extends AudioWorkletProcessor {
     if (this.chips > 1) {
       const from = next.cBase;
       [next.xPart, next.xAt] = this.find(take.extra, from);
-      next.others = this.othersBefore(take.extra, next.xPart, next.xAt).slice(0, this.chips - 1);
-      next.others.forEach((shadow, k) => {
-        x.chip_fresh(this.other(next, k), this.mos8580, from);
-        for (let r = 0; r < 25; r++) if (shadow[r] >= 0) x.chip_write(this.other(next, k), from, r, this.pitched(shadow, r));
+      next.others = this.othersBefore(take.extra, next.xPart, next.xAt).slice(0, this.chips - 1).map((shadow, k) => {
+        const other = { chip: this.other(next, k), of: k + 1, shadow, mutes: this.mutesOf[k + 1], mute: 0, shifts: this.shiftsOf[k + 1], shift: 0, by: [1, 1, 1] };
+        // Its saved state where the page has made it (when the chip was shown), or else a
+        // chip just switched on: then its envelopes can be off until the next note.
+        const state = saved ? take.others[k][this.mos8580][index] : null;
+        if (state) {
+          const at = x.lab_input(state.length);
+          new Uint8Array(x.memory.buffer, at, state.length).set(state);
+          if (!x.chip_restore(other.chip, state.length)) throw new Error('a saved state could not be read');
+        } else x.chip_fresh(other.chip, this.mos8580, from);
+        while (other.mute + 2 < other.mutes.length && other.mutes[other.mute + 2] <= next.tBase) other.mute += 2;
+        x.chip_mute(other.chip, from, other.mutes[other.mute + 1]);
+        other.mute += 2;
+        while (other.shift + 4 < other.shifts.length && other.shifts[other.shift + 4] <= next.tBase) other.shift += 4;
+        other.by = [1, 2, 3].map((n) => other.shifts[other.shift + n]);
+        for (let r = 0; r < 25; r++) {
+          const value = edited(shadow, r, this.edits[other.of], other.by);
+          if (state ? value !== Math.max(0, shadow[r]) : shadow[r] >= 0 || value !== 0) x.chip_write(other.chip, from, r, value);
+        }
+        return other;
       });
     }
     this.next = next;
@@ -289,22 +315,45 @@ class LabProcessor extends AudioWorkletProcessor {
     return held;
   }
 
-  // The other chips' writes up to a cycle of the tune.
+  // As shiftTo, for one of the other chips.
+  shiftOther(voice, other, cycle) {
+    const shifts = other.shifts;
+    while (other.shift + 4 < shifts.length && shifts[other.shift + 4] <= cycle) {
+      other.shift += 4;
+      for (let v = 0; v < 3; v++) {
+        const ratio = shifts[other.shift + 1 + v];
+        if (ratio === other.by[v]) continue;
+        other.by[v] = ratio;
+        const at = this.chipAt(voice, shifts[other.shift]);
+        this.x.chip_write(other.chip, at, v * 7, edited(other.shadow, v * 7, this.edits[other.of], other.by));
+        this.x.chip_write(other.chip, at, v * 7 + 1, edited(other.shadow, v * 7 + 1, this.edits[other.of], other.by));
+      }
+    }
+  }
+
+  // The other chips' mutes and writes up to a cycle of the tune.
   writeOthers(voice, to) {
     const x = this.x, parts = voice.take.extra;
+    for (const other of voice.others) {
+      for (; other.mute < other.mutes.length && other.mutes[other.mute] < to; other.mute += 2) {
+        x.chip_mute(other.chip, this.chipAt(voice, other.mutes[other.mute]), other.mutes[other.mute + 1]);
+      }
+    }
     while (voice.xPart < parts.length) {
       const writes = parts[voice.xPart];
       for (; voice.xAt * 2 < writes.length && writes[voice.xAt * 2] < to; voice.xAt++) {
         const word = writes[voice.xAt * 2 + 1], register = word & 255, k = (word >> 16 & 3) - 1;
-        const shadow = voice.others[k];
-        if (!shadow) continue;
-        const chip = this.other(voice, k), cycle = this.chipAt(voice, writes[voice.xAt * 2]);
-        if (register < 25) shadow[register] = word >> 8 & 255;
-        if (register < 21 && register % 7 < 2 && this.edit.ratio !== 1) {
+        const other = voice.others[k];
+        if (!other) continue;
+        const { chip, shadow } = other, edit = this.edits[other.of], cycle = this.chipAt(voice, writes[voice.xAt * 2]);
+        this.shiftOther(voice, other, writes[voice.xAt * 2]);
+        if (register >= 25) { x.chip_write(chip, cycle, register, word >> 8 & 255); continue; }
+        shadow[register] = word >> 8 & 255;
+        if (register < 21 && register % 7 < 2) {
           const low = register - register % 7;
-          x.chip_write(chip, cycle, low, this.pitched(shadow, low));
-          x.chip_write(chip, cycle, low + 1, this.pitched(shadow, low + 1));
-        } else x.chip_write(chip, cycle, register, word >> 8 & 255);
+          x.chip_write(chip, cycle, low, edited(shadow, low, edit, other.by));
+          x.chip_write(chip, cycle, low + 1, edited(shadow, low + 1, edit, other.by));
+        } else x.chip_write(chip, cycle, register, edited(shadow, register, edit, other.by));
       }
       if (voice.xAt * 2 < writes.length) break;
       voice.xPart++;
@@ -348,7 +397,8 @@ class LabProcessor extends AudioWorkletProcessor {
     this.shiftTo(voice, Math.ceil(to) - 1);
     if (!voice.others) return [x.chip_render(voice.chip, count, fade)];
     this.writeOthers(voice, to);
-    return [x.chip_render(voice.chip, count, fade), ...voice.others.map((_, k) => x.chip_render(this.other(voice, k), count, fade))];
+    for (const other of voice.others) this.shiftOther(voice, other, Math.ceil(to) - 1);
+    return [x.chip_render(voice.chip, count, fade), ...voice.others.map((other) => x.chip_render(other.chip, count, fade))];
   }
 
   process(inputs, outputs) {

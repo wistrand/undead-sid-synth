@@ -49,23 +49,21 @@ function notes(m) {
 // After the notes, in the same worker: the analyzer's song is still here.
 // With edits (the lab's instrument editor): the tune's writes, then the edited lines.
 function replay(m) {
-  const original = new Uint8Array(m.original.buffer, m.original.byteOffset, m.original.byteLength);
-  if (m.edits !== undefined) {
-    const edits = new TextEncoder().encode(m.edits), both = new Uint8Array(original.length + edits.length);
-    both.set(original);
-    both.set(edits, original.length);
-    put(both);
-    if (!x.replay_edit(m.original.length / 2, edits.length)) throw new Error(text());
-    const writes = words(x.replay_writes(), x.replay_writes_length());
-    const frames = words(x.replay_frames(), x.replay_frames_length());
-    postMessage({ type: 'replay', writes, frames, match: JSON.parse(text()), edits: m.edits }, [writes.buffer, frames.buffer]);
-    return;
-  }
-  put(original);
-  if (!x.replay_make(m.original.length / 2)) throw new Error(text());
+  // The first chip's writes, the other chips', then the edited lines.
+  const part = (words) => new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
+  const original = part(m.original), extra = part(m.extra || new Uint32Array(0));
+  const edits = m.edits !== undefined ? new TextEncoder().encode(m.edits) : new Uint8Array(0);
+  const all = new Uint8Array(original.length + extra.length + edits.length);
+  all.set(original);
+  all.set(extra, original.length);
+  all.set(edits, original.length + extra.length);
+  put(all);
+  const made = m.edits !== undefined ? x.replay_edit(original.length / 8, extra.length / 8, edits.length) : x.replay_make(original.length / 8, extra.length / 8);
+  if (!made) throw new Error(text());
   const writes = words(x.replay_writes(), x.replay_writes_length());
   const frames = words(x.replay_frames(), x.replay_frames_length());
-  postMessage({ type: 'replay', writes, frames, match: JSON.parse(text()) }, [writes.buffer, frames.buffer]);
+  const others = words(x.replay_extra(), x.replay_extra_length());
+  postMessage({ type: 'replay', writes, frames, extra: others, match: JSON.parse(text()), edits: m.edits }, [writes.buffer, frames.buffer, others.buffer]);
 }
 
 // Fed with the recording as it comes in; half a second of it at a time, so the page hears

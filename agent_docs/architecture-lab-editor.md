@@ -54,7 +54,7 @@ them in the front page's worklet as the plugin does.
   kept for a tune is used again only where the analysis gives the same line it was made
   from.
 - The edit in the song: half a second after the last change, the notes' worker plays the
-  notes again with the edited lines (`replay_edit`, `replay::edited`; for an NTSC tune the
+  notes again with the edited lines, every chip's of a tune for several (`replay_edit`, `replay::edited`; for an NTSC tune the
   song's own pitch is kept where the edit left it), and the page puts that in place of the
   Extracted take, the comparison included. A take that plays starts over where it is (the
   worklet's `retake` message, then its `trace` with `renew`); the old take's state workers

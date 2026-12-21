@@ -23,6 +23,8 @@ pub struct Recorder {
     over: bool,
     /// What can be said of the tune from its writes, so far.
     pub findings: crate::findings::Findings,
+    /// The same of the tune's second and third chip, where it has them.
+    pub others: Vec<crate::findings::Findings>,
     /// How its player goes about it, for the Chip activity card.
     pub activity: crate::activity::Activity,
     /// What the last step recorded.
@@ -30,8 +32,8 @@ pub struct Recorder {
     pub frames: Vec<u32>,
     /// The step's writes to the tune's second and third chip, where it has them, apart from
     /// [Recorder::writes]: the cycle, then the register in the low byte, the value in the
-    /// next and the chip in the third (1 for the second chip). For the sound only: the
-    /// timeline, the notes, the findings and the export read the first chip.
+    /// next and the chip in the third (1 for the second chip). The page makes a
+    /// recording of each from them, to show beside the first chip's.
     pub extra: Vec<u32>,
     extra_last: u64,
     extra_total: u32,
@@ -91,7 +93,8 @@ impl Recorder {
         let target = (seconds.clamp(1.0, MAX_SECONDS) * clock as f64) as u64;
         let findings = crate::findings::Findings::new(clock, tune.frame_cycles().min(u32::MAX as u64) as u32, header.video.frame_cycles() as u32, matches!(tune, Tune::Rsid(_)));
         let activity = crate::activity::Activity::new(clock, header.video.frame_cycles() as u64, tune.frame_cycles(), bytes.len().saturating_sub(header.data_offset), matches!(tune, Tune::Rsid(_)));
-        Ok((Recorder { findings, activity, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), extra: Vec::new(), extra_last: 0, extra_total: 0, stopped: None }, about))
+        let others = (1..header.sids as usize).map(|_| crate::findings::Findings::new(clock, tune.frame_cycles().min(u32::MAX as u64) as u32, header.video.frame_cycles() as u32, matches!(tune, Tune::Rsid(_)))).collect();
+        Ok((Recorder { findings, others, activity, tune, target, registers: [0; 25], total: 0, last: 0, over: false, writes: Vec::new(), frames: Vec::new(), extra: Vec::new(), extra_last: 0, extra_total: 0, stopped: None }, about))
     }
 
     pub fn end(&self) -> u64 {
@@ -125,7 +128,11 @@ impl Recorder {
                 return;
             }
         };
+        let mut theirs: Vec<Vec<(u64, u8, u8)>> = vec![Vec::new(); self.others.len()];
         for (chip, write) in self.tune.take_extra_writes() {
+            if let Some(list) = (chip as usize).checked_sub(1).and_then(|index| theirs.get_mut(index)) {
+                list.push((write.cycle, write.addr as u8, write.val));
+            }
             // In order, as the first chip's are.
             self.extra_last = self.extra_last.max(write.cycle);
             self.extra.push(self.extra_last as u32);
@@ -160,6 +167,9 @@ impl Recorder {
         let busy = self.tune.busy_cycles();
         self.frames.push(busy.min(u32::MAX as u64) as u32);
         self.findings.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8, write.val)), busy);
+        for (findings, writes) in self.others.iter_mut().zip(theirs) {
+            findings.call(began, writes.into_iter(), busy);
+        }
         self.activity.call(began, writes.iter().map(|write| (write.cycle, write.addr as u8 & 0x1F, write.val)), busy);
         // Each chip may write as much as the first.
         if self.total >= MAX_WRITES || self.extra_total >= 2 * MAX_WRITES {
