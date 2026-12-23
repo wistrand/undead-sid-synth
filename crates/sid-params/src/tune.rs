@@ -27,6 +27,11 @@ pub const NOT_IN_A_PATCH: [u32; 8] = [params::MODEL, params::LEVEL, params::BEND
 pub struct Instruments {
     /// Most used first, each with the number of notes that used it (0 from a bank).
     pub patches: Vec<(Patch, usize)>,
+    /// The same instruments as version 1 of the bank format has them, one for each of
+    /// `patches`, with what those have no place for: envelope steps under the gate, a
+    /// cutoff that moves, pitch steps in register units. From a tune or a version 1
+    /// bank; empty from a version 0 bank. [program_of] plays them.
+    pub programs: Vec<sid_player::bank::Patch>,
     /// Cycles of the plugin's chip (PAL) between two calls of the tune's player. A PAL frame
     /// for most tunes; for an NTSC tune see [on_pal].
     pub frame_cycles: u32,
@@ -35,7 +40,7 @@ pub struct Instruments {
 impl Instruments {
     /// Patch `index` as the instrument's register program, at the tune's own speed.
     pub fn program(&self, index: usize) -> (Program, Vec<String>) {
-        to_program(&self.patches[index].0, self.frame_cycles)
+        program_of(&self.patches[index].0, self.programs.get(index), self.frame_cycles)
     }
 
     /// Patch `index` as knob values. The knobs' modulation steps once a frame, so a patch
@@ -61,6 +66,12 @@ pub fn on_pal(mut song: sid_player::song::Song) -> sid_player::song::Song {
     let cycles = |count: u64| ((count as u128 * to + from / 2) / from) as u64;
     let register = |value: f64| (value * from as f64 / to as f64).round();
     let signed = |value: i16| register(value as f64).clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+    for program in &mut song.programs {
+        scale_registers(program, from as f64 / to as f64);
+    }
+    for one in &mut song.filter {
+        one.cycle = cycles(one.cycle);
+    }
     for patch in &mut song.patches {
         match &mut patch.pitch {
             PitchProg::Table { steps, end } => {
@@ -133,7 +144,8 @@ impl Extraction {
         if ranked.is_empty() {
             return Err(format!("no instrument found in the first {EXTRACT_SECONDS} s"));
         }
-        Ok(Instruments { patches: ranked, frame_cycles: song.frame_cycles })
+        let programs = if song.programs.len() == song.patches.len() { song.programs.iter().take(MAX_PATCHES).cloned().collect() } else { Vec::new() };
+        Ok(Instruments { patches: ranked, programs, frame_cycles: song.frame_cycles })
     }
 }
 
@@ -371,15 +383,20 @@ fn retimed_table(steps: &[PitchStep], end: TableEnd, calls: usize) -> PitchProg 
 pub const MAX_BANK_PATCHES: usize = 64;
 pub const NAME_CHARS: usize = 14;
 
-/// The patches of a `.sidpatch` bank (one `patch ...` line each, `#` comments), or None if
-/// the bytes are not one: not text, a line that is not a patch line, or no patch that
-/// parses. The first [MAX_BANK_PATCHES] are taken.
+/// The patches of a `.sidpatch` bank, or None if the bytes are not one. Version 1 of the
+/// format is JSON and begins with `{` ([bank_v1]). Version 0 is text, one `patch ...` line
+/// each with `#` comments, and not one if it is not text, has a line that is not a patch
+/// line, or no patch that parses. The first [MAX_BANK_PATCHES] are taken.
 ///
 /// A patch line this build cannot read (a bank from a newer build, say) keeps its place
 /// as a plain patch with `?` after its name: an exported song's track N plays line N, so
 /// dropping the line would shift every instrument after it.
 pub fn bank(bytes: &[u8]) -> Option<Instruments> {
     let text = std::str::from_utf8(bytes).ok()?;
+    // As `undead-sid`'s reader tells the versions apart.
+    if text.trim_start_matches([' ', '\t', '\n', '\r', '\u{FEFF}']).starts_with('{') {
+        return bank_v1(text.trim_start_matches('\u{FEFF}'));
+    }
     let (mut patches, mut read) = (Vec::new(), 0);
     let mut frame_cycles = sid_player::PAL_FRAME_CYCLES as u32;
     for line in text.lines() {
@@ -409,7 +426,160 @@ pub fn bank(bytes: &[u8]) -> Option<Instruments> {
         }
     }
     // A bank from a tune that calls its player several times a frame says so.
-    (read > 0).then(|| Instruments { patches: patches.into_iter().map(|patch| (patch, 0)).collect(), frame_cycles })
+    (read > 0).then(|| Instruments { patches: patches.into_iter().map(|patch| (patch, 0)).collect(), programs: Vec::new(), frame_cycles })
+}
+
+/// A version 1 bank (`undead-sid`'s docs/sidpatch.md, read by [sid_player::bank::Bank::parse])
+/// as the patches the plugin plays. The plugin's knobs are made from a version 0 patch,
+/// which holds less ([as_version0]); its register program gets the rest from the version
+/// 1 patch ([program_of]). A patch the reader could not take keeps its place, as in
+/// version 0, with `?` after its name.
+/// None if the file cannot be read at all or has no patch that can be.
+///
+/// The bank's own rate and clock are used. A patch that names another rate or clock than
+/// its bank is played at the bank's: the plugin has one rate for a bank.
+fn bank_v1(text: &str) -> Option<Instruments> {
+    use sid_player::bank::{Bank, Clock};
+    let bank = Bank::parse(text).ok()?;
+    if !bank.patches.iter().any(|slot| slot.patch.is_ok()) {
+        return None;
+    }
+    // Register values of an NTSC bank are for the faster clock: for the plugin's chip,
+    // which is on the PAL clock, they are scaled as [on_pal] scales a song's.
+    let scale = bank.clock.hz() as f64 / Clock::Pal.hz() as f64;
+    let (mut patches, mut programs) = (Vec::new(), Vec::new());
+    for slot in bank.patches.iter().take(MAX_BANK_PATCHES) {
+        let name: String = slot.name.chars().filter(char::is_ascii_graphic).take(NAME_CHARS - 1).collect();
+        let name = if name.is_empty() { "patch".to_string() } else { name };
+        let (name, mut program) = match &slot.patch {
+            Ok(patch) => (name, patch.clone()),
+            Err(_) => (format!("{name}?"), sid_player::bank::Patch::placeholder()),
+        };
+        scale_registers(&mut program, scale);
+        patches.push((as_version0(&name, &program), 0));
+        programs.push(program);
+    }
+    let rate = bank.rate.unwrap_or(bank.clock.frame_cycles());
+    Some(Instruments { patches, programs, frame_cycles: sid_player::play::call_cycles(rate, bank.clock, Clock::Pal).max(1) })
+}
+
+/// Makes a patch for a clock `factor` times as fast one for the slower clock: every
+/// register value in it times `factor`, for the same pitches on the plugin's chip.
+fn scale_registers(patch: &mut sid_player::bank::Patch, factor: f64) {
+    use sid_player::bank::{Modulator, Pitch, PitchEnd, PitchStep as Step};
+    if factor == 1.0 {
+        return;
+    }
+    let scaled = |value: f64, low: f64, high: f64| (value * factor).round().clamp(low, high);
+    let signed = |value: i16| scaled(value as f64, i16::MIN as f64, i16::MAX as f64) as i16;
+    let table = |steps: &mut Vec<Step>, end: &mut PitchEnd| {
+        for step in steps.iter_mut() {
+            match step {
+                Step::Register(value) => *value = scaled(*value as f64, 0.0, u16::MAX as f64) as u16,
+                Step::Offset(value) => *value = scaled(*value as f64, -65535.0, 65535.0) as i32,
+                Step::Cents(_) => {}
+            }
+        }
+        if let PitchEnd::Slide { step, .. } = end {
+            *step = signed(*step);
+        }
+    };
+    match &mut patch.pitch {
+        Some(Pitch::Table { steps, end }) => table(steps, end),
+        Some(Pitch::Chords(chords)) => chords.iter_mut().for_each(|(steps, end)| table(steps, end)),
+        Some(Pitch::Swell { growth, .. }) => *growth = signed(*growth),
+        None => {}
+    }
+    if let Some(Modulator::Register(value)) = &mut patch.modulator {
+        *value = scaled(*value as f64, 0.0, u16::MAX as f64) as u16;
+    }
+}
+
+/// A version 1 patch as the nearest version 0 one, for the knobs. Left out, since version
+/// 0 has no place for them: the envelope's steps under the gate (its start is kept), a
+/// cutoff that moves (a table keeps the step it ends on, or its first if it loops; a
+/// sweep its start), a voice that is routed to the filter and sets nothing else, where a
+/// pulse swing starts, a pitch step in register units from the note (the note itself
+/// here), the modulator, and of an instrument with a table for each chord all but the
+/// first, which the plugin plays for every note. [program_of] plays the envelope, the
+/// cutoff and those steps.
+pub fn as_version0(name: &str, patch: &sid_player::bank::Patch) -> Patch {
+    use sid_player::bank::{Filter, Pitch, PitchEnd, PitchStep as Step, Pulse, TableEnd as CutoffEnd};
+    let pulse = match patch.pulse {
+        None => PulseProg::None,
+        Some(Pulse::Fixed(width)) => PulseProg::Const(width),
+        Some(Pulse::Sweep { start, step }) => PulseProg::Sweep { start, delta: step },
+        Some(Pulse::Wrap { start, step }) => PulseProg::Wrap { start, delta: step },
+        Some(Pulse::Swing { low, high, step, .. }) => PulseProg::Pwm { lo: low, hi: high, delta: step.min(i16::MAX as u16) as i16 },
+    };
+    let pitch = match &patch.pitch {
+        None => PitchProg::Steady,
+        Some(Pitch::Chords(chords)) if chords.is_empty() => PitchProg::Steady,
+        Some(Pitch::Table { .. } | Pitch::Chords(_)) => {
+            let (steps, end) = patch.pitch.as_ref().and_then(|pitch| pitch.table(0)).unwrap_or((&[], &PitchEnd::Hold));
+            PitchProg::Table {
+            steps: steps
+                .iter()
+                .map(|step| match *step {
+                    Step::Cents(cents) => PitchStep::Rel(cents),
+                    Step::Offset(_) => PitchStep::Rel(0),
+                    Step::Register(value) => PitchStep::Abs(value),
+                })
+                .collect(),
+            end: match *end {
+                PitchEnd::Hold => TableEnd::Hold,
+                PitchEnd::Loop(from) => TableEnd::Loop(from as usize),
+                PitchEnd::Slide { step, frames } => TableEnd::Slide { step, frames },
+            },
+        }
+        }
+        Some(Pitch::Swell { delay, low, high, start, depth, growth, frames }) => PitchProg::Swell(Swell { delay: *delay, low: *low, high: *high, start: *start, depth: *depth, growth: *growth, frames: *frames }),
+    };
+    let filter = patch.filter.as_ref().and_then(|filter| {
+        let tone = filter.tone()?;
+        let cutoff = match filter {
+            Filter::Table { steps, end: CutoffEnd::Hold, .. } => steps.last().copied(),
+            _ => filter.cutoff_at(0),
+        };
+        Some(FilterProg { mode: tone.modes, fc: cutoff.unwrap_or(0), res: tone.resonance })
+    });
+    Patch {
+        name: name.to_string(),
+        adsr: patch.envelope.start.word(),
+        wave: patch.wave.iter().map(|step| (step.control, step.frames)).collect(),
+        wave_loop: patch.wave_loop,
+        pulse,
+        pitch,
+        filter,
+        cut: patch.cut.map(|cut| (cut.after, cut.envelope.word())),
+    }
+}
+
+/// A song's instruments as a version 1 bank, in the song's order, with ids "1", "2" and so
+/// on by place. The song is one [on_pal] made: the bank is for the PAL clock, with the
+/// song's call rate if that is not a video frame.
+pub fn bank_of(song: &sid_player::song::Song) -> sid_player::bank::Bank {
+    use sid_player::bank::{Bank, Clock, Slot};
+    let patches = song.played().into_iter().zip(&song.patches).enumerate().map(|(place, (patch, old))| Slot { id: Some((place + 1).to_string()), name: bank_name(&old.name), patch: Ok(patch) }).collect();
+    Bank { clock: Clock::Pal, rate: Some(song.frame_cycles).filter(|&rate| rate != Clock::Pal.frame_cycles()).map(|rate| rate.clamp(1000, 100_000)), patches, ..Bank::default() }
+}
+
+/// A name a version 1 bank can hold: 1 to 64 characters.
+fn bank_name(name: &str) -> String {
+    let name: String = name.chars().take(64).collect();
+    if name.is_empty() {
+        "patch".to_string()
+    } else {
+        name
+    }
+}
+
+/// One patch of a version 1 bank, a JSON object, with its name: what the lab's editor
+/// hands back. The error says which key is wrong.
+pub fn patch_of(text: &str) -> Result<(String, sid_player::bank::Patch), String> {
+    let value = sid_player::json::parse(text).map_err(|e| e.to_string())?;
+    let name = value.get("name").and_then(|name| name.as_str()).unwrap_or("patch").to_string();
+    Ok((name, sid_player::bank::Patch::from_json(&value)?))
 }
 
 /// The words a bank's comment uses to say how often its tune called the player
@@ -706,12 +876,149 @@ pub fn to_program(patch: &Patch, frame_cycles: u32) -> (Program, Vec<String>) {
     let gate_ticks = if gated > 0 && patch.wave.iter().any(|(control, _)| control & 1 == 0) { gated.min(255) as u8 } else { 0 };
     // A loop is only one if all of it is there.
     let wave_loop = patch.wave_loop.filter(|&from| patch.wave.len() <= PROGRAM_WAVE_STEPS && (from as usize) < steps);
-    (Program { wave, wave_len: steps.max(1) as u8, wave_loop, pulse, pitch, speed: program_speed(frame_cycles), gate_ticks, cut: patch.cut }, lost)
+    (Program { wave, wave_len: steps.max(1) as u8, wave_loop, pulse, pitch, speed: program_speed(frame_cycles), gate_ticks, cut: patch.cut, ..crate::program::NO_MORE }, lost)
+}
+
+/// [to_program], with what the instrument's version 1 patch holds beyond `patch`, if
+/// there is one: its envelope steps, its cutoff table (a sweep as the table it makes) and
+/// its pitch steps in register units. A program with any of them is saved in format 5.
+/// Not played, and named in the list: a voice only routed to the filter (the tune moved
+/// the filter with the song, not with the note), the modulator, where a pulse swing
+/// starts.
+pub fn program_of(patch: &Patch, more: Option<&sid_player::bank::Patch>, frame_cycles: u32) -> (Program, Vec<String>) {
+    use sid_instrument::{PROGRAM_CUTOFF_STEPS, PROGRAM_ENVELOPE_STEPS};
+    use sid_player::bank::{Filter, Pitch, PitchEnd, PitchStep as Step, Pulse, TableEnd as CutoffEnd};
+    let (mut program, mut lost) = to_program(patch, frame_cycles);
+    let Some(more) = more else {
+        return (program, lost);
+    };
+    let steps = &more.envelope.steps;
+    if steps.len() > PROGRAM_ENVELOPE_STEPS {
+        lost.push(format!("envelope table of {} steps: the first {PROGRAM_ENVELOPE_STEPS} are kept", steps.len()));
+    }
+    for (to, (call, envelope)) in program.envelope.iter_mut().zip(steps) {
+        *to = (*call, envelope.word());
+    }
+    program.envelope_len = steps.len().min(PROGRAM_ENVELOPE_STEPS) as u8;
+    match &more.filter {
+        None | Some(Filter::Fixed { .. }) => {}
+        Some(Filter::Routed) => lost.push("filter moved by the tune, not by the note".to_string()),
+        Some(Filter::Table { steps, end, .. }) => {
+            let len = steps.len().min(PROGRAM_CUTOFF_STEPS);
+            program.cutoff[..len].copy_from_slice(&steps[..len]);
+            program.cutoff_len = len as u8;
+            program.cutoff_loop = match *end {
+                _ if steps.len() > PROGRAM_CUTOFF_STEPS => {
+                    lost.push(format!("cutoff table of {} steps: the first {PROGRAM_CUTOFF_STEPS} are kept", steps.len()));
+                    None
+                }
+                CutoffEnd::Loop(from) if (from as usize) < len => Some(from as u8),
+                _ => None,
+            };
+        }
+        Some(filter @ (Filter::Sweep { step, .. } | Filter::Wrap { step, .. })) => {
+            // Step by step until it stays (a sweep at an end of the range) or is where
+            // it began (a wrap).
+            let wraps = matches!(filter, Filter::Wrap { .. });
+            let at = |age: usize| filter.cutoff_at(age as u32).unwrap_or(0);
+            let whole = (1..=PROGRAM_CUTOFF_STEPS).find(|&age| if wraps { at(age) == at(0) } else { at(age) == at(age - 1) });
+            let len = whole.unwrap_or(PROGRAM_CUTOFF_STEPS);
+            if *step != 0 && whole.is_none() {
+                lost.push(format!("cutoff sweep: the first {PROGRAM_CUTOFF_STEPS} steps are kept"));
+            }
+            for (age, to) in program.cutoff.iter_mut().take(len).enumerate() {
+                *to = at(age);
+            }
+            program.cutoff_len = len as u8;
+            program.cutoff_loop = (wraps && whole.is_some()).then_some(0);
+        }
+    }
+    let step_of = |from: &Step| match *from {
+        Step::Cents(cents) => sid_instrument::PitchStep::Offset((cents as f64 * 2.56).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16),
+        Step::Register(register) => sid_instrument::PitchStep::Register(register),
+        Step::Offset(units) => sid_instrument::PitchStep::Units(units.clamp(i16::MIN as i32, i16::MAX as i32) as i16),
+    };
+    if let Some(Pitch::Chords(chords)) = &more.pitch {
+        // The first chord is the patch's own table; the others go beside it, each a
+        // table of its own that a note names by its chord.
+        use sid_instrument::{ChordTable, PROGRAM_CHORDS, PROGRAM_CHORD_STEPS};
+        let fits = |(steps, _): &(Vec<Step>, PitchEnd)| (1..=PROGRAM_CHORD_STEPS).contains(&steps.len());
+        if !matches!(program.pitch, PitchProgram::Table { .. }) || chords.len() > PROGRAM_CHORDS + 1 || !chords.iter().skip(1).all(fits) {
+            lost.push(format!("{} chords: more or longer than the program holds, every note plays the first", chords.len()));
+        } else {
+            for (to, (steps, end)) in program.chords.iter_mut().zip(chords.iter().skip(1)) {
+                let mut table = ChordTable { len: steps.len() as u8, ..ChordTable::NONE };
+                for (to, from) in table.steps.iter_mut().zip(steps) {
+                    *to = step_of(from);
+                }
+                table.end = match *end {
+                    PitchEnd::Hold => sid_instrument::TableEnd::Hold,
+                    PitchEnd::Loop(from) => sid_instrument::TableEnd::Loop((from as usize).min(steps.len() - 1) as u8),
+                    PitchEnd::Slide { step, frames } => sid_instrument::TableEnd::Slide { step, ticks: frames },
+                };
+                *to = table;
+            }
+            program.chords_len = (chords.len() - 1) as u8;
+        }
+    }
+    if let Some((steps, end)) = more.pitch.as_ref().and_then(|pitch| pitch.table(0)) {
+        // Only a table with such a step is taken from here: any other plays as it did.
+        if steps.iter().any(|step| matches!(step, Step::Offset(_))) {
+            let mut all = [sid_instrument::PitchStep::Offset(0); PROGRAM_PITCH_STEPS];
+            let len = steps.len().clamp(1, PROGRAM_PITCH_STEPS);
+            for (to, from) in all.iter_mut().zip(steps) {
+                *to = match *from {
+                    Step::Cents(cents) => sid_instrument::PitchStep::Offset((cents as f64 * 2.56).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16),
+                    Step::Register(register) => sid_instrument::PitchStep::Register(register),
+                    Step::Offset(units) => sid_instrument::PitchStep::Units(units.clamp(i16::MIN as i32, i16::MAX as i32) as i16),
+                };
+            }
+            lost.retain(|item| !item.starts_with("pitch table of"));
+            let end = match *end {
+                _ if steps.len() > PROGRAM_PITCH_STEPS => {
+                    lost.push(format!("pitch table of {} steps: the first {PROGRAM_PITCH_STEPS} are kept", steps.len()));
+                    sid_instrument::TableEnd::Hold
+                }
+                PitchEnd::Hold => sid_instrument::TableEnd::Hold,
+                PitchEnd::Loop(from) => sid_instrument::TableEnd::Loop((from as usize).min(len - 1) as u8),
+                PitchEnd::Slide { step, frames } => sid_instrument::TableEnd::Slide { step, ticks: frames },
+            };
+            program.pitch = PitchProgram::Table { steps: all, len: len as u8, end };
+        }
+    }
+    if more.modulator.is_some() {
+        lost.push("modulator: the voice before is left alone".to_string());
+    }
+    if matches!(more.pulse, Some(Pulse::Swing { start: Some(_), .. })) {
+        lost.push("where the pulse swing starts".to_string());
+    }
+    (program, lost)
 }
 
 #[cfg(test)]
 mod retime_tests {
     use super::*;
+
+    #[test]
+    fn the_chords_of_an_instrument_reach_the_program() {
+        use sid_instrument::{PitchStep as S, TableEnd as E};
+        let bank = |chords: &str| format!(r#"{{"sidpatch": 1, "patches": [{{"id": "1", "name": "chord-1", "envelope": {{"kind": "fixed", "attack": 0, "decay": 8, "sustain": 8, "release": 8}}, "wave": [{{"control": ["gate", "pulse"]}}], "pitch": {{"kind": "chords", "chords": [{chords}]}}}}]}}"#);
+        let made = |chords: &str| {
+            let more = sid_player::bank::Bank::parse(&bank(chords)).unwrap().patches[0].played();
+            program_of(&as_version0("chord-1", &more), Some(&more), sid_player::PAL_FRAME_CYCLES as u32)
+        };
+        let major = r#"{"steps": [0, 400, 700], "end": {"kind": "loop"}}"#;
+        let (program, lost) = made(&format!(r#"{major}, {{"steps": [0, 300, 700], "end": {{"kind": "loop", "from": 1}}}}, {{"steps": [{{"offset": 5}}, {{"register": 4660}}], "end": {{"kind": "hold"}}}}"#));
+        assert!(lost.is_empty(), "{lost:?}");
+        assert!(matches!(program.pitch, PitchProgram::Table { len: 3, .. }), "{:?}", program.pitch);
+        assert_eq!(program.chords_len, 2);
+        assert_eq!((&program.chords[0].steps[..3], program.chords[0].len, program.chords[0].end), (&[S::Offset(0), S::Offset(768), S::Offset(1792)][..], 3, E::Loop(1)));
+        assert_eq!((&program.chords[1].steps[..2], program.chords[1].len, program.chords[1].end), (&[S::Units(5), S::Register(4660)][..], 2, E::Hold));
+        // More chords than the program holds: the first alone, and it says so.
+        let many = vec![major; sid_instrument::PROGRAM_CHORDS + 2].join(", ");
+        let (program, lost) = made(&many);
+        assert_eq!((program.chords_len, lost.len()), (0, 1), "{lost:?}");
+    }
 
     #[test]
     fn a_waveform_loop_and_a_wrapping_pulse_reach_the_program() {
@@ -745,15 +1052,15 @@ mod retime_tests {
     fn an_ntsc_song_is_made_one_for_the_pal_chip() {
         use sid_player::song::{Song, SongNote};
         let patches = vec![patch("patch a 0A0A 41 - steady -")];
-        let pal = Song { clock_hz: sid_core::PAL_CLOCK_HZ, frame_cycles: 19_656, duration_cycles: 985_248, chips: 1, patches: patches.clone(), notes: Vec::new() };
+        let pal = Song { clock_hz: sid_core::PAL_CLOCK_HZ, frame_cycles: 19_656, duration_cycles: 985_248, chips: 1, programs: Vec::new(), filter: Vec::new(), patches: patches.clone(), notes: Vec::new() };
         assert_eq!(on_pal(pal.clone()), pal);
 
         let mut slide = patches[0].clone();
         slide.pitch = PitchProg::Table { steps: vec![PitchStep::Abs(10_000), PitchStep::Rel(-300)], end: TableEnd::Slide { step: -100, frames: 7 } };
         let mut swell = patches[0].clone();
         swell.pitch = PitchProg::Swell(Swell { delay: 2, low: -2, high: 2, start: 1, depth: 30, growth: 1000, frames: 9 });
-        let note = SongNote { start_cycle: 1_022_727, end_cycle: 2 * 1_022_727, voice: 0, chip: 0, root: Some(60), tuning_cents: 3, patch: Some(0), tied: false, restarts: false, restruck: false };
-        let song = on_pal(Song { clock_hz: sid_core::NTSC_CLOCK_HZ, frame_cycles: 17_095, duration_cycles: 3 * 1_022_727, chips: 1, patches: vec![slide, swell], notes: vec![note.clone()] });
+        let note = SongNote { start_cycle: 1_022_727, end_cycle: 2 * 1_022_727, voice: 0, chip: 0, root: Some(60), tuning_cents: 3, patch: Some(0), tied: false, restarts: false, restruck: false, chord: 0 };
+        let song = on_pal(Song { clock_hz: sid_core::NTSC_CLOCK_HZ, frame_cycles: 17_095, duration_cycles: 3 * 1_022_727, chips: 1, programs: Vec::new(), filter: Vec::new(), patches: vec![slide, swell], notes: vec![note.clone()] });
         // A second is a second, and a step lasts as long as it did.
         assert_eq!((song.clock_hz, song.frame_cycles, song.duration_cycles), (985_248, 16_469, 3 * 985_248));
         assert_eq!(song.notes, [SongNote { start_cycle: 985_248, end_cycle: 2 * 985_248, ..note }]);

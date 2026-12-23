@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.5';
-import { edited } from './lab-edited.js?v=2026.12.5';   // shared with lab-worklet.js
+const VERSION = '2026.12.5j';
+import { edited } from './lab-edited.js?v=2026.12.5j';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -912,6 +912,7 @@ function onNotes(m, it) {
   }
   else if (m.type === 'notes') {
     scores = Array.from({ length: about?.chips || 1 }, (unused, chip) => scoreOf(m.song, chip));
+    if (about && (about.busy || 0) !== m.song.busy) { about.busy = m.song.busy; show(); showFindings(); }
     score = scores[shown];
     recallChosen();
     progress.notes = 1;
@@ -1200,7 +1201,7 @@ function editsChanged() {
   dirty = true;
 }
 function setSpeed(value) {
-  if (playing && context) heard = { cycle: position(), time: context.currentTime - outputDelay() };
+  if (playing && context) heard = { cycle: position(), time: audioTime() - outputDelay() };
   speed = value;
   if (node) node.port.postMessage({ type: 'speed', speed });
   showEdits();
@@ -1269,9 +1270,21 @@ function outputDelay() {
 }
 
 // What is heard now.
+// The audio thread's time, for the page to draw by. The context's own clock moves in steps
+// here, and in Firefox unevenly while a tune keeps the audio thread busy: it stood still for a
+// frame and then went 40 ms on, which the timeline showed as a stutter. It is never ahead, so
+// the latest it has been, against the page's clock, is where it is; that eases back by a
+// tenth of a millisecond a reading, to follow a clock that runs slower than the page's.
+let clockAhead = -Infinity;
+function audioTime() {
+  const page = performance.now() / 1000, ahead = context.currentTime - page;
+  // A context that stood still (suspended, or the device changed) starts over.
+  clockAhead = ahead > clockAhead || ahead < clockAhead - 0.2 ? ahead : clockAhead - 0.0001;
+  return page + clockAhead;
+}
 function position() {
   if (!playing || !context) return cursor;
-  let at = heard.cycle + (context.currentTime - heard.time - outputDelay()) * CLOCK * speed;
+  let at = heard.cycle + (audioTime() - heard.time - outputDelay()) * CLOCK * speed;
   if (loop && heard.cycle >= loop[0] && at < loop[0]) at += loop[1] - loop[0];
   return Math.max(0, Math.min(at, end));
 }
@@ -1361,6 +1374,7 @@ const tuneCaveats = () => about ? caveatsOf(about) : [];
 function caveatsOf(about) {
   const caveats = [];
   if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: all of them are heard, and an export has them all. SID 1, 2 and 3 over the timeline choose the chip shown, each with its own mutes, held registers and transpositions.');
+  if (about.busy) caveats.push('About ' + about.busy + ' notes a second: this tune is not played with notes and instruments (it plays sampled sound, or writes patterns straight to the registers), so the notes, the instruments and an export say little about it.');
   if (about.playsid) caveats.push('Made for PlaySID, which plays samples differently from a C64: what the lab finds about samples may be wrong.');
   return caveats;
 }
@@ -1454,12 +1468,25 @@ function drawInstruments(now) {
   for (const index of on) if (!lit.has(index)) items[index]?.classList.add('on');
   lit = on;
   const step = Math.round(Math.min(1, now / overviewLength()) * 2 * USE_STEPS);
-  if (step !== litStep) el.instruments.style.setProperty('--at', (litStep = step) / (2 * USE_STEPS) * 100 + '%');
+  if (step !== litStep) {
+    litStep = step;
+    for (const item of itemsSeen) item.style.setProperty('--at', atOf());
+  }
 }
+// The position's line in the strips is set on the rows in sight alone: set on the list, it
+// has Firefox work out the style of every row again, a quarter of a second for 4,000 of them.
+const atOf = () => Math.max(0, litStep) / (2 * USE_STEPS) * 100 + '%';
+const itemsSeen = new Set();
+const itemsWatch = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting) { itemsSeen.add(target); target.style.setProperty('--at', atOf()); } else itemsSeen.delete(target);
+  }
+}, { rootMargin: '200px' });
 
 function showInstruments() {
   el.instruments.replaceChildren();
   items = []; lit = new Set(); dirty = true;
+  itemsWatch.disconnect(); itemsSeen.clear();
   if (!score) return void el.instruments.append(make('p', { className: 'muted', textContent: 'Listed when the notes are found.' }));
   keepChosen();
   if (!score.uses) findUses();
@@ -1491,6 +1518,7 @@ function showInstruments() {
     const item = make('div', { hidden: (about?.chips || 1) > 1 && !patch.count, className: 'item' + (muted.has(index) ? ' muted' : '') + (edits[index] ? ' edited' : '') }, button, shift, mute);
     item.style.setProperty('--color', 'var(' + colorName(index) + ')');
     items.push(item);
+    itemsWatch.observe(item);
     el.instruments.append(item);
   });
   if (score.patches.length > COLORS) el.instruments.append(make('p', { className: 'muted fine', textContent: 'The eight most used have a color of their own.' }));
@@ -1601,7 +1629,7 @@ function keepChosen() {
 
 function setLine(index, line) {
   const original = instrumentsMade.lines[index];
-  if (line === original) return resetLine(index);
+  if (editor.same(line, original)) return resetLine(index);
   const made = playLine(line);
   if (made.error) return made.error;
   edits[index] = { line, original };
@@ -1666,7 +1694,7 @@ function patchButtons(index) {
 }
 function patchView(index) {
   if (!editor || !instrumentsMade?.lines[index]) return [];
-  return [make('h3', { textContent: 'Patch line' + (edits[index] ? ', changed' : '') }), make('code', { className: 'patchLine', textContent: lineOf(index) })];
+  return [make('h3', { textContent: 'Patch' + (edits[index] ? ', changed' : '') }), make('code', { className: 'patchLine', textContent: lineOf(index) })];
 }
 
 // The editor's window (declared at the top): not modal, so the keyboard and the list stay in
@@ -1740,10 +1768,9 @@ function showEditor() {
     showNote();
   }, null, icon, filterChip, 'var(' + colorName(index) + ')') : make('p', { className: 'warn', textContent: 'This line cannot be edited here.' });
   editWindow.replaceChildren(
-    make('div', { className: 'editHead' }, title, close),
+    make('div', { className: 'editHead' }, title, back, save, close),
     make('p', { className: 'muted fine', textContent: 'The keys play it as changed. Save bank writes every instrument of the tune, in the order of an export\'s tracks.' }),
-    fields, problem, line,
-    make('div', { className: 'bar small' }, back, save));
+    fields, problem, line);
 }
 
 // The cutoff under the pointer, as a fraction of the log axis from 20 Hz to 20 kHz: the
@@ -2017,8 +2044,13 @@ function buildRegisters() {
       }
       g.fillStyle = style['--text'];
       g.fillText('A ' + span(ATTACK[digits[0]]) + '  D ' + span(ATTACK[digits[1]] * 3) + '  S ' + digits[2] + '/15  R ' + span(ATTACK[digits[3]] * 3), 4, 9);
-      canvas.setAttribute('aria-label', 'Envelope of voice ' + (v + 1) + ': ' + envelopeText(ad, sr));
-      letGo.hidden = !Object.values(keys).some((key) => holds.has(key));
+      // What the page is told, after the drawings: see drawRegisters.
+      it.told = () => {
+        it.told = null;
+        canvas.setAttribute('aria-label', 'Envelope of voice ' + (v + 1) + ': ' + envelopeText(ad, sr));
+        letGo.hidden = !Object.values(keys).some((key) => holds.has(key));
+      };
+      if (!registersDrawing) it.told();
     };
     it.release = (quiet) => { for (const key of Object.values(keys)) holds.delete(key); if (quiet !== true) editsChanged(); };
     letGo.addEventListener('click', () => it.release());
@@ -2137,22 +2169,39 @@ buildRegisters();
 }
 
 // With 'keys', the keyboard's chip while it sounds, in place of the tune's.
+let registersDrawing = false;
 function drawRegisters(cycle, keys) {
+  registersDrawing = true;
   const { registers: told, lit } = keys ? { registers: keys.registers, lit: new Uint8Array(25) } : registersAt(cycle);
   const registers = keys ? told : heardRegisters(told, cycle);
   el.regTime.textContent = keys ? 'the keyboard' : clock(cycle);
   el.regTime.classList.toggle('keys', Boolean(keys));
-  for (const it of rows) {
-    const [low, high] = it.registers;
-    const value = high === undefined ? registers[low] : registers[low] | registers[high] << 8;
-    if (value !== it.last) {
-      it.last = value;
-      it.hex.textContent = it.shown ? it.shown(value) : hex(value, high === undefined ? 2 : 4).slice(1);
-      it.draw(it, value);
+  // The drawings first, and what they tell the page after all of them: text drawn on a
+  // canvas after the page has changed has Firefox work out the page's styles on the spot,
+  // 2 ms a drawing in a tune with thousands of instruments in its list.
+  for (const drawn of [true, false]) {
+    for (const it of rows) {
+      if (Boolean(it.graph) !== drawn) continue;
+      const [low, high] = it.registers;
+      const value = high === undefined ? registers[low] : registers[low] | registers[high] << 8;
+      if (value !== it.last) {
+        it.last = value;
+        if (!drawn) it.hex.textContent = it.shown ? it.shown(value) : hex(value, high === undefined ? 2 : 4).slice(1);
+        it.draw(it, value);
+      }
+      if (drawn) continue;
+      it.node.classList.toggle('lit', Boolean(lit[low] || (high !== undefined && lit[high])));
+      it.node.classList.toggle('changed', registers[low] !== told[low] || (high !== undefined && registers[high] !== told[high]));
     }
-    it.node.classList.toggle('lit', Boolean(lit[low] || (high !== undefined && lit[high])));
-    it.node.classList.toggle('changed', registers[low] !== told[low] || (high !== undefined && registers[high] !== told[high]));
   }
+  for (const it of rows) {
+    if (!it.graph) continue;
+    const [low, high] = it.registers;
+    it.told?.();
+    it.node.classList.toggle('lit', Boolean(lit[low] || lit[high]));
+    it.node.classList.toggle('changed', registers[low] !== told[low] || registers[high] !== told[high]);
+  }
+  registersDrawing = false;
   envelopeBars.forEach((bar, voice) => {
     const lit = Math.ceil(Math.max(0, keys ? keys.envelopes[voice] : envelopeAt(voice, cycle)) / 255 * LEDS), silent = !keys && Boolean((mutedAt(cycle) || 0) >> voice & 1);
     if (silent !== bar.silent) { bar.silent = silent; bar.classList.toggle('silent', silent); }
@@ -2505,18 +2554,24 @@ const sized = new ResizeObserver((entries) => {
 
 // The canvas in CSS pixels, at the screen's resolution.
 function surface(canvas) {
-  if (!sizes.has(canvas)) { sizes.set(canvas, [0, 0]); sized.observe(canvas); }
-  let [w, h] = sizes.get(canvas);
-  if (!w || !h) sizes.set(canvas, [w, h] = [canvas.clientWidth, canvas.clientHeight]);
+  // Asked once. A canvas that is not shown has no size, and asking again at every drawing
+  // lays the page out each time: 0.8 s a time in a tune with 4,000 instruments in its list.
+  // The observer tells when it gets one.
+  if (!sizes.has(canvas)) { sizes.set(canvas, [canvas.clientWidth, canvas.clientHeight]); sized.observe(canvas); }
+  const [w, h] = sizes.get(canvas);
   const dpr = devicePixelRatio;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
+    canvas.lettered = '';
   }
   const g = canvas.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  g.font = '11px ' + style['--mono'];
+  // The font is set when it changes, and a new size forgets it. Setting it has Firefox work
+  // out the page's styles on the spot, 2 ms a canvas after the text of a long page changed.
+  const font = '11px ' + style['--mono'];
+  if (canvas.lettered !== font) g.font = canvas.lettered = font;
   g.textBaseline = 'middle';
   return [g, w, h];
 }
@@ -2715,12 +2770,17 @@ function drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink }) {
     }
     const y0 = unnamed ? bottom + 3 : y(heardRoot(note)) - height / 2, tall = unnamed ? strip - 5 : height;
     const color = noteColor(note), silent = muted.has(note[PATCH]) || mutedVoices >> note[VOICE] & 1, faded = silent || (picked >= 0 ? note[PATCH] !== picked : group.size > 0 && !group.has(note[PATCH]));
-    g.globalAlpha = silent ? 0.06 : faded ? 0.18 : 0.42;
-    g.fillStyle = noise[i] ? striped(g, color) : color;
-    g.beginPath(); g.roundRect(x0, y0, x1 - x0, tall, Math.min(3, tall / 2)); g.fill();
-    g.globalAlpha = faded ? 0.3 : 1;
-    if (x1 - x0 > 4) { g.strokeStyle = color; g.stroke(); }
-    else { g.fillStyle = color; g.fillRect(x0, y0, x1 - x0, tall); }
+    if (x1 - x0 > 4) {
+      g.globalAlpha = silent ? 0.06 : faded ? 0.18 : 0.42;
+      g.fillStyle = noise[i] ? striped(g, color) : color;
+      g.beginPath(); g.roundRect(x0, y0, x1 - x0, tall, Math.min(3, tall / 2)); g.fill();
+      g.globalAlpha = faded ? 0.3 : 1;
+      g.strokeStyle = color; g.stroke();
+    } else {
+      // A narrow one is its color alone: the box under it was covered, and took the time.
+      g.globalAlpha = faded ? 0.3 : 1;
+      g.fillStyle = color; g.fillRect(x0, y0, x1 - x0, tall);
+    }
     if (i === selected) {
       g.strokeStyle = ink; g.lineWidth = 2;
       g.beginPath(); g.roundRect(x0 - 1.5, y0 - 1.5, x1 - x0 + 3, tall + 3, 4); g.stroke();
@@ -2819,24 +2879,26 @@ function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
   // A value a call, held until the next: the registers' own shape.
   const line = (lane, color, value, full) => {
     const step = Math.max(1, Math.floor(0.5 / perCall));
-    g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
-    let open = false;
+    // As rectangles, a level and the step to it: Firefox takes 25 times as long to stroke
+    // a path of this many corners at this width, 15 ms a drawing for the five lines.
+    g.fillStyle = color;
+    let before = null;
     // From a multiple of the step, so that the same calls are drawn wherever the view is.
     for (let f = first - first % step; f <= last; f += step) {
       const v = value(f);
-      if (v === null) { open = false; continue; }
+      if (v === null) { before = null; continue; }
       const yy = lane.bottom - v / full * height(lane), xx = x(frameCycle(f));
-      if (open) g.lineTo(xx, yy); else g.moveTo(xx, yy);
-      g.lineTo(f + step <= last ? x(frameCycle(f + step)) : x(Math.min(to, end)), yy);
-      open = true;
+      g.fillRect(xx - 0.75, yy - 0.75, (f + step <= last ? x(frameCycle(f + step)) : x(Math.min(to, end))) - xx + 1.5, 1.5);
+      if (before !== null && before !== yy) g.fillRect(xx - 0.75, Math.min(before, yy), 1.5, Math.abs(before - yy));
+      before = yy;
     }
-    g.stroke();
   };
   for (let v = 0; v < 3; v++) {
     const color = style['--v' + (v + 1)];
     line(lanes.pulse, color, (f) => left(f, v * 7 + 4) & 0x40 ? leftWord(f, v * 7 + 2) & 0xFFF : null, 4095);
     const lane = lanes.envelope, step = Math.max(1, Math.floor((view[1] - view[0]) / point / (w - GUTTER) / 2));
-    g.strokeStyle = color; g.beginPath();
+    // A thinner line in Firefox, which takes 25 times as long to stroke this one at 1.5.
+    g.strokeStyle = color; g.lineWidth = FIREFOX ? 1 : 1.5; g.beginPath();
     let open = false;
     for (let i = Math.max(0, Math.floor(Math.floor(from / point) / step) - 1) * step; i * point <= to; i += step) {
       const level = envelopeAt(v, i * point);
@@ -2899,13 +2961,11 @@ function drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted }) {
     g.fillStyle = muted;
     for (let bar = Math.floor(first / calls); bar < counts.length && bar * calls <= last; bar++) {
       const x0 = Math.round(x(frameCycle(bar * calls))), x1 = (bar + 1) * calls < frameCount ? Math.round(x(frameCycle((bar + 1) * calls))) : Math.round(x(end));
-      for (const [count, alpha] of [[counts[bar], 0.3], [changed[bar], 1]]) {
-        const tall = Math.min(1, count / most) * height(lane);
-        g.globalAlpha = alpha;
-        g.fillRect(x0, lane.bottom - tall, Math.max(1, x1 - x0 - 1), tall);
-      }
+      // One rectangle where the two are as tall, the usual case.
+      const all = Math.min(1, counts[bar] / most) * height(lane), tall = Math.min(1, changed[bar] / most) * height(lane), wide = Math.max(1, x1 - x0 - 1);
+      if (all > tall) { g.globalAlpha = 0.3; g.fillRect(x0, lane.bottom - all, wide, all - tall); g.globalAlpha = 1; }
+      g.fillRect(x0, lane.bottom - tall, wide, tall);
     }
-    g.globalAlpha = 1;
   }
 }
 
@@ -2976,7 +3036,8 @@ function frame() {
   if (began < restUntil) return;
   draw();
   const took = performance.now() - began;
-  restUntil = took > 10 ? began + took * 3 : 0;
+  // Not for longer than a quarter of a second: one slow drawing must not stop the next few.
+  restUntil = took > 10 ? began + Math.min(took * 3, 250) : 0;
 }
 
 let wordsDrawn = 0;
@@ -2990,15 +3051,16 @@ function draw() {
   dirty = false;
   // Text that changes has the page laid out again: while it plays, as often as one can read.
   const words = !playing || performance.now() - wordsDrawn > 60;
-  if (words) { wordsDrawn = performance.now(); el.time.textContent = clock(now); }
+  // The canvases first and the page's own text and classes after them: see drawRegisters.
   drawTimeline(now);
   drawOverview(now);
-  drawInstruments(now);
-  if (words && (inView.has(el.registers) || inView.has(el.filterRows))) drawRegisters(now, live);
   if (inView.has(curve)) drawCurve(live ? live.registers : heardRegisters(registersAt(now).registers, now));
   drawScopes(now);
   drawSpectrum();
   drawMix();
+  drawInstruments(now);
+  if (words && (inView.has(el.registers) || inView.has(el.filterRows))) drawRegisters(now, live);
+  if (words) { wordsDrawn = performance.now(); el.time.textContent = clock(now); }
 }
 requestAnimationFrame(frame);
 

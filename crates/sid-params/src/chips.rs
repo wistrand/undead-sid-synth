@@ -140,11 +140,18 @@ impl Chips {
     /// held it is an ordinary note: an overlap alone cannot tell a line from a chord,
     /// so a chord has to be played with legato off. No allocation.
     pub fn note_on(&mut self, note: u8, legato: bool) {
+        self.note_on_chord(note, legato, 0);
+    }
+
+    /// [Chips::note_on] for a note that says which chord of the program it plays
+    /// ([sid_instrument::Instrument::note_on_chord]). A tied note keeps the chord of
+    /// the note it is tied to. No allocation.
+    pub fn note_on_chord(&mut self, note: u8, legato: bool, chord: u8) {
         let note = note.min(127);
         self.note_ons += 1;
         self.started[note as usize] = self.note_ons;
         if let Some(chip) = self.holder(note) {
-            self.chips[chip].note_on(note);
+            self.chips[chip].note_on_chord(note, chord);
             return;
         }
         if legato {
@@ -161,7 +168,7 @@ impl Chips {
             let oldest = |chip: &Instrument| (0..sid_instrument::VOICES).filter_map(|voice| chip.held_note(voice)).map(|held| self.started[held as usize & 127]).min().unwrap_or(0);
             (0..self.count).min_by_key(|chip| oldest(&self.chips[*chip])).unwrap_or(0)
         });
-        self.chips[chip].note_on(note);
+        self.chips[chip].note_on_chord(note, chord);
     }
 
     /// Releases every voice holding `note`. No allocation.

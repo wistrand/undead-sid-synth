@@ -163,8 +163,9 @@ dialog.editWindow { position: fixed; z-index: 30; left: max(16px, calc(50vw - 56
   padding: 16px 20px; color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
 .editWindow .editHead { cursor: move; user-select: none; touch-action: none; }
 .editWindow .editHead button { cursor: pointer; }
-.editWindow .editHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.editWindow .editHead h2 { margin: 0; }
+/* The heading stays at the top while the rest scrolls under it, with Back, Save and Close. */
+.editWindow .editHead { display: flex; align-items: center; gap: 8px; position: sticky; top: -16px; z-index: 2; margin: -16px -20px 8px; padding: 12px 20px 10px; background: var(--panel); border-bottom: 1px solid var(--border); border-radius: 10px 10px 0 0; }
+.editWindow .editHead h2 { margin: 0 auto 0 0; }
 .editWindow .editLabel { flex-basis: 7.5em; }
 svg.plot { flex: 1 1 300px; max-width: 440px; height: auto; background: var(--key); border-radius: 6px; touch-action: none; }
 svg.plot .grid { stroke: var(--border); stroke-width: 1; }
@@ -297,6 +298,9 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 #groupBar button .icon { width: 12px; height: 12px; }
 #instruments .item.picked button.name { border-color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent-2); }
 #instruments .item { display: flex; gap: 4px; margin-bottom: 4px; }
+/* Rows out of sight are not laid out: a tune read from sampled sound has thousands, and every
+   change of the page's text laid all of them out again, most of a second a frame. */
+#instruments .item { content-visibility: auto; contain-intrinsic-size: auto 44px; }
 #instruments .item[hidden], #sids[hidden], #sids button[hidden] { display: none; }
 #instruments .item.muted .name { opacity: 0.5; }
 #instruments button.mute { flex: none; width: 34px; padding: 2px 0; min-height: 34px; }

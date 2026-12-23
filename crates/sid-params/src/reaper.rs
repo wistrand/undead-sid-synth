@@ -35,8 +35,10 @@ pub fn plugin_state_labelled(plain: &[i32; COUNT], program: Option<&Program>, la
     }
     if let Some(program) = program {
         out.extend(b"PROG");
-        out.extend((program::BYTES as u32).to_le_bytes());
-        out.extend(program::encode(program));
+        let bytes = program::encode(program);
+        let count = program::written(&bytes);
+        out.extend((count as u32).to_le_bytes());
+        out.extend(&bytes[..count]);
     }
     let label = &label.as_bytes()[..label.len().min(program::LABEL_BYTES)];
     if !label.is_empty() {

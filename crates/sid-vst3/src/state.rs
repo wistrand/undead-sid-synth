@@ -54,12 +54,12 @@ pub const ENCODED_LEN: usize = HEADER + ENTRY * COUNT;
 const SECTION_HEADER: usize = 8;
 const TAG_PROGRAM: u32 = u32::from_le_bytes(*b"PROG");
 const TAG_NAME: u32 = u32::from_le_bytes(*b"NAME");
-/// The length with a program and no label.
+/// The length with the longest program and no label.
 const WITH_PROGRAM: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
 /// The most this build writes: the parameters, a program and a label.
 const MAX_WRITTEN: usize = WITH_PROGRAM + SECTION_HEADER + program::LABEL_BYTES;
 /// Bytes read after the most entries a state may declare: room for sections.
-const SECTION_ROOM: usize = 1024;
+const SECTION_ROOM: usize = 4096;
 const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES) + SECTION_HEADER + program::LABEL_BYTES);
 
 /// What a state holds.
@@ -192,9 +192,12 @@ pub fn encode_labelled(plain: &[i32; COUNT], program: Option<&Program>, label: &
     let mut length = ENCODED_LEN;
     if let Some(program) = program {
         out[ENCODED_LEN..ENCODED_LEN + 4].copy_from_slice(&TAG_PROGRAM.to_le_bytes());
-        out[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&(program::BYTES as u32).to_le_bytes());
-        out[ENCODED_LEN + SECTION_HEADER..WITH_PROGRAM].copy_from_slice(&program::encode(program));
-        length = WITH_PROGRAM;
+        // A program of a format before 5 takes the bytes it always did.
+        let bytes = program::encode(program);
+        let count = program::written(&bytes);
+        out[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&(count as u32).to_le_bytes());
+        out[ENCODED_LEN + SECTION_HEADER..ENCODED_LEN + SECTION_HEADER + count].copy_from_slice(&bytes[..count]);
+        length = ENCODED_LEN + SECTION_HEADER + count;
     }
     let label = &label.as_bytes()[..label.len().min(program::LABEL_BYTES)];
     if label.is_empty() {
@@ -311,14 +314,14 @@ mod tests {
 
     fn a_program() -> Program {
         use sid_instrument::{PitchProgram, PulseProgram};
-        Program { wave: [(0x81, 1), (0x41, 2), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1)], wave_len: 2, wave_loop: None, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Arp { offsets: [0, 4, 7, 0, 0, 0, 0, 0], len: 3, ticks_per_step: 1 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None }
+        Program { wave: [(0x81, 1), (0x41, 2), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1), (0x40, 1)], wave_len: 2, wave_loop: None, pulse: PulseProgram::Sweep { start: 0x800, delta: -75 }, pitch: PitchProgram::Arp { offsets: [0, 4, 7, 0, 0, 0, 0, 0], len: 3, ticks_per_step: 1 }, speed: sid_instrument::PROGRAM_SPEED_ONE, gate_ticks: 0, cut: None, ..program::NO_MORE }
     }
 
     #[test]
     fn a_program_rides_in_a_section() {
         let (plain, program) = (sample(), a_program());
         let (bytes, length) = encode_all(&plain, Some(&program));
-        assert_eq!(length, WITH_PROGRAM);
+        assert_eq!(length, ENCODED_LEN + SECTION_HEADER + program::FORMAT_4_BYTES);
         assert_eq!(decode(&bytes[..length]), Ok(plain));
         assert_eq!(decode_program(&bytes[..length]), Some(program));
         // Without one, the state is the bytes the first builds wrote.
@@ -354,6 +357,24 @@ mod tests {
     }
 
     #[test]
+    fn a_program_of_format_5_is_saved_whole() {
+        let (plain, mut program) = (sample(), a_program());
+        (program.envelope[0], program.envelope_len) = ((4, 0x08F6), 1);
+        (program.cutoff[0], program.cutoff[1], program.cutoff_len, program.cutoff_loop) = (1200, 900, 2, Some(0));
+        let (bytes, length) = encode_labelled(&plain, Some(&program), "lead\nA Tune");
+        assert_eq!(length, ENCODED_LEN + SECTION_HEADER + program::FORMAT_5_BYTES + SECTION_HEADER + 11);
+        assert_eq!((decode(&bytes[..length]), decode_program(&bytes[..length]), decode_label(&bytes[..length])), (Ok(plain), Some(program), "lead\nA Tune".to_string()));
+        assert_eq!(sid_params::reaper::plugin_state_labelled(&plain, Some(&program), "lead\nA Tune"), bytes[..length]);
+        // With more chords it is the longest there is, and still read whole.
+        let steps = [sid_instrument::PitchStep::Offset(0); sid_instrument::PROGRAM_PITCH_STEPS];
+        program.pitch = sid_instrument::PitchProgram::Table { steps, len: 3, end: sid_instrument::TableEnd::Loop(0) };
+        (program.chords[0].len, program.chords_len) = (2, 1);
+        let (bytes, length) = encode_labelled(&plain, Some(&program), "lead\nA Tune");
+        assert_eq!(length, WITH_PROGRAM + SECTION_HEADER + 11);
+        assert_eq!((decode_program(&bytes[..length]), decode_label(&bytes[..length])), (Some(program), "lead\nA Tune".to_string()));
+    }
+
+    #[test]
     fn sections_this_build_cannot_use_are_skipped() {
         let (plain, program) = (sample(), a_program());
         let (with_program, length) = encode_all(&plain, Some(&program));
@@ -374,9 +395,9 @@ mod tests {
         let mut endless = with_program;
         endless[ENCODED_LEN + 4..ENCODED_LEN + 8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(decode_program(&endless[..length]), None);
-        // Formats 3 and 4 are this build's; 5 is not known yet.
+        // Formats 3 to 5 are this build's; 6 is not known yet.
         let mut newer = with_program;
-        newer[ENCODED_LEN + SECTION_HEADER] = 5;
+        newer[ENCODED_LEN + SECTION_HEADER] = 6;
         assert_eq!(decode(&newer[..length]), Ok(plain));
         assert_eq!(decode_program(&newer[..length]), None);
         // What a build before format 2 saved: a 40-byte section, format 1.

@@ -20,7 +20,7 @@ use sid_player::stream::TuneStream;
 use crate::ableton::{self, SetTrack};
 use crate::params;
 use crate::reaper::{self, AudioTrack, ProjectTrack};
-use crate::tune::{at_frame_rate, bank_rate_comment, calls_in, on_pal, to_knobs, to_program, MAX_BANK_PATCHES};
+use crate::tune::{at_frame_rate, bank_of, calls_in, on_pal, program_of, to_knobs, MAX_BANK_PATCHES};
 use crate::zip::{self, ZipError};
 
 /// The number in mapping.json's "format". Raise it when a field changes meaning; adding
@@ -369,6 +369,14 @@ pub struct Package {
     /// PAL frames in which the tune plays samples: None if not asked for, 0 if it plays
     /// none (and the package has no samples.wav).
     pub sample_frames: Option<usize>,
+    /// Notes a second on a chip, if there are more than a tune played with notes and
+    /// instruments has (`Song::too_many_notes`): the export then says little about the tune.
+    pub too_many_notes: Option<f64>,
+}
+
+/// What an export says of a tune with that many notes a second.
+pub fn too_many_notes_text(rate: f64) -> String {
+    format!("About {rate:.0} notes a second on a chip: this tune is not played with notes and instruments (it plays sampled sound, or writes patterns straight to the registers), so the notes and instruments here say little about it.")
 }
 
 impl Package {
@@ -471,25 +479,25 @@ fn with_copyright(mut midi: Vec<u8>, text: &str) -> Vec<u8> {
     midi
 }
 
-/// The bank: one patch per line in the order of the MIDI file's tracks, in the format of
-/// `sid-player`'s patch.rs (and of its export_song example).
+/// The bank, version 1 of the format (`undead-sid`'s docs/sidpatch.md): the song's
+/// instruments in the order of the MIDI file's tracks (of a song for several chips, of all
+/// its chips: mapping.json has each track's), a patch a line. The song is on PAL, so the
+/// bank is, with the tune's call rate for the plugin to play the programs at its speed.
 fn bank(song: &Song, source: &Source) -> String {
-    let name = if source.title.is_empty() { "a tune" } else { source.title.as_str() };
-    // `#` starts a comment in the format, so it cannot be part of one.
-    // A song for several chips has a track per chip and instrument: mapping.json says which.
-    let order = if song.chips > 1 { "of all its chips; mapping.json has each track's line" } else { "in the track order of song.mid" };
-    let mut text = format!("# sidpatch v0: the instruments of {} (subsong {}), {order}\n", name.replace('#', "?"), source.subsong);
-    text.push_str(&format!("# {}\n", label(source).replace('#', "?")));
-    // The plugin reads this line to play the programs at the tune's speed.
-    if song.frame_cycles as u64 != sid_player::PAL_FRAME_CYCLES {
-        text.push_str(&bank_rate_comment(song.frame_cycles));
-        text.push('\n');
-    }
-    for (index, patch) in song.patches.iter().enumerate() {
-        let notes = song.notes.iter().filter(|note| note.patch == Some(index)).count();
-        text.push_str(&format!("{}   # {notes} notes\n", patch.to_line()));
-    }
-    text
+    let text = |field: &str| Some(field.trim().to_string()).filter(|field| !field.is_empty());
+    let made = sid_player::bank::Bank {
+        model: Some(if source.model == ChipModel::Mos8580 { sid_player::bank::Model::Mos8580 } else { sid_player::bank::Model::Mos6581 }),
+        notice: Some(label(source)),
+        title: text(&source.title),
+        author: text(&source.author),
+        released: text(&source.released),
+        subsong: u16::try_from(source.subsong + 1).ok().filter(|&number| number <= 256),
+        seconds: Some((song.duration_cycles as f64 / song.clock_hz.max(1) as f64).round().clamp(0.0, 86400.0) as u32),
+        tool: Some(format!("UndeadSID {}", env!("CARGO_PKG_VERSION"))),
+        ..bank_of(song)
+    };
+    // Every slot has a patch, an id and a name, so this is never the error's text.
+    made.to_json().unwrap_or_else(|why| format!("{{\"sidpatch\": 1, \"notice\": {}, \"patches\": []}}\n", quoted(&why)))
 }
 
 /// Whether the MIDI file lets the note before `note` run on into it. One that starts a
@@ -514,12 +522,17 @@ fn legato_track(song: &Song, chip: u8, index: usize) -> bool {
 /// What the plugin of track `index` of the MIDI file is set to: its knobs and its register
 /// program. The track's instrument and chip are the MIDI writer's own account
 /// (`MidiFile::patches`, `chips`): in a song for several chips track N is not instrument N.
+/// The version 1 patch beside instrument `index`, if the song has one for each.
+fn more_of(song: &Song, index: usize) -> Option<&sid_player::bank::Patch> {
+    song.programs.get(index).filter(|_| song.programs.len() == song.patches.len())
+}
+
 fn track_sound(song: &Song, model: i32, midi: &midi::MidiFile, index: usize) -> ([i32; params::COUNT], Option<sid_instrument::Program>) {
     let patch = midi.patches.get(index).copied().flatten();
     let chip = midi.chips.get(index).copied().unwrap_or(0);
     // No instrument: the notes with none, on the default sound.
-    let (mut plain, program) = match patch.and_then(|patch| song.patches.get(patch)) {
-        Some(patch) => (to_knobs(&at_frame_rate(patch, song.frame_cycles)).plain, Some(to_program(patch, song.frame_cycles).0)),
+    let (mut plain, program) = match patch.and_then(|index| Some((index, song.patches.get(index)?))) {
+        Some((index, patch)) => (to_knobs(&at_frame_rate(patch, song.frame_cycles)).plain, Some(program_of(patch, more_of(song, index), song.frame_cycles).0)),
         None => (params::default_plain(), None),
     };
     if let Some(at) = params::index_of(params::MODEL) {
@@ -557,7 +570,10 @@ fn replay(song: &Song, source: &Source, midi: &midi::MidiFile) -> Option<Vec<f32
             let to = ((*tick as f64 * per_tick) as usize).clamp(at, wanted);
             player.render(&mut one[at..to]);
             at = to;
-            player.note(*key, status & 0xF0 == 0x90 && *velocity > 0);
+            match status & 0xF0 == 0x90 && *velocity > 0 {
+                true => player.note(*key, true),
+                false => player.note(*key, false),
+            }
         }
         player.render(&mut one[at..]);
         for (sum, sample) in mix.iter_mut().zip(&one) {
@@ -640,14 +656,17 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
             fields.push(format!("\"tuning_cents\": [{}, {}]", cents.clone().min().unwrap_or(0), cents.max().unwrap_or(0)));
         }
         if let Some(patch) = patch {
-            fields.push(format!("\"patch\": {}", quoted(&patch.to_line())));
+            // As the bank has it.
+            if let Some(more) = of.and_then(|of| more_of(song, of)) {
+                fields.push(format!("\"patch\": {}", more.to_json(&(of.unwrap_or(0) + 1).to_string(), &patch.name)));
+            }
             // Tied notes, and none that sound together: the plugin's Legato can play it.
             fields.push(format!("\"tied_notes\": {}", notes.iter().filter(|note| overlaps(note)).count()));
             fields.push(format!("\"legato\": {}", of.is_some_and(|of| legato_track(song, chip, of))));
             let lost = |items: Vec<String>| list(&items.iter().map(|item| quoted(item)).collect::<Vec<_>>());
             // As the plugin plays it: the program at the tune's own rate, the knobs once
             // a frame.
-            fields.push(format!("\"not_in_the_program\": {}", lost(to_program(patch, song.frame_cycles).1)));
+            fields.push(format!("\"not_in_the_program\": {}", lost(program_of(patch, of.and_then(|of| more_of(song, of)), song.frame_cycles).1)));
             fields.push(format!("\"not_in_the_knobs\": {}", lost(to_knobs(&at_frame_rate(patch, song.frame_cycles)).lost)));
         }
         entries.push(format!("    {{{}}}", fields.join(", ")));
@@ -728,7 +747,7 @@ fn package(song: &Song, source: &Source, reference: Option<((Vec<u8>, f32), Opti
     if let Some((bytes, _)) = replayed {
         files.push(("replay.wav", bytes));
     }
-    Package { files, tracks, patches: song.patches.len(), notes: song.notes.len(), left_out: midi.left_out, unclassified, seconds, reference_gain, reference_stopped, sample_frames }
+    Package { files, tracks, patches: song.patches.len(), notes: song.notes.len(), left_out: midi.left_out, unclassified, seconds, reference_gain, reference_stopped, sample_frames, too_many_notes: song.too_many_notes() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -747,6 +766,10 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
         say(&format!("Released: {}", source.released));
     }
     say(&format!("Subsong {} of {}, the first {seconds:.0} seconds.", source.subsong + 1, source.songs.max(1)));
+    if let Some(rate) = song.too_many_notes() {
+        say("");
+        say(&format!("WARNING: {}", too_many_notes_text(rate)));
+    }
     say("");
     say(NOTICE);
     say("");
@@ -754,10 +777,10 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
     let several = song.chips > 1;
     if several {
         say("  song.mid       the notes, one track per chip and instrument");
-        say("  song.sidpatch  the instruments of all chips, one per line");
+        say("  song.sidpatch  the instruments of all chips, one a line");
     } else {
         say("  song.mid       the notes, one track per instrument");
-        say("  song.sidpatch  the instruments, one per line, in track order");
+        say("  song.sidpatch  the instruments, one a line, in track order");
     }
     say("  mapping.json   which track plays which instrument, and what was lost");
     if project {

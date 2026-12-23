@@ -142,7 +142,7 @@ Ui::select_patch or the PROGRAM switch
 | The dropped `.sid` file (path, bytes) | `Kept` (controller)          | closing the window, not a reload       |
 | On the page: the dropped tune's file  | the tab's session storage    | a reload of the tab, until Remove tune |
 
-The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 3 (4 if its waveform steps repeat, its pulse width wraps or its vibrato grows),
+The `PROG` section is a tag, a length and the 304 bytes of `sid_params::program` format 3 (4 if its waveform steps repeat, its pulse width wraps or its vibrato grows; the 504 bytes of format 5 if it has envelope steps, a cutoff table or pitch steps in register units, and its 1864 bytes if it has more chords than one),
 after the parameter entries. Format 2 (the same 304 bytes without gate ticks and cut,
 written on 2026-12-14 until the evening) still loads: the gate follows the note and the
 patch's release runs. A section of 40 bytes in format 1, as builds before 2026-12-14 wrote
@@ -228,6 +228,63 @@ plays with all of them, each of the model chosen (2026-12-21, user); see
 
 ## Known gaps
 
+- Program format 5 (2026-12-22, not in a published build yet, so not fixed yet): the
+  304 bytes of format 4, then 200 more for up to 16 envelope steps (ticks since the
+  note-on, the envelope registers from then), up to 64 cutoff values, one a tick, with a
+  loop, and a third kind of pitch table step, register steps from the note. The layout is
+  in `sid_params::program`. It exists because `undead-sid` extracts these now
+  (`Song::programs`, version 1 patches beside `Song::patches`) and `sid-instrument`'s
+  `Program` plays them: a drum whose envelope is written again a few calls into the
+  note, a bass whose cutoff falls with every note, a vibrato that is the same number of
+  register steps at every pitch.
+  - Written only for a program that has one of the three, as format 4 is: any other
+    program is saved in the 304 bytes it always had. `program::written` gives the count.
+    A build before format 5 plays a format 5 sound without its program.
+  - More chords (2026-12-23): an instrument that arpeggiates several chords holds each
+    as a pitch table (`undead-sid`'s pitch kind `chords`, `Song::with_chords_on_notes`).
+    The first is the program's pitch table; up to 13 more of up to 24 steps
+    (`sid_instrument::PROGRAM_CHORDS`, `PROGRAM_CHORD_STEPS`) follow format 5's bytes,
+    counted in byte 307, which makes the program 1864 bytes long. The sizes keep a
+    program and its label inside the 2048 bytes of sections that a published build
+    reads of a state.
+  - Nothing chooses a chord yet (user, 2026-12-23): every note plays the first, and
+    the export and the lab keep one instrument for each chord
+    (`Song::with_chords_on_notes` is not called). A note's velocity named the chord
+    for an hour and was taken out: velocity is what a DAW user changes without
+    thinking, and there it changed the harmony. Never read velocity as the chord.
+    `Chips::note_on_chord` is the way in for whatever says it later (inferred: a
+    controller before the note).
+  - `program::BYTES` is 1864 now, the size of the editor's `ProgramBytes`, the slot and
+    the page's program message. The `PROG` section is 304, 504 or 1864 bytes long, and
+    `state.rs` reads 4096 bytes of sections.
+  - `tune::program_of(patch, more, frame_cycles)` is `to_program` plus the version 1
+    patch's parts. `Instruments::programs` holds those patches, from a tune or a version
+    1 bank, and the export passes `Song::programs`. The knobs are still made from the
+    version 0 patch alone.
+  - Not played, and listed in the export's `not_in_the_program`: an instrument that only
+    routes its voice to the filter (`Filter::Routed`: the tune moved the filter with the
+    song, which is in `Song::filter` and not in the MIDI file yet), the modulator, where
+    a pulse swing starts, tables longer than the program's, and the chords of an
+    instrument with more than 14 or with a chord table longer than 24 steps (every
+    note then plays the first; the export does not make such an instrument).
+  - Checked on both demo tunes (60 s): 3 of Kite Circuit's 9 instruments and 4 of Clean
+    Room's 9 take format 5, all round trip, and a version 0 bank gives the programs it
+    gave before. Not checked by ear yet.
+  - The lab's keyboard and instrument editor play the same program: `sid-lab`'s
+    `keys.rs` makes it with `program_of` from the version 1 patch.
+- A bank in version 1 of the format (2026-12-22; `undead-sid`'s `docs/sidpatch.md`, JSON,
+  read by `sid_player::bank::Bank::parse`) is loaded: `bank_v1` in `sid_params::tune`.
+  Its knobs come from the nearest version 0 patch (`as_version0`), its program from the
+  patch itself (`program_of`), so it plays as the tune it was exported from does. An
+  NTSC bank's register values are scaled to the PAL clock (`scale_registers`), as
+  `on_pal` does for a song. A patch that names another rate or clock than its bank is
+  played at the bank's. The export's `song.sidpatch` and the lab's Save bank write version 1 since the same day
+  (`tune::bank_of`, `Bank::to_json`; `bank` in `docs/lab-edit.js`), and nothing here
+  writes version 0 any more (user, 2026-12-22: the project is too young to stage the
+  change around version 0). A version 0 bank is still read. v2026.12.5 and older builds
+  do not read a version 1 bank: an export made by this build needs this build's plugin.
+  `mapping.json` has each track's patch as the bank has it, an object, where it had the
+  patch line.
 - A tune written for two or three chips gives the instruments of all its chips as
   patches (the extractor follows every chip and keeps one bank, `undead-sid` 2026-12-21).
   The plugin itself plays one instrument on one chip, as for any tune. The header's chip

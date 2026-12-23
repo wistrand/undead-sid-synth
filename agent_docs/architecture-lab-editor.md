@@ -1,17 +1,20 @@
 # Architecture: the lab's instrument editor
 
-Status: the editor of the patch line is built (user, 2026-12-20: it edits the patch line, not the
-panel's knobs, so that what it saves is a bank the plugin reads); editing tables, slides and swells
-is not, and stays a plan here. The rest of the lab is in
+Status: the editor of the patch is built (user, 2026-12-20: it edits the bank's patch, not the
+panel's knobs, so that what it saves is a bank the plugin reads). Since 2026-12-22 the patch is
+one of a version 1 bank, a JSON object on one line (`undead-sid`'s `docs/sidpatch.md`), where
+it was the version 0 patch line: the keyboard, the editor, the replay of an edit and Save bank
+all use it, and an edit kept from before is not used again. Editing tables, slides and swells
+is not built, and stays a plan here. The rest of the lab is in
 [architecture-lab.md](architecture-lab.md).
 
 ## What an instrument is
 
 - Knob values: the panel's parameters (envelope, waveforms, pulse, filter, modulation), as
   `sid_params::tune::to_knobs` makes them for a dropped tune.
-- A register program, format 4, 304 bytes (`sid_params::program`): waveform steps, pulse
-  mode, pitch mode (arpeggio, fall, vibrato, table, swell), gate and cut ticks and a
-  64-step table. It carries most of what makes an extracted instrument sound like the
+- A register program, format 4 or 5, 304 or 504 bytes (`sid_params::program`): waveform steps, pulse
+  mode, pitch mode (arpeggio, fall, vibrato, table, swell), gate and cut ticks, a
+  64-step table and, in format 5, envelope steps and a cutoff table. It carries most of what makes an extracted instrument sound like the
   tune, and the knobs cannot express it.
 
 The lab already has both for every instrument: `notes_instruments`
@@ -20,13 +23,20 @@ them in the front page's worklet as the plugin does.
 
 ## Built (2026-12-20)
 
-- `docs/lab-edit.js`: the line parsed into fields and made again (`parse`, `compose`; a round
-  trip gives every line of a local HVSC sample back unchanged), the fields and their drawings
+- `docs/lab-edit.js`: the patch parsed into fields and made again (`parse`, `compose`; a round
+  trip gave all 817 patches of 42 tunes, a local HVSC sample among them, back as the same text,
+  2026-12-22). What the fields do not show is kept as it is and named under its drawing: the
+  envelope written again under the gate (Drop removes it), a cutoff that moves with the note
+  (the cutoff field moves the whole curve, "Hold it" makes it fixed), a voice only routed to
+  the filter, a table, slide, swell or chords pitch, the modulator. An arpeggio is recognised
+  from its table; a fall or a vibrato made in the editor is saved as the table it is and opens
+  as a table. The fields and their drawings
   (`form`, `envelope`, `plot`), the bank (`bank`) and the edits kept in IndexedDB
   `undead-sid.edits` under the tune's MD5 and subsong.
-- `crates/sid-lab/src/keys.rs`: the instruments message carries each instrument's line as
-  the export's bank writes it (the song on PAL, `tune::on_pal`), the program step and the
-  bank's rate line; `edit_play` turns a line into the synth's values and program, in the
+- `crates/sid-lab/src/keys.rs`: the instruments message carries each instrument's patch as
+  the export's bank writes it (the song on PAL, `tune::on_pal`, `tune::bank_of`), the program
+  step and the bank's rate; `edit_play` turns a patch into the synth's values and program
+  (`tune::patch_of`, `as_version0` for the knobs, `program_of` for the program), in the
   page's own instance of the wasm.
 - In the Note card, under the instrument's heading: Edit, "Back to the tune's" and Save
   bank; the line itself after the facts. The list marks changed instruments with a dot after the

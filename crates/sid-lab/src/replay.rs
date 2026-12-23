@@ -2,7 +2,6 @@
 //! are the tune's: [sid_player::recon], in the form the page has the tune's recording in.
 
 use sid_core::RegWrite;
-use sid_player::patch::Patch;
 use sid_player::recon::{self, Share};
 use sid_player::song::Song;
 
@@ -75,30 +74,32 @@ pub fn shift(song: &Song) -> u64 {
 }
 
 /// The song with some instruments replaced: `edits` has a line each, the instrument's number,
-/// a tab and its patch line. Lines are as the export's bank writes them, on PAL
-/// ([sid_params::tune::on_pal]); for an NTSC tune the register values a table or a swell holds
-/// are for the PAL clock, so where the edit left the pitch as the tune had it, the song's own
-/// is kept. The editor changes no table or swell, and arpeggio, fall and vibrato are in
-/// semitones, the same on both.
+/// a tab and its patch, a JSON object as a version 1 bank has it. Patches are as the export's
+/// bank writes them, on PAL ([sid_params::tune::on_pal]); for an NTSC tune the register values
+/// a pitch program or a modulator holds are for the PAL clock, so where the edit left those
+/// as the tune had them, the song's own are kept.
 pub fn edited(song: &Song, edits: &str) -> Result<Song, String> {
     let mut out = song.clone();
-    let on_pal = sid_params::tune::on_pal(song.clone());
+    // What is played: one for each instrument.
+    out.programs = song.played();
+    let on_pal = sid_params::tune::on_pal(out.clone());
     for line in edits.lines().filter(|line| !line.trim().is_empty()) {
         let (number, text) = line.split_once('\t').ok_or("an edit without its instrument's number")?;
         let index: usize = number.trim().parse().map_err(|_| format!("no instrument number: {number}"))?;
         if index >= out.patches.len() {
             return Err(format!("no instrument {index}"));
         }
-        let Some(mut patch) = Patch::parse_line(text)? else { continue };
-        if patch.wave.is_empty() {
-            return Err("an edit with no waveform step".to_string());
+        let (_, mut patch) = sid_params::tune::patch_of(text)?;
+        let theirs = &out.programs[index];
+        if patch.pitch == on_pal.programs[index].pitch {
+            patch.pitch = theirs.pitch.clone();
         }
-        if patch.pitch == on_pal.patches[index].pitch {
-            patch.pitch = song.patches[index].pitch.clone();
+        if patch.modulator == on_pal.programs[index].modulator {
+            patch.modulator = theirs.modulator;
         }
         // The analyzer's name stays: the notes and the export know the instrument by it.
-        patch.name = song.patches[index].name.clone();
-        out.patches[index] = patch;
+        out.patches[index] = sid_params::tune::as_version0(&song.patches[index].name, &patch);
+        out.programs[index] = patch;
     }
     Ok(out)
 }

@@ -52,7 +52,8 @@ fn list<T>(items: impl IntoIterator<Item = T>, write: impl Fn(T) -> String) -> S
 /// `notes`: [start cycle, end cycle, voice, MIDI note or -1, cents off it, patch or -1, tied,
 /// starts a pitch movement of its own, starts all of its programs under the held gate, chip (0 the first)].
 pub fn json(song: &Song) -> String {
-    let mut out = format!("{{\"frame\":{},\"end\":{},\"patches\":[", song.frame_cycles, song.duration_cycles);
+    // "busy": notes a second on a chip where a tune played with notes has fewer, else 0.
+    let mut out = format!("{{\"frame\":{},\"end\":{},\"busy\":{:.0},\"patches\":[", song.frame_cycles, song.duration_cycles, song.too_many_notes().unwrap_or(0.0));
     let counts = song.note_counts();
     out += &list(song.patches.iter().zip(counts), |(patch, count)| {
         let pulse = match patch.pulse {

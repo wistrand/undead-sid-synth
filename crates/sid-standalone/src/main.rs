@@ -281,6 +281,9 @@ fn export(options: &Options, out: &str) -> ! {
     for (index, track) in package.tracks.iter().enumerate() {
         println!("  track {:>2}: {:<16} {:>5} notes", index + 1, track.name, track.notes);
     }
+    if let Some(rate) = package.too_many_notes {
+        println!("warning: {}", sid_params::export::too_many_notes_text(rate));
+    }
     if package.left_out > 0 {
         println!("{} notes have no pitch MIDI can name and are not in song.mid", package.left_out);
     }

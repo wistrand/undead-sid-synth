@@ -204,7 +204,7 @@ pub extern "C" fn notes_finish() -> i32 {
     }
 }
 
-/// An edited patch line, the first `length` bytes of the input, as the front page's synth
+/// An edited patch (a JSON object of a version 1 bank), the first `length` bytes of the input, as the front page's synth
 /// plays it ([keys::play]), its programs a step every `frame_cycles`: returns 1 with it as JSON
 /// in the text, or 0 with why the line is no patch. Needs no tune: the page's own instance.
 #[no_mangle]

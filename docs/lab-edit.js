@@ -1,8 +1,8 @@
-// The lab's instrument editor: an instrument's patch line, the format of a .sidpatch bank
-// (sid-player's patch.rs in undead-sid), as fields. Every change makes the line again, the
-// page's sid_lab.wasm turns it into the synth's values and program (edit_play), and the
-// keyboard plays that. The lines are saved as a bank the plugin reads, in the export's
-// track order; edits are kept in this browser by the tune's MD5.
+// The lab's instrument editor: an instrument as a patch of a .sidpatch bank, version 1 of the
+// format (undead-sid's docs/sidpatch.md), a JSON object on one line, as fields. Every change
+// makes the patch again, the page's sid_lab.wasm turns it into the synth's values and program
+// (edit_play), and the keyboard plays that. The patches are saved as a bank the plugin reads,
+// in the export's track order; edits are kept in this browser by the tune's MD5.
 // agent_docs/architecture-lab-editor.md.
 
 // Bit, the lab's icon for it (docs/lab.html), its name.
@@ -17,58 +17,125 @@ const SVG = 'http://www.w3.org/2000/svg';
 const hex = (value, digits) => value.toString(16).toUpperCase().padStart(digits, '0');
 const clamp = (value, low, high) => Math.max(low, Math.min(high, Math.round(Number(value) || 0)));
 
-// ---- the line ----
+// ---- the patch ----
 
+// The control register's bits and the filter's modes, as the format names them.
+const BITS = [['gate', 0x01], ['sync', 0x02], ['ring', 0x04], ['test', 0x08], ['triangle', 0x10], ['saw', 0x20], ['pulse', 0x40], ['noise', 0x80]];
+const MODE_NAMES = { lp: 'low', bp: 'band', hp: 'high' };
+
+// A value as JSON on one line, as the analyzer and the export write it: ", " between items
+// and ": " after a key.
+function text(value) {
+  if (Array.isArray(value)) return '[' + value.map(text).join(', ') + ']';
+  if (value && typeof value === 'object') return '{' + Object.entries(value).filter(([, v]) => v !== undefined).map(([key, v]) => JSON.stringify(key) + ': ' + text(v)).join(', ') + '}';
+  return JSON.stringify(value);
+}
+
+// A pitch table that is an arpeggio the fields can hold: whole semitones, each for as many
+// calls as the others, up to eight, over and over. Null for any other.
+function asArp(pitch) {
+  const steps = pitch.steps, end = pitch.end || {};
+  if (end.kind !== 'loop' || (end.from || 0) !== 0 || !steps.length || !steps.every((s) => Number.isInteger(s) && s % 100 === 0)) return null;
+  for (let frames = Math.min(steps.length, 255); frames >= 1; frames--) {
+    if (steps.length % frames || steps.length / frames > 8) continue;
+    if (steps.every((s, i) => s === steps[i - i % frames])) return { kind: 'arp', notes: steps.filter((_, i) => i % frames === 0).map((s) => s / 100).join(','), frames };
+  }
+  return null;
+}
+
+// The fields of a patch. What they do not show is kept as it is: the envelope written again
+// under the gate (steps), a table, a slide or a swell (a pitch of kind 'kept'), a cutoff that
+// moves with the note (filter.moving), and in raw the id, the modulator, a clock and a rate.
 export function parse(line) {
-  const words = line.split('#')[0].trim().split(/\s+/);
-  if (words[0] !== 'patch' || words.length < 7) return null;
-  const [, name, adsr, wave, pulse, pitch, filter, cut] = words;
-  const p = { name, adsr: parseInt(adsr, 16) || 0, wave: [], loop: null, pulse: { kind: '-' }, pitch: { kind: 'steady' }, filter: null, cut: null };
-  const [steps, loop] = wave.split('@');
-  if (loop !== undefined) p.loop = Number(loop);
-  for (const step of steps.split(',')) {
-    const [control, calls] = step.split('x');
-    p.wave.push({ control: parseInt(control, 16) || 0, calls: calls ? Number(calls) : 1 });
+  let o;
+  try { o = JSON.parse(line); } catch (err) { return null; }
+  if (!o || typeof o !== 'object' || !o.envelope || !Array.isArray(o.wave) || !o.wave.length) return null;
+  const word = (e) => (e.attack & 15) << 12 | (e.decay & 15) << 8 | (e.sustain & 15) << 4 | e.release & 15;
+  const p = { raw: o, name: o.name, adsr: word(o.envelope), steps: (o.envelope.steps || []).map((step) => ({ ...step })), wave: [], loop: o.wave_loop ?? null, pulse: { kind: '-' }, pitch: { kind: 'steady' }, filter: null, cut: null };
+  for (const step of o.wave) p.wave.push({ control: BITS.reduce((bits, [name, bit]) => bits | ((step.control || []).includes(name) ? bit : 0), 0), calls: step.frames ?? 1 });
+  const q = o.pulse;
+  if (q?.kind === 'fixed') p.pulse = { kind: 'const', width: q.width };
+  else if (q?.kind === 'sweep' || q?.kind === 'wrap') p.pulse = { kind: q.kind, start: q.start, delta: q.step };
+  else if (q?.kind === 'swing') p.pulse = { kind: 'pwm', low: q.low, high: q.high, delta: q.step, start: q.start };
+  const t = o.pitch;
+  if (t && t.kind !== 'steady') p.pitch = (t.kind === 'table' && asArp(t)) || { kind: 'kept', as: t };
+  const f = o.filter;
+  if (f) {
+    const modes = MODES.filter((mode) => (f.modes || []).includes(MODE_NAMES[mode]));
+    if (f.kind === 'routed') p.filter = { modes: [], cutoff: 1024, resonance: 0, routed: true };
+    else if (f.kind === 'fixed') p.filter = { modes, cutoff: f.cutoff, resonance: f.resonance };
+    else p.filter = { modes, cutoff: f.kind === 'table' ? f.steps[0] : f.start, resonance: f.resonance, moving: f };
   }
-  const [kind, ...values] = pulse.split(':');
-  if (kind === 'const') p.pulse = { kind, width: parseInt(values[0], 16) };
-  else if (kind === 'sweep' || kind === 'wrap') p.pulse = { kind, start: parseInt(values[0], 16), delta: Number(values[1]) };
-  else if (kind === 'pwm') p.pulse = { kind, low: parseInt(values[0], 16), high: parseInt(values[1], 16), delta: Number(values[2]) };
-  const [pk, ...pv] = pitch.split(':');
-  if (pk === 'arp') { const [notes, frames] = pv.join(':').split('@'); p.pitch = { kind: pk, notes, frames: Number(frames) || 1 }; }
-  else if (pk === 'drum') p.pitch = { kind: pk, total: Number(pv[0]), per: Number(pv[1]) };
-  else if (pk === 'vib') p.pitch = { kind: pk, depth: Number(pv[0]), period: Number(pv[1]) };
-  else if (pk !== 'steady') p.pitch = { kind: 'kept', text: pitch };   // a table or a swell, as it is
-  if (filter !== '-') {
-    const [modes, cutoff, resonance] = filter.split(':');
-    p.filter = { modes: modes.split('+'), cutoff: parseInt(cutoff, 16) || 0, resonance: parseInt(resonance, 16) || 0 };
-  }
-  if (cut) { const [calls, value] = cut.slice(4).split(':'); p.cut = { calls: Number(calls), value: parseInt(value, 16) || 0 }; }
+  if (o.cut) p.cut = { calls: o.cut.after, value: word(o.cut) };
   return p;
 }
 
-export function compose(p) {
-  const wave = p.wave.map(({ control, calls }) => hex(control, 2) + (calls > 1 ? 'x' + calls : '')).join(',') + (p.loop !== null ? '@' + p.loop : '');
-  const q = p.pulse;
-  const pulse = q.kind === 'const' ? 'const:' + hex(q.width, 3) : q.kind === 'sweep' || q.kind === 'wrap' ? q.kind + ':' + hex(q.start, 3) + ':' + q.delta
-    : q.kind === 'pwm' ? 'pwm:' + hex(q.low, 3) + ':' + hex(q.high, 3) + ':' + q.delta : '-';
-  const t = p.pitch;
-  const pitch = t.kind === 'arp' ? 'arp:' + t.notes + '@' + t.frames : t.kind === 'drum' ? 'drum:' + t.total + ':' + t.per
-    : t.kind === 'vib' ? 'vib:' + t.depth + ':' + t.period : t.kind === 'kept' ? t.text : 'steady';
-  const filter = p.filter && p.filter.modes.length ? p.filter.modes.join('+') + ':' + hex(p.filter.cutoff, 3) + ':' + hex(p.filter.resonance, 1) : '-';
-  const cut = p.cut ? ' cut@' + p.cut.calls + ':' + hex(p.cut.value, 4) : '';
-  return ['patch', p.name, hex(p.adsr, 4), wave, pulse, pitch, filter].join(' ') + cut;
+// What a pitch of kind 'kept' is, for the list of choices.
+const keptName = (as) => as.kind === 'swell' ? 'a vibrato that grows' : as.kind === 'chords' ? 'a table for each chord' : as.end?.kind === 'slide' ? 'a slide' : 'a table';
+
+const adsr = (value) => ({ attack: value >> 12 & 15, decay: value >> 8 & 15, sustain: value >> 4 & 15, release: value & 15 });
+
+// The pitch the fields give, as the format has it.
+function pitchOf(t) {
+  if (t.kind === 'kept') return t.as;
+  if (t.kind === 'arp') {
+    const notes = String(t.notes).split(',').map((n) => clamp(n, -96, 96) * 100), frames = clamp(t.frames, 1, 255);
+    return { kind: 'table', steps: notes.flatMap((note) => Array(frames).fill(note)), end: { kind: 'loop' } };
+  }
+  if (t.kind === 'drum') {
+    // From so many semitones above the note down to it, and there it stays.
+    const steps = [];
+    for (;;) {
+      const semitones = Math.max(0, t.total - t.per * steps.length);
+      steps.push(clamp(semitones * 100, -32000, 32000));
+      if (!(semitones > 0 && t.per > 0) || steps.length >= 1024) break;
+    }
+    return { kind: 'table', steps, end: { kind: 'hold' } };
+  }
+  if (t.kind === 'vib') {
+    const period = clamp(t.period, 1, 255);
+    return { kind: 'table', steps: Array.from({ length: period }, (_, call) => clamp(t.depth * 100 * Math.sin(call / period * 2 * Math.PI), -32000, 32000) + 0), end: { kind: 'loop' } };
+  }
+  return undefined;
 }
 
-// The bank: every instrument's line in the export's track order, edited or not.
-export function bank({ title, author, released, song, rate, lines }) {
-  const clean = (text) => String(text || '').replace(/#/g, '?').replace(/[\r\n]/g, ' ');
-  let label = 'Derived from the tune: ' + (clean(title) || 'a tune without a title');
-  if (author) label += ', by: ' + clean(author);
-  if (released) label += ', released: ' + clean(released);
-  label += '. The rights to the tune stay with its original rights holders.';
-  return '# sidpatch v0: the instruments of ' + (clean(title) || 'a tune') + ' (subsong ' + song + '), in the track order of song.mid, edited in the UndeadSID lab\n'
-    + '# ' + label + '\n' + (rate ? rate + '\n' : '') + lines.join('\n') + '\n';
+// The cutoffs of a table or a sweep, all moved so that the first is 'cutoff'.
+function filterOf(f) {
+  if (!f) return undefined;
+  if (f.routed && !f.modes.length) return { kind: 'routed' };
+  const modes = f.modes.map((mode) => MODE_NAMES[mode]), m = f.moving;
+  if (!m) return { kind: 'fixed', modes, resonance: f.resonance, cutoff: f.cutoff };
+  if (m.kind === 'table') { const by = f.cutoff - m.steps[0]; return { kind: 'table', modes, resonance: f.resonance, steps: m.steps.map((step) => clamp(step + by, 0, 2047)), end: m.end }; }
+  return { kind: m.kind, modes, resonance: f.resonance, start: f.cutoff, step: m.step };
+}
+
+export function compose(p) {
+  const raw = p.raw || {}, q = p.pulse;
+  const envelope = { kind: p.steps.length ? 'table' : 'fixed', ...adsr(p.adsr), steps: p.steps.length ? p.steps : undefined };
+  const wave = p.wave.map(({ control, calls }) => ({ control: BITS.filter(([, bit]) => control & bit).map(([name]) => name), frames: calls > 1 ? calls : undefined }));
+  const pulse = q.kind === 'const' ? { kind: 'fixed', width: q.width } : q.kind === 'sweep' || q.kind === 'wrap' ? { kind: q.kind, start: q.start, step: q.delta }
+    : q.kind === 'pwm' ? { kind: 'swing', low: q.low, high: q.high, step: q.delta, start: q.start === undefined ? undefined : clamp(q.start, q.low, q.high) } : undefined;
+  const cut = p.cut ? { kind: 'envelope', after: p.cut.calls, ...adsr(p.cut.value) } : undefined;
+  return text({ id: raw.id ?? '1', name: p.name, clock: raw.clock, rate: raw.rate, envelope, wave, wave_loop: p.loop ?? undefined, pulse, pitch: pitchOf(p.pitch), filter: filterOf(p.filter), cut, modulator: raw.modulator });
+}
+
+// Whether two patches are the same instrument, however they are written.
+export function same(a, b) {
+  const [p, q] = [parse(a), parse(b)];
+  return Boolean(p && q) && compose(p) === compose(q);
+}
+
+// The bank: every instrument's patch in the export's track order, edited or not. rate: cycles
+// between two calls of the tune's player, 0 for a video frame. song: 0 for the first.
+export function bank({ title, author, released, song, rate, model, lines }) {
+  const clean = (value) => String(value || '').replace(/[\r\n]/g, ' ').trim();
+  let notice = 'Derived from the tune: ' + (clean(title) || 'a tune without a title');
+  if (clean(author)) notice += ', by: ' + clean(author);
+  if (clean(released)) notice += ', released: ' + clean(released);
+  notice += '. The rights to the tune stay with its original rights holders.';
+  const head = { sidpatch: 1, rate: rate || undefined, model: model || undefined, notice, title: clean(title) || undefined, author: clean(author) || undefined, released: clean(released) || undefined, subsong: song + 1, tool: 'UndeadSID lab' };
+  return '{\n' + Object.entries(head).filter(([, value]) => value !== undefined).map(([key, value]) => '  ' + JSON.stringify(key) + ': ' + JSON.stringify(value) + ',\n').join('')
+    + '  "patches": [\n' + lines.map((line) => '    ' + line).join(',\n') + '\n  ]\n}\n';
 }
 
 // ---- kept in this browser ----
@@ -238,7 +305,7 @@ function pulseWidths(q) {
     else if (q.kind === 'wrap') out.push(((q.start + q.delta * call) % 4096 + 4096) % 4096);
     else if (q.kind === 'pwm') {
       if (q.high <= q.low || !q.delta) { out.push(q.low); continue; }
-      let w = q.low, up = true;
+      let w = Math.max(q.low, Math.min(q.high, q.start ?? q.low)), up = true;
       for (let i = 0; i < call; i++) { if (up) { w = Math.min(q.high, w + q.delta); if (w === q.high) up = false; } else { w = Math.max(q.low, w - q.delta); if (w === q.low) up = true; } }
       out.push(w);
     } else out.push(null);
@@ -290,10 +357,10 @@ function pitchCurve(t) {
     for (let call = 0; call <= CALLS; call++) out.push(Math.max(0, Math.min(Math.max(0, t.total), t.total - Math.max(0, t.per) * call)));
   } else if (t.kind === 'vib') {
     for (let call = 0; call <= CALLS; call++) { const phase = (call / Math.max(1, t.period)) % 1; out.push(t.depth * (phase < 0.25 ? phase * 4 : phase < 0.75 ? 2 - phase * 4 : phase * 4 - 4)); }
-  } else if (t.kind === 'kept' && /^tab:(hold|loop)/.test(t.text)) {
-    const [, mode, steps] = t.text.split(':');
-    const list = steps.split(',').map((s) => s.startsWith('=') ? null : Number(s));
-    const back = mode.startsWith('loop') ? Number(mode.split('@')[1] || 0) : -1;
+  } else if (t.kind === 'kept' && t.as.kind === 'table' && t.as.end?.kind !== 'slide') {
+    // A step in register units is drawn as the interval it is at middle C (register 4455).
+    const list = t.as.steps.map((s) => typeof s === 'number' ? s / 100 : 'offset' in s ? 12 * Math.log2(Math.max(1, 4455 + s.offset) / 4455) : null);
+    const back = t.as.end?.kind === 'loop' ? t.as.end.from || 0 : -1;
     for (let call = 0; call <= CALLS; call++) {
       let i = call;
       if (i >= list.length) i = back >= 0 ? back + (call - list.length) % Math.max(1, list.length - back) : list.length - 1;
@@ -309,7 +376,7 @@ function pitchPlot(t, changed, done) {
     const mid = (PT + PB) / 2, y = (st) => mid - st / range * (PB - PT) / 2, yst = (py) => (mid - py) / ((PB - PT) / 2) * range;
     axes(api, '+' + range, -range, 'semitones over ' + CALLS + ' calls');
     api.el('line', { x1: LEFT, x2: PW - RIGHT, y1: mid, y2: mid, class: 'grid' });
-    if (t.kind === 'kept' && !/^tab:(hold|loop)/.test(t.text)) { api.el('text', { x: PW / 2, y: PT + 14, class: 'label', 'text-anchor': 'middle' }, t.text.startsWith('tab:') ? 'a slide, as the tune has it' : 'a vibrato that grows, as the tune has it'); return; }
+    if (t.kind === 'kept' && !(t.as.kind === 'table' && t.as.end?.kind !== 'slide')) { api.el('text', { x: PW / 2, y: PT + 14, class: 'label', 'text-anchor': 'middle' }, keptName(t.as) + ', as the tune has it'); return; }
     const curve = pitchCurve(t);
     const steps = [];
     curve.forEach((v, call) => { if (v !== null) steps.push([callX(call), y(v)], [callX(call + 1), y(v)]); });
@@ -465,6 +532,13 @@ export function form(make, p, changed, original, icon, chip = null, color) {
     // The numbers follow the handles, and the handles the numbers (draw() makes both anew).
     const inputs = env.map((label) => label.querySelector('input'));
     box.append(row('Envelope', envelope(p, changed, () => [12, 8, 4, 0].forEach((shift, i) => { inputs[i].value = p.adsr >> shift & 15; }))), row('', ...env));
+    if (p.steps.length) {
+      // What the tune writes under the gate is kept as it is, or dropped.
+      const drop = make('button', { type: 'button', textContent: 'Drop', title: 'Play the envelope above for the whole note' });
+      drop.addEventListener('click', () => { p.steps = []; changed(); draw(); });
+      const told = p.steps.map((step) => 'at call ' + step.at + ' ' + hex(step.attack << 12 | step.decay << 8 | step.sustain << 4 | step.release, 4)).join(', ');
+      box.append(row('', make('span', { className: 'muted fine', textContent: 'Written again while the note is held, as the tune does: ' + told }), drop));
+    }
     // Waveform steps.
     const steps = make('div', { className: 'steps' });
     p.wave.forEach((step, i) => {
@@ -512,7 +586,7 @@ export function form(make, p, changed, original, icon, chip = null, color) {
     if (q.kind === 'pwm') pulse.push(number(q.low, 0, 4095, 'Lowest width', (v) => { q.low = clamp(v, 0, 4095); }), number(q.high, 0, 4095, 'Highest width', (v) => { q.high = clamp(v, 0, 4095); }), number(q.delta, 1, 4095, 'Change a call', (v) => { q.delta = clamp(v, 1, 4095); }));
     box.append(row('Pulse', pulsePlot(q, changed, draw)), row('', ...pulse));
     // Pitch.
-    const t = p.pitch, options = t.kind === 'kept' ? [['kept', 'as the tune has it: ' + t.text.split(':')[0]], ...PITCHES] : PITCHES;
+    const t = p.pitch, options = t.kind === 'kept' ? [['kept', 'as the tune has it: ' + keptName(t.as)], ...PITCHES] : PITCHES;
     const pitch = [choice(t.kind, options, 'Pitch', (v) => {
       p.pitch = v === 'arp' ? { kind: v, notes: '0,4,7', frames: 1 } : v === 'drum' ? { kind: v, total: 24, per: 2 } : v === 'vib' ? { kind: v, depth: 0.25, period: 8 } : v === 'kept' ? t : { kind: 'steady' };
     })];
@@ -537,6 +611,7 @@ export function form(make, p, changed, original, icon, chip = null, color) {
       on.setAttribute('aria-pressed', String(Boolean(f && f.modes.includes(mode))));
       on.addEventListener('click', () => {
         p.filter ??= { modes: [], cutoff: 1024, resonance: 0 };
+        delete p.filter.routed;
         const at = p.filter.modes.indexOf(mode);
         if (at >= 0) p.filter.modes.splice(at, 1); else p.filter.modes = MODES.filter((m) => m === mode || p.filter.modes.includes(m));
         if (!p.filter.modes.length) p.filter = null;
@@ -546,8 +621,15 @@ export function form(make, p, changed, original, icon, chip = null, color) {
     });
     const filter = [...modes];
     if (f) filter.push(number(f.cutoff, 0, 2047, 'Cutoff, 0 to 2047', (v) => { f.cutoff = clamp(v, 0, 2047); }), number(f.resonance, 0, 15, 'Resonance, 0 to 15', (v) => { f.resonance = clamp(v, 0, 15); }));
-    if (f) box.append(row('Filter', filterPlot(f, changed, draw, chip)), row('', ...filter));
+    if (f?.routed) box.append(row('Filter', ...modes), row('', make('span', { className: 'muted fine', textContent: 'Through the filter, which the tune moves with the song and not with the note. A mode gives the instrument a filter of its own.' })));
+    else if (f) box.append(row('Filter', filterPlot(f, changed, draw, chip)), row('', ...filter));
     else box.append(row('Filter', ...filter));
+    if (f?.moving) {
+      const m = f.moving, fix = make('button', { type: 'button', textContent: 'Hold it', title: 'Keep the cutoff where it starts for the whole note' });
+      fix.addEventListener('click', () => { delete f.moving; changed(); draw(); });
+      const told = m.kind === 'table' ? 'over ' + m.steps.length + ' calls to ' + clamp(m.steps[m.steps.length - 1] + f.cutoff - m.steps[0], 0, 2047) + (m.end?.kind === 'loop' ? ', over and over' : '') : 'by ' + m.step + ' a call';
+      box.append(row('', make('span', { className: 'muted fine', textContent: 'The cutoff moves with the note, as the tune does: from the value above ' + told + '.' }), fix));
+    }
     // The cut after the note-off.
     const cutOn = make('input', { type: 'checkbox', checked: Boolean(p.cut), title: 'Set the envelope registers some calls after the note-off, as some players end a note' });
     cutOn.setAttribute('aria-label', 'Cut after the note');
