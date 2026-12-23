@@ -1,6 +1,5 @@
 //! A tune's register writes, recorded by running its code.
 
-use sid_player::psid::Psid;
 use sid_player::Tune;
 
 /// Words per recorded call of the player: the cycle it began, how many writes came before
@@ -70,22 +69,29 @@ fn playsid(bytes: &[u8]) -> bool {
 
 impl Recorder {
     pub fn new(bytes: &[u8], subsong: u32, seconds: f64) -> Result<(Recorder, String), String> {
-        let header = Psid::parse_any(bytes)?;
+        // A SID file's header, or what stands for one for Sidplayer music: its text is
+        // then the header's, the file having none at a SID header's places.
+        let header = sid_params::tune::header(bytes)?;
+        let (title, author, released) = if header.mus { (header.name.clone(), header.author.clone(), header.released.clone()) } else { (field(bytes, 0x16), field(bytes, 0x36), field(bytes, 0x56)) };
         // On the machine the header names, as the analyzer runs it: cycles are that machine's.
         let tune = Tune::load_as(bytes, subsong, header.video)?;
         let clock = header.video.clock_hz();
         let about = format!(
             "{{\"title\":{},\"author\":{},\"released\":{},\"songs\":{},\"song\":{},\"host\":\"{}\",\"mos8580\":{},\"model\":\"{}\",\"chips\":{},\"playsid\":{},\"rate\":{:.2},\"clock\":{},\"ntsc\":{}}}",
-            crate::notes::quoted(&field(bytes, 0x16)),
-            crate::notes::quoted(&field(bytes, 0x36)),
-            crate::notes::quoted(&field(bytes, 0x56)),
+            crate::notes::quoted(&title),
+            crate::notes::quoted(&author),
+            crate::notes::quoted(&released),
             header.songs,
             subsong,
-            if matches!(tune, Tune::Rsid(_)) { "RSID" } else { "PSID" },
+            match tune {
+                Tune::Rsid(_) => "RSID",
+                Tune::Mus(_) => "MUS",
+                Tune::Psid(_) => "PSID",
+            },
             header.model == Some(sid_core::ChipModel::Mos8580),
-            model(bytes),
+            if header.mus { "" } else { model(bytes) },
             header.sids,
-            playsid(bytes),
+            !header.mus && playsid(bytes),
             clock as f64 / tune.frame_cycles().max(1) as f64,
             clock,
             header.video == sid_player::Video::Ntsc,

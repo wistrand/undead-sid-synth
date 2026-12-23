@@ -72,6 +72,8 @@ patches (at most 64) become patches here the same way, at once, with the file's 
 the title would be. A bank's text rounds some values, so a patch from a bank can differ
 from the same patch read from the tune by one step in a program byte.
 
+A file that is neither is tried as Sidplayer music, a `.mus` file (`editing::load_tune`, 2026-12-23): it has no signature, so it comes last, known by its layout. It gives one song, names no chip and is NTSC. `ui.rs` keeps the dropped file for EXPORT and PLAY by its name ending in `.mus`. Its header is `sid_params::tune::header`; [architecture-lab.md](architecture-lab.md) has the rest.
+
 A tune that calls its player several times a frame has programs that step that often.
 The rate comes with the patches (`tune::Instruments`): measured from a tune, read from the
 comment line of a bank. A program plays at that rate (`Program::speed`); the knobs step

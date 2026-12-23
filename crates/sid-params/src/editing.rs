@@ -94,10 +94,16 @@ fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>,
         let song = subsong.min(songs - 1);
         return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song, chip: chip_of(bytes), ntsc: sid_player::psid::Psid::parse_any(bytes).is_ok_and(|head| head.video == sid_player::Video::Ntsc) }));
     }
-    match crate::tune::bank(bytes) {
-        Some(found) => Ok(Box::new(BankReading { found })),
-        None => Err("NOT A TUNE OR A PATCH BANK".to_string()),
+    if let Some(found) = crate::tune::bank(bytes) {
+        return Ok(Box::new(BankReading { found }));
     }
+    // Sidplayer music, a `.MUS` file: known by its layout, after everything that says
+    // what it is. One song, and its header is made up (`tune::header`).
+    if sid_player::mus_host::looks_like(bytes) {
+        let head = crate::tune::header(bytes).map_err(|error| error.find("no rule for").map_or("CANNOT PLAY THIS MUS FILE".to_string(), |at| error[at..].to_uppercase()))?;
+        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, 0)?, title: head.name.clone(), songs: 1, song: 0, chip: None, ntsc: head.video == sid_player::Video::Ntsc }));
+    }
+    Err("NOT A TUNE OR A PATCH BANK".to_string())
 }
 
 #[cfg(feature = "tune")]

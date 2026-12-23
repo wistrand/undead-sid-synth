@@ -52,7 +52,7 @@ pub struct Source {
     pub title: String,
     pub author: String,
     pub released: String,
-    /// "PSID" or "RSID".
+    /// "PSID", "RSID" or "MUS" (Sidplayer music).
     pub kind: &'static str,
     pub songs: u32,
     /// The subsong exported, 0 for the first.
@@ -75,17 +75,16 @@ impl Source {
     }
 
     fn read(bytes: &[u8], subsong: u32) -> Result<Source, String> {
-        let kind = match bytes.get(..4) {
-            Some(b"PSID") => "PSID",
-            Some(b"RSID") => "RSID",
-            _ => return Err("not a .sid file".to_string()),
-        };
-        let word = |at: usize| bytes.get(at..at + 2).map_or(0, |pair| u16::from_be_bytes([pair[0], pair[1]]));
-        let songs = word(14) as u32;
+        // A SID file, or Sidplayer music, whose header is made up and has its text.
+        let head = crate::tune::header(bytes).map_err(|error| if bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") || sid_player::mus_host::looks_like(bytes) { error } else { "not a .sid or .mus file".to_string() })?;
+        let kind = if head.mus { "MUS" } else if head.rsid { "RSID" } else { "PSID" };
+        let songs = head.songs;
         if subsong >= songs.max(1) {
             return Err(format!("the file has {songs} subsongs; {subsong} is not one of them (0 is the first)"));
         }
-        let head = sid_player::psid::Psid::parse_any(bytes)?;
+        if head.mus {
+            return Ok(Source { title: head.name.clone(), author: head.author.clone(), released: head.released.clone(), kind, songs, subsong, file_bytes: bytes.len(), model: ChipModel::Mos6581, video: head.video, sids: head.sids });
+        }
         // The 8580 only where the header names it alone; the 6581 for none and for either.
         let model = head.model.unwrap_or(ChipModel::Mos6581);
         Ok(Source { title: header_text(bytes, 0x16), author: header_text(bytes, 0x36), released: header_text(bytes, 0x56), kind, songs, subsong, file_bytes: bytes.len(), model, video: head.video, sids: head.sids })

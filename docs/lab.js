@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.5j';
-import { edited } from './lab-edited.js?v=2026.12.5j';   // shared with lab-worklet.js
+const VERSION = '2026.12.5n';
+import { edited } from './lab-edited.js?v=2026.12.5n';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -308,7 +308,18 @@ async function wasm() {
 
 // The machine a file's header names: NTSC only if it says NTSC alone (version 2 and later).
 const HEADER_FLAGS = 0x77;
-const hasFlags = (bytes) => (bytes[4] << 8 | bytes[5]) >= 2 && bytes.length > HEADER_FLAGS;
+const isSid = (bytes) => bytes.length >= 0x76 && /^[PR]SID$/.test(String.fromCharCode(...bytes.subarray(0, 4)));
+// Sidplayer music, a .MUS file: no signature, so three lengths of voices that fit, each a
+// whole number of two-byte commands, and a halt at the end of one (as `undead-sid`'s `looks_like`). The page's program says whether it can be played.
+const isMus = (bytes) => {
+  if (bytes.length < 8 || isSid(bytes)) return false;
+  const lengths = [0, 1, 2].map((voice) => bytes[2 + 2 * voice] | bytes[3 + 2 * voice] << 8);
+  if (!lengths.every((length) => length >= 2 && length % 2 === 0) || 8 + lengths[0] + lengths[1] + lengths[2] > bytes.length) return false;
+  // One voice at least ends with the command that stops the piece.
+  let at = 8;
+  return lengths.some((length) => { at += length; return bytes[at - 2] === 0x01 && bytes[at - 1] === 0x4F; });
+};
+const hasFlags = (bytes) => isSid(bytes) && (bytes[4] << 8 | bytes[5]) >= 2 && bytes.length > HEADER_FLAGS;
 const fileNtsc = (bytes) => hasFlags(bytes) && (bytes[HEADER_FLAGS] >> 2 & 3) === 2;
 // The file as one for the other machine, for the recording and the analyzer alone: the
 // tune that is kept, and exported, stays as it was opened.
@@ -352,9 +363,8 @@ function setLength() {
 
 async function open(bytes, name, wanted, as = null, start = true, lengths = null) {
   const mine = ++opening;
-  const magic = String.fromCharCode(...bytes.subarray(0, 4));
-  if (bytes.length < 0x76 || bytes.length > 131072 || !/^[PR]SID$/.test(magic)) return say(name + ' is not a .sid tune.', true);
-  const first = (bytes[16] << 8 | bytes[17]) - 1;
+  if (bytes.length > 131072 || !(isSid(bytes) || isMus(bytes))) return say(name + ' is not a .sid tune or a .mus file.', true);
+  const first = isSid(bytes) ? (bytes[16] << 8 | bytes[17]) - 1 : 0;
   try { await wasm(); } catch (err) { return say('The page could not load its program: ' + err.message, true); }
   if (mine !== opening) return;
   scope ??= (await WebAssembly.instantiate(module)).exports;
@@ -1375,6 +1385,7 @@ function caveatsOf(about) {
   const caveats = [];
   if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: all of them are heard, and an export has them all. SID 1, 2 and 3 over the timeline choose the chip shown, each with its own mutes, held registers and transpositions.');
   if (about.busy) caveats.push('About ' + about.busy + ' notes a second: this tune is not played with notes and instruments (it plays sampled sound, or writes patterns straight to the registers), so the notes, the instruments and an export say little about it.');
+  if (about.host === 'MUS') caveats.push('Sidplayer music (.mus): the original heard here is played by rules measured on the Sidplayer program, not by that program. A second file for six voices is not played.');
   if (about.playsid) caveats.push('Made for PlaySID, which plays samples differently from a C64: what the lab finds about samples may be wrong.');
   return caveats;
 }
@@ -1389,7 +1400,7 @@ function show() {
   if (about) aboutShown = { bytes: tune.bytes, about };
   const shown = about ?? (aboutShown?.bytes === tune.bytes ? aboutShown.about : null);
   el.title.textContent = shown ? shown.title || tune.name : tune.name;
-  el.by.textContent = shown ? [shown.author, shown.released, shown.host + ' at ' + shown.rate.toFixed(0) + ' calls a second', (fileNtsc(tune.bytes) ? 'NTSC' : 'PAL') + (shown.ntsc !== fileNtsc(tune.bytes) ? ', run as ' + (shown.ntsc ? 'NTSC' : 'PAL') : ''), madeFor(shown.model)].filter(Boolean).join(' · ') : '';
+  el.by.textContent = shown ? [shown.author, shown.released, (shown.host === 'MUS' ? 'Sidplayer music' : shown.host) + ' at ' + shown.rate.toFixed(0) + ' calls a second', (shown.host === 'MUS' || fileNtsc(tune.bytes) ? 'NTSC' : 'PAL') + (shown.host !== 'MUS' && shown.ntsc !== fileNtsc(tune.bytes) ? ', run as ' + (shown.ntsc ? 'NTSC' : 'PAL') : ''), madeFor(shown.model)].filter(Boolean).join(' · ') : '';
   // What the lab cannot model, said once the tune has run.
   const caveats = shown ? caveatsOf(shown) : [];
   el.caveat.hidden = !caveats.length;
@@ -3418,7 +3429,7 @@ showEdits();
 
 async function openFile(file) {
   if (!file) return;
-  if (file.size > 131072) return say('That file is too large to be a .sid tune.', true);
+  if (file.size > 131072) return say('That file is too large to be a tune.', true);
   const bytes = new Uint8Array(await file.arrayBuffer());
   open(bytes, file.name);
   folder?.opened(bytes, file.name);

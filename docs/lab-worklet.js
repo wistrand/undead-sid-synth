@@ -5,7 +5,7 @@
 // each of the two: they start with the registers as they were, without a saved state, play
 // the same samples and are summed. Each chip has its own mutes, held registers and
 // transpositions; the pitch is one for all.
-import { edited } from './lab-edited.js?v=2026.12.5j';   // how held registers change a write
+import { edited } from './lab-edited.js?v=2026.12.5n';   // how held registers change a write
 let CLOCK = 985248;   // of the machine the recording is of; the page says when it is the NTSC one
 const REPORT_SAMPLES = 1024;
 const PREPARE = 384;                   // samples a preparing chip plays per block, unheard

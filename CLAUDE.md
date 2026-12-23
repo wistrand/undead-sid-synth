@@ -20,7 +20,7 @@ patches, each with a register program that the project saves with a label naming
 file's subsongs and plays the tune itself (PLAY), rendered by the editor and mixed in by the audio side. The
 plugin's panel, the standalone and the web page export a tune (1, 3 or 5 minutes) as MIDI plus its instruments.
 The stepper, PLAY, the label, the export lengths, the packed Live set, ring, sync and the pitch sweep, and tight timing are new in v2026.12.1. The back of the panel (a click on the logo turns it over and shows the chip's registers at work) is new in v2026.12.2. Program format 4, the chip chosen by a loaded tune, the rights notice in every exported file and much faster loading are new in v2026.12.3. The lab's instrument editor, its MIDI keyboard with Ableton Push pads, folder browsing and findings are new in v2026.12.4. Tunes for two or three SID chips (all chips in PLAY and the lab, an export with a track for each chip and instrument, the lab's SID 1, 2 and 3) are new in v2026.12.5; what the next release adds is in `.github/release-notes/next.md`. It needs the sibling checkout at
-`../undead-sid` to build, at `d1515c9` or later (`sid_player::bank`, `Song::programs`, `Song::filter`, `Song::too_many_notes`, `Program`'s envelope, cutoff and chord tables; temporary path dependency, see the
+`../undead-sid` to build, at `4c88b78` or later (`sid_player::bank`, `Song::programs`, `Song::filter`, `Song::too_many_notes`, `Program`'s envelope, cutoff and chord tables, `Tune::Mus` and `sid_player::mus_host` for Sidplayer music; temporary path dependency, see the
 plan).
 
 ```

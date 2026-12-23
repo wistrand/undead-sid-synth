@@ -992,7 +992,8 @@ impl Ui {
         }
         let name: String = name.chars().take(MESSAGE_CHARS).collect();
         // Only a tune has subsongs and can be exported, not a patch bank.
-        let is_tune = bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID");
+        // Sidplayer music has no signature in the file: its name says it.
+        let is_tune = bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") || name.to_ascii_lowercase().ends_with(".mus");
         let source = is_tune.then(|| Arc::new(crate::TuneFile { path: path.map(std::path::Path::to_path_buf), bytes: bytes.to_vec() }));
         let job = attempt(|| load(bytes, 0)).and_then(|started| started)?;
         self.job = Some((name.clone(), job, source));

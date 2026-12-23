@@ -3,7 +3,7 @@
 const SHOWN = 300;                    // rows drawn at a time
 
 const plural = (count) => count + (count === 1 ? ' tune' : ' tunes');
-export const spoken = (name) => name.replace(/\.sid$/i, '').replaceAll('_', ' ');
+export const spoken = (name) => name.replace(/\.(sid|mus)$/i, '').replaceAll('_', ' ');
 
 // Text as the search compares it, of a path and of what is typed alike: only letters,
 // digits and the slashes, and letters that stand alone in a row as one word, so that
@@ -29,7 +29,7 @@ function slips(a, b, most) {
 // A search finding fewer than this looks for words with slips too.
 const FUZZY_BELOW = 30;
 
-const plain = (text) => text.toLowerCase().replace(/\.sid$/, '').replace(/['’]/g, '').replace(/[^a-z0-9/]+/g, ' ')
+const plain = (text) => text.toLowerCase().replace(/\.(sid|mus)$/, '').replace(/['’]/g, '').replace(/[^a-z0-9/]+/g, ' ')
   .replace(/(?<![a-z0-9])[a-z](?: [a-z](?![a-z0-9]))+/g, (letters) => letters.replaceAll(' ', ''));
 
 // Folders by path, '' the top: { folders: names, files: indexes into tunes }. An entry is

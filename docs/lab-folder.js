@@ -6,7 +6,9 @@ const { panel, spoken } = await import('./lab-browse.js' + new URL(import.meta.u
 const DB = 'undead-sid.folder';
 const LENGTHS = /(^|\/)songlengths\.md5$/i;
 const KEEP = 2000, TUNE = 'tune', allTunes = () => IDBKeyRange.bound([TUNE], [TUNE, []]);
-const wanted = (name) => /\.sid$/i.test(name) || LENGTHS.test(name);
+// A tune: a .sid file, or Sidplayer music (.mus).
+const TUNE_FILE = /\.(sid|mus)$/i;
+const wanted = (name) => TUNE_FILE.test(name) || LENGTHS.test(name);
 
 // What is kept in this browser: the list of the folder read last ('list': its name, how it
 // was come by and a line per tune), where the browser has such a thing a way back to the
@@ -96,9 +98,29 @@ const HEAD = 0x76, latin = new TextDecoder('latin1');
 function details(bytes) {
   if (bytes.length < HEAD) return null;
   const magic = latin.decode(bytes.subarray(0, 4));
-  if (magic !== 'PSID' && magic !== 'RSID') return null;
+  if (magic !== 'PSID' && magic !== 'RSID') return musDetails(bytes);
   const field = (at) => latin.decode(bytes.subarray(at, at + 32)).replace(/\0[\s\S]*$/, '').trim();
   return [field(0x16), field(0x36), field(0x56)];
+}
+// The same for Sidplayer music, a .mus file, from the whole file: the first three lines of
+// the text after its three voices, which is what the lab shows for it. Null for
+// anything else.
+function musDetails(bytes) {
+  if (bytes.length < 8) return null;
+  const lengths = [0, 1, 2].map((voice) => bytes[2 + 2 * voice] | bytes[3 + 2 * voice] << 8), start = 8 + lengths[0] + lengths[1] + lengths[2];
+  if (lengths.some((length) => length < 2 || length % 2) || start > bytes.length) return null;
+  let at = 8;
+  if (!lengths.some((length) => { at += length; return bytes[at - 2] === 0x01 && bytes[at - 1] === 0x4F; })) return null;
+  const lines = [''];
+  for (let at = start; at < bytes.length && bytes[at]; at++) {
+    const b = bytes[at];
+    if (b === 0x0D) lines.push('');
+    else if (b >= 0x20 && b <= 0x5A) lines[lines.length - 1] += String.fromCharCode(b);
+    else if (b >= 0x61 && b <= 0x7A) lines[lines.length - 1] += String.fromCharCode(b - 0x20);
+    else if (b >= 0xC1 && b <= 0xDA) lines[lines.length - 1] += String.fromCharCode(b - 0x80);
+  }
+  const said = lines.map((line) => line.trim().slice(0, 32)).filter(Boolean);
+  return [said[0] || '', said[1] || '', said[2] || ''];
 }
 const indexKey = (tune) => tune.md5 || tune.path;
 
@@ -185,7 +207,7 @@ export async function unzip(blob) {
 // The songs' lengths, if the collection's own list of them is there: its paths start at the
 // folder its DOCUMENTS folder is in.
 async function withLengths(entries) {
-  const tunes = entries.filter((entry) => /\.sid$/i.test(entry.path)), list = entries.find((entry) => LENGTHS.test(entry.path));
+  const tunes = entries.filter((entry) => TUNE_FILE.test(entry.path)), list = entries.find((entry) => LENGTHS.test(entry.path));
   if (!list) return tunes;
   try {
     const root = list.path.slice(0, list.path.lastIndexOf('/', list.path.lastIndexOf('/') - 1)), lengths = new Map();
@@ -218,7 +240,7 @@ export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
   const zipPicker = make('input', { type: 'file', className: 'sr-only', tabIndex: -1, accept: '.zip,application/zip' });
   zipPicker.setAttribute('aria-hidden', 'true');
   const other = make('button', { type: 'button', textContent: 'Folder or .zip', hidden: true, title: 'Choose another folder or .zip, or forget what is kept' });
-  const oneFile = make('button', { type: 'button', textContent: 'Open a .sid file', title: 'Open a .sid file on its own. It is kept under "Kept".' });
+  const oneFile = make('button', { type: 'button', textContent: 'Open a .sid file', title: 'Open a .sid file, or a .mus file of Sidplayer music, on its own. It is kept under "Kept".' });
   // The panel goes away, as it does when a tune of the list is picked.
   oneFile.addEventListener('click', () => { api.show(false); pickFile(); });
 
@@ -282,7 +304,8 @@ export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
       while (next < left.length && mine === scanning) {
         const tune = left[next++];
         try {
-          const head = details(new Uint8Array(await (await tune.get()).slice(0, HEAD).arrayBuffer()));
+          // Sidplayer music has its text at its end, and is small: read whole.
+          const whole = await tune.get(), head = details(new Uint8Array(await (/\.mus$/i.test(tune.path) ? whole : whole.slice(0, HEAD)).arrayBuffer()));
           about[indexKey(tune)] = head || ['', '', ''];
           if (head) found.push([tune.path, head]);
         } catch (err) { /* not read now: tried again next time */ }
@@ -372,7 +395,7 @@ export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
       await find(found, tick);
       const tunes = await withLengths(found);
       if (mine !== busy) return;
-      if (!tunes.length) throw new Error('there is no .sid file in it');
+      if (!tunes.length) throw new Error('there is no .sid or .mus file in it');
       taking = false; showing = false; source = null;
       other.hidden = false;
       const away = await marks(tunes);
@@ -398,7 +421,7 @@ export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
     let inside = await unzip(file);
     // The collection is handed out as a .zip in a .zip: the inner one is unpacked to memory.
     const inner = inside.filter((entry) => /\.zip$/i.test(entry.path));
-    if (!inside.some((entry) => /\.sid$/i.test(entry.path)) && inner.length === 1) {
+    if (!inside.some((entry) => TUNE_FILE.test(entry.path)) && inner.length === 1) {
       api.say('Unpacking ' + inner[0].path.slice(1) + ' inside ' + file.name + '.');
       inside = await unzip(await inner[0].get());
     }

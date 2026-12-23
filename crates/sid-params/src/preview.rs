@@ -98,7 +98,7 @@ impl TunePlayer {
         if !(8_000..=192_000).contains(&rate) {
             return Err(format!("unsupported sample rate {rate}"));
         }
-        let head = sid_player::psid::Psid::parse_any(bytes)?;
+        let head = crate::tune::header(bytes)?;
         let video = head.video;
         Ok(TunePlayer {
             tune: Tune::load_as(bytes, subsong, video)?,

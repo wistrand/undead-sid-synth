@@ -606,6 +606,20 @@ pub fn songs(bytes: &[u8]) -> u32 {
     count.clamp(1, 256)
 }
 
+/// The header of any file that is a tune: a `.sid` file's own, or what stands for one for
+/// Sidplayer music, a `.MUS` file ([sid_player::Tune::header_of], `mus` set). For a
+/// `.MUS` file that cannot be played the reason is the player's ("no rule for ..."), not
+/// that it is no SID file. Never read text or flags from the bytes at a SID header's
+/// places when `mus` is set: take them from here.
+pub fn header(bytes: &[u8]) -> Result<sid_player::psid::Psid, String> {
+    sid_player::Tune::header_of(bytes).map_err(|error| {
+        if !sid_player::mus_host::looks_like(bytes) {
+            return error;
+        }
+        sid_player::mus_host::MusHost::load_as(bytes, sid_player::Video::Ntsc).err().map_or(error, |reason| format!("a Sidplayer music file that cannot be played here: {reason}"))
+    })
+}
+
 /// The title in a `.sid` file's header, in printable ASCII; empty if there is none.
 pub fn title(bytes: &[u8]) -> String {
     let field = bytes.get(0x16..0x36).unwrap_or(&[]);
