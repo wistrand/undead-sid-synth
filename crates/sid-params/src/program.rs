@@ -38,21 +38,12 @@
 //! | 304      | envelope steps in use, 0 to 16                                         |
 //! | 305      | cutoff steps in use, 0 to 64                                           |
 //! | 306      | cutoff loop: 0 the last step is held, else one more than the step to go back to |
-//! | 307      | more chords in use, 0 to 13, only with a pitch table                   |
+//! | 307      | zero; not read                                                         |
 //! | 308..372 | 16 envelope steps of four bytes: ticks since the note-on (u16), the envelope registers from then (u16, as the cut's) |
 //! | 372..500 | 64 cutoff register values (u16), one a tick                            |
 //!
-//! With more chords in use the program is [BYTES] long, and after byte 503 come
-//!
-//! | Bytes      | Field                                                                |
-//! |------------|----------------------------------------------------------------------|
-//! | 512..1864  | 13 chords of 104 bytes: table steps in use, 1 to 24; table end, loop or slide value and slide ticks as bytes 41 to 45; two zero bytes; 24 table steps as those of bytes 48 to 303 |
-//!
-//! A note says which chord it plays: 0 is the table of bytes 40 to 303, 1 the first of
-//! these.
-//!
 //! Format 5 is written only for a program that needs it, one with an envelope step, a
-//! cutoff step, a table step in register steps or more chords: a build that knows no format 5 still
+//! cutoff step or a table step in register steps: a build that knows no format 5 still
 //! reads every other program, and plays one of format 5 without its program.
 //!
 //! Format 4 is written only for a program that needs it, one with a waveform loop, a wrap or a swell:
@@ -65,12 +56,13 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use sid_instrument::{ChordTable, PitchProgram, PitchStep, Program, PulseProgram, TableEnd, PROGRAM_ARP_STEPS, PROGRAM_CHORDS, PROGRAM_CHORD_STEPS, PROGRAM_CUTOFF_STEPS, PROGRAM_ENVELOPE_STEPS, PROGRAM_PITCH_STEPS, PROGRAM_SPEED_ONE, PROGRAM_WAVE_STEPS};
+use sid_instrument::{ChordTable, PitchProgram, PitchStep, Program, PulseProgram, TableEnd, PROGRAM_ARP_STEPS, PROGRAM_CHORDS, PROGRAM_CUTOFF_STEPS, PROGRAM_ENVELOPE_STEPS, PROGRAM_PITCH_STEPS, PROGRAM_SPEED_ONE, PROGRAM_WAVE_STEPS};
 
-/// The bytes of the longest program, one of format 5 with more chords, and what [encode]
-/// returns. Any other is the first [FORMAT_5_BYTES] or [FORMAT_4_BYTES] of them: [written].
-pub const BYTES: usize = CHORDS_AT + 8 + PROGRAM_CHORDS * CHORD_BYTES;
-pub const FORMAT_5_BYTES: usize = 504;
+/// The bytes of the longest program, one of format 5, and what [encode] returns. Any
+/// other is the first [FORMAT_4_BYTES] of them: [written]. The chords of an instrument
+/// that arpeggiates several ([Program::chords]) are in no format (user, 2026-12-23):
+/// nothing names a note's chord, so a program is saved and passed on without them.
+pub const BYTES: usize = 504;
 pub const FORMAT_4_BYTES: usize = 304;
 /// The most bytes a label takes in a saved state.
 pub const LABEL_BYTES: usize = 64;
@@ -86,11 +78,8 @@ pub const FORMAT_1_BYTES: usize = 40;
 const FORMAT: u8 = 3;
 /// The format of a program with a waveform loop, a pulse that wraps or a vibrato that grows.
 const FORMAT_LOOPS: u8 = 4;
-/// The format of a program with an envelope step, a cutoff step, a table step in register steps or more chords.
+/// The format of a program with an envelope step, a cutoff step, a table step in register steps.
 const FORMAT_MORE: u8 = 5;
-/// Where the chords of a program with more than the one of its pitch table are.
-const CHORDS_AT: usize = FORMAT_5_BYTES;
-const CHORD_BYTES: usize = 8 + 4 * PROGRAM_CHORD_STEPS;
 const MORE_AT: usize = FORMAT_4_BYTES;
 const ENVELOPE_AT: usize = MORE_AT + 4;
 const CUTOFF_AT: usize = ENVELOPE_AT + 4 * PROGRAM_ENVELOPE_STEPS;
@@ -99,32 +88,14 @@ const MAX_CUT_TICKS: u8 = 254;
 const TABLE_AT: usize = 48;
 const _: () = assert!(PROGRAM_WAVE_STEPS == 8 && PROGRAM_ARP_STEPS == 8 && PROGRAM_PITCH_STEPS == 64);
 const _: () = assert!(TABLE_AT + 4 * PROGRAM_PITCH_STEPS == FORMAT_4_BYTES && BYTES % 8 == 0);
-const _: () = assert!(PROGRAM_ENVELOPE_STEPS == 16 && PROGRAM_CUTOFF_STEPS == 64 && CUTOFF_AT + 2 * PROGRAM_CUTOFF_STEPS + 4 == FORMAT_5_BYTES);
-const _: () = assert!(PROGRAM_CHORDS == 13 && PROGRAM_CHORD_STEPS == 24 && BYTES == 1864);
+const _: () = assert!(PROGRAM_ENVELOPE_STEPS == 16 && PROGRAM_CUTOFF_STEPS == 64 && CUTOFF_AT + 2 * PROGRAM_CUTOFF_STEPS + 4 == BYTES);
 
 /// How many of the bytes [encode] returned are the program: what a saved state holds.
 /// A program of a format before 5 is saved as long as it always was.
 pub fn written(bytes: &[u8; BYTES]) -> usize {
     match bytes[0] {
-        format if format >= FORMAT_MORE && bytes[MORE_AT + 3] > 0 => BYTES,
-        format if format >= FORMAT_MORE => FORMAT_5_BYTES,
+        format if format >= FORMAT_MORE => BYTES,
         _ => FORMAT_4_BYTES,
-    }
-}
-
-fn step_bytes(step: PitchStep) -> (u8, u16) {
-    match step {
-        PitchStep::Offset(offset) => (0, offset as u16),
-        PitchStep::Register(register) => (1, register),
-        PitchStep::Units(units) => (2, units as u16),
-    }
-}
-
-fn end_bytes(end: TableEnd, len: u8) -> (u8, u16, u16) {
-    match end {
-        TableEnd::Hold => (0, 0, 0),
-        TableEnd::Loop(to) => (1, to.min(len - 1) as u16, 0),
-        TableEnd::Slide { step, ticks } => (2, step as u16, ticks),
     }
 }
 
@@ -157,31 +128,13 @@ pub fn encode(program: &Program) -> [u8; BYTES] {
     let envelope = (program.envelope_len as usize).min(PROGRAM_ENVELOPE_STEPS);
     let cutoff = (program.cutoff_len as usize).min(PROGRAM_CUTOFF_STEPS);
     let units = matches!(program.pitch, PitchProgram::Table { steps, len, .. } if steps.iter().take(len.clamp(1, PROGRAM_PITCH_STEPS as u8) as usize).any(|step| matches!(step, PitchStep::Units(_))));
-    let chords = if matches!(program.pitch, PitchProgram::Table { .. }) { (program.chords_len as usize).min(PROGRAM_CHORDS) } else { 0 };
-    out[0] = if chords > 0 || envelope > 0 || cutoff > 0 || units {
+    out[0] = if envelope > 0 || cutoff > 0 || units {
         FORMAT_MORE
     } else if newer {
         FORMAT_LOOPS
     } else {
         FORMAT
     };
-    if chords > 0 {
-        out[MORE_AT + 3] = chords as u8;
-        for (index, chord) in program.chords.iter().take(chords).enumerate() {
-            let at = CHORDS_AT + 8 + CHORD_BYTES * index;
-            let len = chord.len.clamp(1, PROGRAM_CHORD_STEPS as u8);
-            let (kind, first, second) = end_bytes(chord.end, len);
-            (out[at], out[at + 1]) = (len, kind);
-            out[at + 2..at + 4].copy_from_slice(&first.to_le_bytes());
-            out[at + 4..at + 6].copy_from_slice(&second.to_le_bytes());
-            // Steps past the count are not stored: equal programs give equal bytes.
-            for (step, value) in chord.steps.iter().take(len as usize).enumerate() {
-                let (kind, value) = step_bytes(*value);
-                out[at + 8 + 4 * step] = kind;
-                out[at + 10 + 4 * step..at + 12 + 4 * step].copy_from_slice(&value.to_le_bytes());
-            }
-        }
-    }
     if out[0] == FORMAT_MORE {
         out[MORE_AT] = envelope as u8;
         out[MORE_AT + 1] = cutoff as u8;
@@ -281,7 +234,7 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
         1 => bytes.get(..FORMAT_1_BYTES)?,
         2 | 3 | FORMAT_LOOPS => bytes.get(..FORMAT_4_BYTES)?,
         FORMAT_MORE if *bytes.get(MORE_AT + 3)? > 0 => bytes.get(..BYTES)?,
-        FORMAT_MORE => bytes.get(..FORMAT_5_BYTES)?,
+        FORMAT_MORE => bytes.get(..BYTES)?,
         _ => return None,
     };
     let (wave_len, back) = if format >= FORMAT_LOOPS { (bytes[1] & 0x0F, bytes[1] >> 4) } else { (bytes[1], 0) };
@@ -352,36 +305,6 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
             *value = u16_at(CUTOFF_AT + 2 * index);
         }
         (program.envelope_len, program.cutoff_len, program.cutoff_loop) = (envelope, cutoff, back.checked_sub(1));
-    }
-    if format >= FORMAT_MORE && bytes[MORE_AT + 3] > 0 {
-        let chords = bytes[MORE_AT + 3];
-        if chords as usize > PROGRAM_CHORDS || !matches!(program.pitch, PitchProgram::Table { .. }) {
-            return None;
-        }
-        for (index, chord) in program.chords.iter_mut().take(chords as usize).enumerate() {
-            let at = CHORDS_AT + 8 + CHORD_BYTES * index;
-            let len = bytes[at];
-            if !(1..=PROGRAM_CHORD_STEPS as u8).contains(&len) {
-                return None;
-            }
-            chord.len = len;
-            chord.end = match bytes[at + 1] {
-                0 => TableEnd::Hold,
-                1 => TableEnd::Loop(u16_at(at + 2).min(len as u16 - 1) as u8),
-                2 => TableEnd::Slide { step: u16_at(at + 2) as i16, ticks: u16_at(at + 4) },
-                _ => return None,
-            };
-            for (step, to) in chord.steps.iter_mut().take(len as usize).enumerate() {
-                let value = u16_at(at + 10 + 4 * step);
-                *to = match bytes[at + 8 + 4 * step] {
-                    0 => PitchStep::Offset(value as i16),
-                    1 => PitchStep::Register(value),
-                    2 => PitchStep::Units(value as i16),
-                    _ => return None,
-                };
-            }
-        }
-        program.chords_len = chords;
     }
     Some(program)
 }
@@ -599,12 +522,12 @@ mod tests {
         let all = Program { pitch: wobble.pitch, envelope: drum.envelope, envelope_len: 16, ..wah };
         for program in [drum, wah, wobble, all] {
             let bytes = encode(&program);
-            assert_eq!((bytes[0], written(&bytes), decode(&bytes)), (5, FORMAT_5_BYTES, Some(program)));
+            assert_eq!((bytes[0], written(&bytes), decode(&bytes)), (5, BYTES, Some(program)));
             // Not read as an older format, and not from fewer bytes.
             let mut old = bytes;
             old[0] = 4;
             assert_ne!(decode(&old), Some(program));
-            assert_eq!(decode(&bytes[..FORMAT_5_BYTES - 1]), None);
+            assert_eq!(decode(&bytes[..BYTES - 1]), None);
         }
         // Steps past the count are not stored: equal programs give equal bytes.
         assert_eq!(decode(&encode(&held)), Some(Program { cutoff: std::array::from_fn(|index| if index == 0 { 2047 } else { 0 }), ..held }));
@@ -621,41 +544,6 @@ mod tests {
         // A cutoff loop to a step there is none of is the last one held.
         let past = Program { cutoff_len: 3, cutoff_loop: Some(3), ..wah };
         assert_eq!(decode(&encode(&past)).map(|program| program.cutoff_loop), Some(None));
-    }
-
-    #[test]
-    fn a_program_with_more_chords_is_format_5_and_longer() {
-        let major = table(&[PitchStep::Offset(0), PitchStep::Offset(1024), PitchStep::Offset(1792)], TableEnd::Loop(0));
-        let mut arp = Program { pitch: major, ..samples()[0] };
-        assert_eq!(encode(&arp)[0], 3);
-        let chord = |steps: &[PitchStep], end: TableEnd| {
-            let mut all = ChordTable::NONE;
-            all.steps[..steps.len()].copy_from_slice(steps);
-            ChordTable { len: steps.len() as u8, end, ..all }
-        };
-        arp.chords[0] = chord(&[PitchStep::Offset(0), PitchStep::Offset(768), PitchStep::Offset(1792)], TableEnd::Loop(1));
-        arp.chords[1] = chord(&[PitchStep::Units(i16::MIN), PitchStep::Register(0xFFFF)], TableEnd::Slide { step: -3, ticks: 9 });
-        arp.chords[12] = chord(&[PitchStep::Offset(i16::MAX); PROGRAM_CHORD_STEPS], TableEnd::Hold);
-        for count in [1u8, 2, 13] {
-            // Chords past the count are not stored.
-            let mut program = Program { chords_len: count, ..arp };
-            let bytes = encode(&program);
-            program.chords.iter_mut().skip(count as usize).for_each(|chord| *chord = ChordTable::NONE);
-            assert_eq!((bytes[0], written(&bytes), decode(&bytes)), (5, BYTES, Some(program)), "{count} chords");
-            assert_eq!(decode(&bytes[..BYTES - 1]), None);
-        }
-        // With what format 5 holds too.
-        let mut all = Program { chords_len: 2, envelope_len: 1, cutoff_len: 2, ..arp };
-        (all.envelope[0], all.cutoff[0], all.cutoff[1]) = ((3, 0x08F6), 900, 1200);
-        all.chords.iter_mut().skip(2).for_each(|chord| *chord = ChordTable::NONE);
-        assert_eq!(decode(&encode(&all)), Some(all));
-        // Chords without a pitch table are not written; counts that name what there is none of are no program.
-        assert_eq!(encode(&Program { pitch: PitchProgram::Steady, chords_len: 2, ..arp })[0], 3);
-        for (at, value) in [(MORE_AT + 3, 14u8), (CHORDS_AT + 8, 0), (CHORDS_AT + 8, 25), (CHORDS_AT + 9, 3), (CHORDS_AT + 16, 3)] {
-            let mut wrong = encode(&Program { chords_len: 1, ..arp });
-            wrong[at] = value;
-            assert_eq!(decode(&wrong), None, "byte {at} = {value}");
-        }
     }
 
     #[test]

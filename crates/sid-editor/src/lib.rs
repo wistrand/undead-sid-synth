@@ -61,7 +61,7 @@ pub enum Gesture {
 }
 
 /// A register program as the editor passes it on: bytes it does not look into.
-pub const PROGRAM_BYTES: usize = 1864;
+pub const PROGRAM_BYTES: usize = 504;
 pub type ProgramBytes = [u8; PROGRAM_BYTES];
 
 /// The register program that belongs to the sound in hand, and whether its notes play it.

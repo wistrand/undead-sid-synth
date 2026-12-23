@@ -933,32 +933,11 @@ pub fn program_of(patch: &Patch, more: Option<&sid_player::bank::Patch>, frame_c
             program.cutoff_loop = (wraps && whole.is_some()).then_some(0);
         }
     }
-    let step_of = |from: &Step| match *from {
-        Step::Cents(cents) => sid_instrument::PitchStep::Offset((cents as f64 * 2.56).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16),
-        Step::Register(register) => sid_instrument::PitchStep::Register(register),
-        Step::Offset(units) => sid_instrument::PitchStep::Units(units.clamp(i16::MIN as i32, i16::MAX as i32) as i16),
-    };
     if let Some(Pitch::Chords(chords)) = &more.pitch {
-        // The first chord is the patch's own table; the others go beside it, each a
-        // table of its own that a note names by its chord.
-        use sid_instrument::{ChordTable, PROGRAM_CHORDS, PROGRAM_CHORD_STEPS};
-        let fits = |(steps, _): &(Vec<Step>, PitchEnd)| (1..=PROGRAM_CHORD_STEPS).contains(&steps.len());
-        if !matches!(program.pitch, PitchProgram::Table { .. }) || chords.len() > PROGRAM_CHORDS + 1 || !chords.iter().skip(1).all(fits) {
-            lost.push(format!("{} chords: more or longer than the program holds, every note plays the first", chords.len()));
-        } else {
-            for (to, (steps, end)) in program.chords.iter_mut().zip(chords.iter().skip(1)) {
-                let mut table = ChordTable { len: steps.len() as u8, ..ChordTable::NONE };
-                for (to, from) in table.steps.iter_mut().zip(steps) {
-                    *to = step_of(from);
-                }
-                table.end = match *end {
-                    PitchEnd::Hold => sid_instrument::TableEnd::Hold,
-                    PitchEnd::Loop(from) => sid_instrument::TableEnd::Loop((from as usize).min(steps.len() - 1) as u8),
-                    PitchEnd::Slide { step, frames } => sid_instrument::TableEnd::Slide { step, ticks: frames },
-                };
-                *to = table;
-            }
-            program.chords_len = (chords.len() - 1) as u8;
+        // No program holds more than one chord, and nothing names a note's (user,
+        // 2026-12-23): the first is the patch's own table.
+        if chords.len() > 1 {
+            lost.push(format!("{} chords: every note plays the first", chords.len()));
         }
     }
     if let Some((steps, end)) = more.pitch.as_ref().and_then(|pitch| pitch.table(0)) {
@@ -1000,24 +979,14 @@ mod retime_tests {
     use super::*;
 
     #[test]
-    fn the_chords_of_an_instrument_reach_the_program() {
-        use sid_instrument::{PitchStep as S, TableEnd as E};
-        let bank = |chords: &str| format!(r#"{{"sidpatch": 1, "patches": [{{"id": "1", "name": "chord-1", "envelope": {{"kind": "fixed", "attack": 0, "decay": 8, "sustain": 8, "release": 8}}, "wave": [{{"control": ["gate", "pulse"]}}], "pitch": {{"kind": "chords", "chords": [{chords}]}}}}]}}"#);
-        let made = |chords: &str| {
-            let more = sid_player::bank::Bank::parse(&bank(chords)).unwrap().patches[0].played();
-            program_of(&as_version0("chord-1", &more), Some(&more), sid_player::PAL_FRAME_CYCLES as u32)
-        };
-        let major = r#"{"steps": [0, 400, 700], "end": {"kind": "loop"}}"#;
-        let (program, lost) = made(&format!(r#"{major}, {{"steps": [0, 300, 700], "end": {{"kind": "loop", "from": 1}}}}, {{"steps": [{{"offset": 5}}, {{"register": 4660}}], "end": {{"kind": "hold"}}}}"#));
-        assert!(lost.is_empty(), "{lost:?}");
+    fn of_an_instrument_with_several_chords_the_program_has_the_first() {
+        let bank = r#"{"sidpatch": 1, "patches": [{"id": "1", "name": "chord-1", "envelope": {"kind": "fixed", "attack": 0, "decay": 8, "sustain": 8, "release": 8}, "wave": [{"control": ["gate", "pulse"]}], "pitch": {"kind": "chords", "chords": [{"steps": [0, 400, 700], "end": {"kind": "loop"}}, {"steps": [0, 300, 700], "end": {"kind": "loop"}}]}}]}"#;
+        let more = sid_player::bank::Bank::parse(bank).unwrap().patches[0].played();
+        let (program, lost) = program_of(&as_version0("chord-1", &more), Some(&more), sid_player::PAL_FRAME_CYCLES as u32);
         assert!(matches!(program.pitch, PitchProgram::Table { len: 3, .. }), "{:?}", program.pitch);
-        assert_eq!(program.chords_len, 2);
-        assert_eq!((&program.chords[0].steps[..3], program.chords[0].len, program.chords[0].end), (&[S::Offset(0), S::Offset(768), S::Offset(1792)][..], 3, E::Loop(1)));
-        assert_eq!((&program.chords[1].steps[..2], program.chords[1].len, program.chords[1].end), (&[S::Units(5), S::Register(4660)][..], 2, E::Hold));
-        // More chords than the program holds: the first alone, and it says so.
-        let many = vec![major; sid_instrument::PROGRAM_CHORDS + 2].join(", ");
-        let (program, lost) = made(&many);
-        assert_eq!((program.chords_len, lost.len()), (0, 1), "{lost:?}");
+        // No program holds the others, and it says so.
+        assert_eq!((program.chords_len, lost), (0, vec!["2 chords: every note plays the first".to_string()]));
+        assert_eq!(crate::program::decode(&crate::program::encode(&program)), Some(program));
     }
 
     #[test]

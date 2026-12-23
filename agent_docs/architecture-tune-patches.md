@@ -240,23 +240,18 @@ plays with all of them, each of the model chosen (2026-12-21, user); see
   - Written only for a program that has one of the three, as format 4 is: any other
     program is saved in the 304 bytes it always had. `program::written` gives the count.
     A build before format 5 plays a format 5 sound without its program.
-  - More chords (2026-12-23): an instrument that arpeggiates several chords holds each
-    as a pitch table (`undead-sid`'s pitch kind `chords`, `Song::with_chords_on_notes`).
-    The first is the program's pitch table; up to 13 more of up to 24 steps
-    (`sid_instrument::PROGRAM_CHORDS`, `PROGRAM_CHORD_STEPS`) follow format 5's bytes,
-    counted in byte 307, which makes the program 1864 bytes long. The sizes keep a
-    program and its label inside the 2048 bytes of sections that a published build
-    reads of a state.
-  - Nothing chooses a chord yet (user, 2026-12-23): every note plays the first, and
-    the export and the lab keep one instrument for each chord
-    (`Song::with_chords_on_notes` is not called). A note's velocity named the chord
-    for an hour and was taken out: velocity is what a DAW user changes without
-    thinking, and there it changed the harmony. Never read velocity as the chord.
-    `Chips::note_on_chord` is the way in for whatever says it later (inferred: a
-    controller before the note).
-  - `program::BYTES` is 1864 now, the size of the editor's `ProgramBytes`, the slot and
-    the page's program message. The `PROG` section is 304, 504 or 1864 bytes long, and
-    `state.rs` reads 4096 bytes of sections.
+  - No chords (user, 2026-12-23): an instrument that arpeggiates several chords
+    (`undead-sid`'s pitch kind `chords`) gives a program with the first alone, and
+    `program_of` says the others are lost. The format held 13 more for an hour (1864
+    bytes) and a note's velocity named the chord; both were taken out before a build had
+    them. Velocity is what a DAW user changes without thinking, and with nothing to name
+    a chord the tables were a layout fixed for no use. Never read velocity as the chord.
+    If a carrier is chosen later, chords are a new format number, written only for a
+    program that has them. `Chips::note_on_chord` and `sid_instrument`'s
+    `Program::chords` stay as the way in; nothing fills them.
+  - `program::BYTES` is 504, the size of the editor's `ProgramBytes`, the slot and the
+    page's program message. The `PROG` section is 304 or 504 bytes long, and `state.rs`
+    reads 2048 bytes of sections. Byte 307 is zero and not read.
   - `tune::program_of(patch, more, frame_cycles)` is `to_program` plus the version 1
     patch's parts. `Instruments::programs` holds those patches, from a tune or a version
     1 bank, and the export passes `Song::programs`. The knobs are still made from the
@@ -264,9 +259,8 @@ plays with all of them, each of the model chosen (2026-12-21, user); see
   - Not played, and listed in the export's `not_in_the_program`: an instrument that only
     routes its voice to the filter (`Filter::Routed`: the tune moved the filter with the
     song, which is in `Song::filter` and not in the MIDI file yet), the modulator, where
-    a pulse swing starts, tables longer than the program's, and the chords of an
-    instrument with more than 14 or with a chord table longer than 24 steps (every
-    note then plays the first; the export does not make such an instrument).
+    a pulse swing starts, tables longer than the program's, and every chord but the first of an
+    instrument with several (the export does not make such an instrument).
   - Checked on both demo tunes (60 s): 3 of Kite Circuit's 9 instruments and 4 of Clean
     Room's 9 take format 5, all round trip, and a version 0 bank gives the programs it
     gave before. Not checked by ear yet.

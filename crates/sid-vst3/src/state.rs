@@ -59,7 +59,7 @@ const WITH_PROGRAM: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
 /// The most this build writes: the parameters, a program and a label.
 const MAX_WRITTEN: usize = WITH_PROGRAM + SECTION_HEADER + program::LABEL_BYTES;
 /// Bytes read after the most entries a state may declare: room for sections.
-const SECTION_ROOM: usize = 4096;
+const SECTION_ROOM: usize = 2048;
 const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES) + SECTION_HEADER + program::LABEL_BYTES);
 
 /// What a state holds.
@@ -362,16 +362,9 @@ mod tests {
         (program.envelope[0], program.envelope_len) = ((4, 0x08F6), 1);
         (program.cutoff[0], program.cutoff[1], program.cutoff_len, program.cutoff_loop) = (1200, 900, 2, Some(0));
         let (bytes, length) = encode_labelled(&plain, Some(&program), "lead\nA Tune");
-        assert_eq!(length, ENCODED_LEN + SECTION_HEADER + program::FORMAT_5_BYTES + SECTION_HEADER + 11);
+        assert_eq!(length, ENCODED_LEN + SECTION_HEADER + program::BYTES + SECTION_HEADER + 11);
         assert_eq!((decode(&bytes[..length]), decode_program(&bytes[..length]), decode_label(&bytes[..length])), (Ok(plain), Some(program), "lead\nA Tune".to_string()));
         assert_eq!(sid_params::reaper::plugin_state_labelled(&plain, Some(&program), "lead\nA Tune"), bytes[..length]);
-        // With more chords it is the longest there is, and still read whole.
-        let steps = [sid_instrument::PitchStep::Offset(0); sid_instrument::PROGRAM_PITCH_STEPS];
-        program.pitch = sid_instrument::PitchProgram::Table { steps, len: 3, end: sid_instrument::TableEnd::Loop(0) };
-        (program.chords[0].len, program.chords_len) = (2, 1);
-        let (bytes, length) = encode_labelled(&plain, Some(&program), "lead\nA Tune");
-        assert_eq!(length, WITH_PROGRAM + SECTION_HEADER + 11);
-        assert_eq!((decode_program(&bytes[..length]), decode_label(&bytes[..length])), (Some(program), "lead\nA Tune".to_string()));
     }
 
     #[test]
