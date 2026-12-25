@@ -66,8 +66,12 @@ pub fn editor_params() -> EditorParams {
         patches,
         #[cfg(feature = "tune")]
         load_tune: Some(load_tune),
+        #[cfg(feature = "tune")]
+        join_tune: Some(|mus, second| sid_player::mus_host::join(mus, second)),
         #[cfg(not(feature = "tune"))]
         load_tune: None,
+        #[cfg(not(feature = "tune"))]
+        join_tune: None,
         #[cfg(feature = "tune")]
         export_tune: Some(export_tune),
         #[cfg(not(feature = "tune"))]
@@ -92,7 +96,7 @@ fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>,
     if bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") {
         let songs = crate::tune::songs(bytes);
         let song = subsong.min(songs - 1);
-        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song, chip: chip_of(bytes), ntsc: sid_player::psid::Psid::parse_any(bytes).is_ok_and(|head| head.video == sid_player::Video::Ntsc) }));
+        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song, chip: chip_of(bytes), ntsc: sid_player::psid::Psid::parse_any(bytes).is_ok_and(|head| head.video == sid_player::Video::Ntsc), six: false }));
     }
     if let Some(found) = crate::tune::bank(bytes) {
         return Ok(Box::new(BankReading { found }));
@@ -101,7 +105,7 @@ fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>,
     // what it is. One song, and its header is made up (`tune::header`).
     if sid_player::mus_host::looks_like(bytes) {
         let head = crate::tune::header(bytes).map_err(|error| error.find("no rule for").map_or("CANNOT PLAY THIS MUS FILE".to_string(), |at| error[at..].to_uppercase()))?;
-        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, 0)?, title: head.name.clone(), songs: 1, song: 0, chip: None, ntsc: head.video == sid_player::Video::Ntsc }));
+        return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, 0)?, title: head.name.clone(), songs: 1, song: 0, chip: None, ntsc: head.video == sid_player::Video::Ntsc, six: head.sids > 1 }));
     }
     Err("NOT A TUNE OR A PATCH BANK".to_string())
 }
@@ -210,7 +214,7 @@ impl sid_editor::TuneJob for BankReading {
 
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
         // No title: the editor shows the file's name.
-        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found), songs: 1, song: 0, chip: None, ntsc: false })
+        Ok(sid_editor::Tune { title: String::new(), patches: patch_infos(&self.found), songs: 1, song: 0, chip: None, ntsc: false, six: false })
     }
 }
 
@@ -222,6 +226,7 @@ struct TuneReading {
     song: u32,
     chip: Option<usize>,
     ntsc: bool,
+    six: bool,
 }
 
 #[cfg(feature = "tune")]
@@ -233,7 +238,7 @@ impl sid_editor::TuneJob for TuneReading {
     fn finish(self: Box<Self>) -> Result<sid_editor::Tune, String> {
         // A tune that only plays samples has no instruments. It is a tune all the same.
         let patches = self.extraction.finish().map_or_else(|_| Vec::new(), |found| patch_infos(&found));
-        Ok(sid_editor::Tune { title: self.title, patches, songs: self.songs, song: self.song, chip: self.chip, ntsc: self.ntsc })
+        Ok(sid_editor::Tune { title: self.title, patches, songs: self.songs, song: self.song, chip: self.chip, ntsc: self.ntsc, six: self.six })
     }
 }
 

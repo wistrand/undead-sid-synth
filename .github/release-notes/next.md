@@ -5,6 +5,6 @@ Early test build.
 - The lab's instrument editor and keyboard play and keep the new parts. Edits kept in the browser from before are not used again.
 - The lab's timeline no longer stutters on tunes with thousands of instruments (tunes read from sampled sound).
 - The lab and an export warn when a tune has too many notes a second to be one played with notes and instruments.
-- The panel, the lab and the export open Sidplayer music (`.mus` files), played by rules measured on the Sidplayer program. A second file for six voices is not played.
+- The panel, the lab and the export open Sidplayer music (`.mus` files), played by rules measured on the Sidplayer program. The lab plays one to its own end. A `.str` file beside it adds its three voices on a second chip; how the two play together is assumed, not measured.
 
 The Windows build has not been run in a DAW.

@@ -264,7 +264,7 @@ fn export(options: &Options, out: &str) -> ! {
         std::process::exit(1);
     };
     let Some(path) = &options.sid else { fail("--export needs --sid FILE".to_string()) };
-    let bytes = std::fs::read(path).unwrap_or_else(|error| fail(format!("{path}: {error}")));
+    let bytes = sid_player::read_tune(path).unwrap_or_else(|error| fail(format!("{path}: {error}")));
     let package = sid_params::export::export(&bytes, options.subsong, options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples, ableton: options.ableton, replay: options.replay }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
     let archive = package.zip().unwrap_or_else(|error| fail(format!("could not pack the files: {error:?}")));
     // create_new: an existing file is left as it is, whatever it is.

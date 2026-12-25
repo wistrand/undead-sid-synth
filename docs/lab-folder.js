@@ -8,7 +8,9 @@ const LENGTHS = /(^|\/)songlengths\.md5$/i;
 const KEEP = 2000, TUNE = 'tune', allTunes = () => IDBKeyRange.bound([TUNE], [TUNE, []]);
 // A tune: a .sid file, or Sidplayer music (.mus).
 const TUNE_FILE = /\.(sid|mus)$/i;
-const wanted = (name) => TUNE_FILE.test(name) || LENGTHS.test(name);
+// The second file of Sidplayer music for six voices: listed to be found beside its .mus file, never shown.
+const SECOND = /\.str$/i;
+const wanted = (name) => TUNE_FILE.test(name) || SECOND.test(name) || LENGTHS.test(name);
 
 // What is kept in this browser: the list of the folder read last ('list': its name, how it
 // was come by and a line per tune), where the browser has such a thing a way back to the
@@ -105,6 +107,31 @@ function details(bytes) {
 // The same for Sidplayer music, a .mus file, from the whole file: the first three lines of
 // the text after its three voices, which is what the lab shows for it. Null for
 // anything else.
+// Where Sidplayer music's text starts, or -1 for bytes that are none.
+function musText(bytes) {
+  if (bytes.length < 8) return -1;
+  const lengths = [0, 1, 2].map((voice) => bytes[2 + 2 * voice] | bytes[3 + 2 * voice] << 8), start = 8 + lengths[0] + lengths[1] + lengths[2];
+  if (lengths.some((length) => length < 2 || length % 2) || start > bytes.length) return -1;
+  let at = 8;
+  return lengths.some((length) => { at += length; return bytes[at - 2] === 0x01 && bytes[at - 1] === 0x4F; }) ? start : -1;
+}
+// A .mus file and the .str file beside it as one tune of six voices, the way `undead-sid`'s
+// `mus_host::join` puts them: the first up to the zero that ends its text, then the second.
+// Null if either is not Sidplayer music.
+export function joined(mus, second) {
+  const text = musText(mus);
+  if (text < 0 || musText(second) < 0) return null;
+  const zero = mus.indexOf(0, text), first = zero < 0 ? mus : mus.subarray(0, zero + 1);
+  const out = new Uint8Array(first.length + (zero < 0 ? 1 : 0) + second.length);
+  out.set(first);
+  out.set(second, out.length - second.length);
+  return out;
+}
+// The two files read and put together; the first alone if the second cannot be read or is none.
+async function both(first, second) {
+  const mus = await first();
+  try { const made = joined(new Uint8Array(await mus.arrayBuffer()), new Uint8Array(await (await second()).arrayBuffer())); return made ? new Blob([made]) : mus; } catch (err) { return mus; }
+}
 function musDetails(bytes) {
   if (bytes.length < 8) return null;
   const lengths = [0, 1, 2].map((voice) => bytes[2 + 2 * voice] | bytes[3 + 2 * voice] << 8), start = 8 + lengths[0] + lengths[1] + lengths[2];
@@ -208,6 +235,15 @@ export async function unzip(blob) {
 // folder its DOCUMENTS folder is in.
 async function withLengths(entries) {
   const tunes = entries.filter((entry) => TUNE_FILE.test(entry.path)), list = entries.find((entry) => LENGTHS.test(entry.path));
+  // Sidplayer music with a .str file of its name beside it opens as the two together.
+  const seconds = new Map(entries.filter((entry) => SECOND.test(entry.path)).map((entry) => [entry.path.slice(0, -4).toLowerCase(), entry]));
+  if (seconds.size) for (const tune of tunes) {
+    const second = /\.mus$/i.test(tune.path) && seconds.get(tune.path.slice(0, -4).toLowerCase());
+    if (!second) continue;
+    const alone = tune.get;
+    tune.second = second.path;
+    tune.get = () => both(alone, second.get);
+  }
   if (!list) return tunes;
   try {
     const root = list.path.slice(0, list.path.lastIndexOf('/', list.path.lastIndexOf('/') - 1)), lengths = new Map();
@@ -363,8 +399,8 @@ export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
     const { name, kind, text } = stored;
     showing = kind !== 'picked' && !source;
     const tunes = text.split('\n').map((line) => {
-      const [path, lengths, hash] = line.split('\t');
-      return { path, lengths: lengths ? lengths.split(' ') : undefined, md5: hash || undefined, get() { return later(path, this.hash); } };
+      const [path, lengths, hash, second] = line.split('\t');
+      return { path, lengths: lengths ? lengths.split(' ') : undefined, md5: hash || undefined, second: second || undefined, get() { return second ? both(() => later(path, this.hash), () => later(second)) : later(path, this.hash); } };
     });
     const away = await marks(tunes);
     other.hidden = false;
@@ -402,7 +438,7 @@ export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
       api.say('');
       api.list(tunes, name, false, away);
       scan(tunes, away, name, true);
-      stored = { name, kind, text: tunes.map((tune) => tune.path + (tune.lengths || tune.md5 ? '\t' + (tune.lengths || []).join(' ') : '') + (tune.md5 ? '\t' + tune.md5 : '')).join('\n') };
+      stored = { name, kind, text: tunes.map((tune) => [tune.path, (tune.lengths || []).join(' '), tune.md5 || '', tune.second || ''].join('\t').replace(/\t+$/, '')).join('\n') };
       kept((store) => store.put(stored, 'list'));
     } catch (err) {
       if (mine !== busy) return;

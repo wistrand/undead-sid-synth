@@ -606,6 +606,19 @@ pub fn songs(bytes: &[u8]) -> u32 {
     count.clamp(1, 256)
 }
 
+/// How long Sidplayer music plays, in seconds: to the call where every voice has halted, as
+/// the piece itself says (`undead-sid`'s [sid_player::mus_host::length_cycles], which owns
+/// how it is worked out). None for a file that is none, for one that meets a command with
+/// no rule first, and for one that plays for over half an hour: a length offered as the one
+/// to record has to be one a page can hold.
+pub fn mus_seconds(bytes: &[u8]) -> Option<f64> {
+    if !sid_player::mus_host::looks_like(bytes) {
+        return None;
+    }
+    let clock = sid_player::Video::Ntsc.clock_hz() as u64;
+    sid_player::mus_host::length_cycles(bytes).ok().flatten().filter(|&cycles| cycles <= 1800 * clock).map(|cycles| cycles as f64 / clock as f64)
+}
+
 /// The header of any file that is a tune: a `.sid` file's own, or what stands for one for
 /// Sidplayer music, a `.MUS` file ([sid_player::Tune::header_of], `mus` set). For a
 /// `.MUS` file that cannot be played the reason is the player's ("no rule for ..."), not

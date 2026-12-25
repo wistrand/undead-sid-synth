@@ -89,6 +89,13 @@ pub extern "C" fn lab_text_length() -> u32 {
     global!(TEXT).len() as u32
 }
 
+/// How long the Sidplayer music in the input plays, in seconds, by its own end; 0 for
+/// anything else and for a piece with no end that is known ([sid_params::tune::mus_seconds]).
+#[no_mangle]
+pub extern "C" fn mus_seconds(length: u32) -> f64 {
+    sid_params::tune::mus_seconds(input(length)).unwrap_or(0.0)
+}
+
 // ---- the recording ----------------------------------------------------------
 
 /// Loads the .sid file in the input and runs its init routine. Returns 1 with a JSON

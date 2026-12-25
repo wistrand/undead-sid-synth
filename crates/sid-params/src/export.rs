@@ -856,6 +856,10 @@ fn readme(song: &Song, source: &Source, tracks: &[Track], left_out: usize, uncla
     say("");
     say("WHAT THIS IS NOT");
     say("  It is not the tune. It is a reconstruction to edit and build on.");
+    if source.kind == "MUS" && source.sids > 1 {
+        say("  - Sidplayer music of two files, six voices: the second file (.str) is played as a");
+        say("    second song on a second chip. That is assumed, not measured on a stereo player.");
+    }
     if source.sids > 1 {
         say(&format!("  - The tune is written for {} chips. The tracks are grouped by chip", source.sids));
         say("    (\"sid 1\", \"sid 2\"), and every plugin is set to the first chip's model.");

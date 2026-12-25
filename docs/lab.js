@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.5n';
-import { edited } from './lab-edited.js?v=2026.12.5n';   // shared with lab-worklet.js
+const VERSION = '2026.12.5r';
+import { edited } from './lab-edited.js?v=2026.12.5r';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -344,6 +344,16 @@ function songSeconds(lengths, which) {
   const found = /^(\d+):(\d+(?:\.\d+)?)/.exec(lengths?.[which] || '');
   return found ? Math.ceil(Number(found[1]) * 60 + Number(found[2])) + TAIL : 0;
 }
+// Sidplayer music says itself where it ends: its length as a collection's list would give it,
+// or null for any other file and for a piece that does not end.
+function ownLength(bytes) {
+  if (!isMus(bytes) || !scope.mus_seconds) return null;
+  const at = scope.lab_input(bytes.length);
+  if (!at) return null;
+  new Uint8Array(scope.memory.buffer, at, bytes.length).set(bytes);
+  const seconds = scope.mus_seconds(bytes.length);
+  return seconds > 0 ? [Math.floor(seconds / 60) + ':' + (seconds % 60).toFixed(3).padStart(6, '0')] : null;
+}
 function setLength() {
   const known = songSeconds(tune.lengths, song);
   let option = el.length.querySelector('option[data-song]');
@@ -352,7 +362,7 @@ function setLength() {
     if (!option) { option = make('option'); option.dataset.song = ''; el.length.prepend(option); }
     option.value = String(known);
     option.textContent = 'Song, ' + Math.floor((known - TAIL) / 60) + ':' + String((known - TAIL) % 60).padStart(2, '0');
-    option.title = 'The song\'s length in the collection\'s Songlengths.md5, and ' + TAIL + ' seconds more';
+    option.title = (isMus(tune.bytes) ? 'To where the piece itself ends' : 'The song\'s length in the collection\'s Songlengths.md5') + ', and ' + TAIL + ' seconds more';
   } else option?.remove();
   const picked = lengthPicked;
   lengthPicked = null;
@@ -373,7 +383,7 @@ async function open(bytes, name, wanted, as = null, start = true, lengths = null
   clearRecording();
   autoplay = start && (navigator.userActivation?.hasBeenActive ?? true);
   // The songs' lengths go with the tune when it is opened again (another song, machine or length).
-  tune = { bytes, name, lengths: lengths ?? (tune?.bytes === bytes ? tune.lengths : null) };
+  tune = { bytes, name, lengths: (lengths?.length ? lengths : null) ?? (tune?.bytes === bytes ? tune.lengths : null) ?? ownLength(bytes) };
   machine = as;
   song = wanted ?? Math.max(0, first);
   setLength();
@@ -1385,7 +1395,7 @@ function caveatsOf(about) {
   const caveats = [];
   if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: all of them are heard, and an export has them all. SID 1, 2 and 3 over the timeline choose the chip shown, each with its own mutes, held registers and transpositions.');
   if (about.busy) caveats.push('About ' + about.busy + ' notes a second: this tune is not played with notes and instruments (it plays sampled sound, or writes patterns straight to the registers), so the notes, the instruments and an export say little about it.');
-  if (about.host === 'MUS') caveats.push('Sidplayer music (.mus): the original heard here is played by rules measured on the Sidplayer program, not by that program. A second file for six voices is not played.');
+  if (about.host === 'MUS') caveats.push('Sidplayer music (.mus): the original heard here is played by rules measured on the Sidplayer program, not by that program.' + (about.chips > 1 ? ' Six voices: the second file (.str) is played as a second song on a second chip, which is assumed, not measured on a stereo player.' : ''));
   if (about.playsid) caveats.push('Made for PlaySID, which plays samples differently from a C64: what the lab finds about samples may be wrong.');
   return caveats;
 }
@@ -3427,10 +3437,19 @@ el.pitch.addEventListener('change', () => { pitch = Number(el.pitch.value); edit
 el.editsOff.addEventListener('click', noEdits);
 showEdits();
 
-async function openFile(file) {
+// Of files dropped or chosen together: Sidplayer music and the .str file of its name, or the
+// first file alone.
+let joinMus = null;
+function pairOf(files) {
+  const all = [...files || []], base = (file) => file.name.replace(/\.[^.]*$/, '').toLowerCase();
+  const mus = all.find((file) => /\.mus$/i.test(file.name)), second = mus && all.find((file) => /\.str$/i.test(file.name) && base(file) === base(mus));
+  return second ? [mus, second] : [all[0]];
+}
+async function openFile(file, second) {
   if (!file) return;
-  if (file.size > 131072) return say('That file is too large to be a tune.', true);
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (file.size > 131072 || second?.size > 131072) return say('That file is too large to be a tune.', true);
+  let bytes = new Uint8Array(await file.arrayBuffer());
+  if (second && joinMus) bytes = joinMus(bytes, new Uint8Array(await second.arrayBuffer())) || bytes;
   open(bytes, file.name);
   folder?.opened(bytes, file.name);
 }
@@ -3442,7 +3461,7 @@ async function openDemo(name) {
   } catch (err) { say(name + ' could not be fetched: ' + err.message, true); }
 }
 el.open.addEventListener('click', () => el.file.click());
-el.file.addEventListener('change', () => { if (!folder?.file(el.file.files[0])) openFile(el.file.files[0]); el.file.value = ''; });
+el.file.addEventListener('change', () => { const picked = pairOf(el.file.files); if (!folder?.file(picked[0])) openFile(...picked); el.file.value = ''; });
 for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => { button.blur(); openDemo(button.dataset.demo); });
 // lab.html#s=kite_circuit, as the front page links it: one of the page's own demos, opened at
 // once. The address's part after # is read as parameters, so that others can join it.
@@ -3459,7 +3478,7 @@ for (const [button, ntsc] of [[el.machine0, false], [el.machine1, true]]) {
 el.length.addEventListener('change', () => { if (tune) { lengthPicked = el.length.value; open(tune.bytes, tune.name, song, machine, playing); } });
 for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); el.lab.classList.add('drag'); });
 for (const type of ['dragleave', 'drop']) document.addEventListener(type, (event) => { event.preventDefault(); if (type === 'drop' || !event.relatedTarget) el.lab.classList.remove('drag'); });
-document.addEventListener('drop', (event) => { if (!folder?.dropped(event.dataTransfer)) openFile(event.dataTransfer.files[0]); });
+document.addEventListener('drop', (event) => { if (!folder?.dropped(event.dataTransfer)) openFile(...pairOf(event.dataTransfer.files)); });
 
 // Tunes in a folder or a .zip on this computer.
 let folder = null;
@@ -3467,6 +3486,7 @@ import('./lab-folder.js?v=' + VERSION)
   .then((made) => {
     // Its Open button takes the place of the page's own, which opens a file alone.
     md5Of = made.md5;
+    joinMus = made.joined;
     restoreEdits();
     folder = made.start({
       make, icon, after: el.open, bar: $('tuneBar'), open, pickFile: () => el.file.click(),

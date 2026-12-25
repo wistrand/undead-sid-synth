@@ -736,7 +736,8 @@ impl Ui {
                 self.tune = Some(title.clone());
                 if count > 0 {
                     self.select_patch(self.factory);
-                    self.say(format!("{count} FROM {title}{}", if tune.ntsc { ", NTSC" } else { "" }));
+                    // Six voices: said in place of the title, which the patch's label shows; the line has no room for both.
+                    self.say(if tune.six { format!("6 VOICES (ASSUMED): {count}") } else { format!("{count} FROM {title}{}", if tune.ntsc { ", NTSC" } else { "" }) });
                 } else {
                     // A tune that only plays samples: there is nothing for the list, but it
                     // can be played. An instrument of the tune before is gone from the list.
@@ -746,7 +747,7 @@ impl Ui {
                     self.say(if self.panel.params.play_tune.is_some() { "NO INSTRUMENTS, TRY PLAY" } else { "NO INSTRUMENT FOUND" }.to_string());
                 }
                 self.song = (tune.song, tune.songs.max(1));
-                self.shared.set_tune(crate::Tune { title, patches: tune.patches, songs: tune.songs, song: tune.song, chip: tune.chip, ntsc: tune.ntsc });
+                self.shared.set_tune(crate::Tune { title, patches: tune.patches, songs: tune.songs, song: tune.song, chip: tune.chip, ntsc: tune.ntsc, six: tune.six });
                 // The export is of the tune now in the list, or of none.
                 self.shared.set_source(source);
                 self.export = None;
@@ -920,6 +921,17 @@ impl Ui {
                 .map_err(|error| error.to_string())
                 .and_then(|file| if file.len() > MAX_TUNE_BYTES { Err("FILE TOO LARGE".to_string()) } else { Ok(()) })
                 .and_then(|()| std::fs::read(path).map_err(|error| error.to_string()));
+            // Sidplayer music with a `.str` file of its name beside it is one tune of six voices.
+            let bytes = bytes.map(|bytes| {
+                let second = self.panel.params.join_tune.filter(|_| name.to_ascii_lowercase().ends_with(".mus")).and_then(|join| {
+                    ["str", "STR", "Str"].iter().find_map(|extension| {
+                        let beside = path.with_extension(extension);
+                        let small = std::fs::metadata(&beside).is_ok_and(|file| file.len() <= MAX_TUNE_BYTES);
+                        small.then(|| std::fs::read(&beside).ok()).flatten().and_then(|second| join(&bytes, &second))
+                    })
+                });
+                second.unwrap_or(bytes)
+            });
             match bytes.and_then(|bytes| self.take_tune(&name, &bytes, Some(path))) {
                 Ok(()) => return true,
                 Err(error) => failure = error,

@@ -30,7 +30,7 @@ const SETTLE_FRAMES: u32 = 25;
 
 /// The tune's instruments, most used first, each with the number of notes that used it.
 pub fn extract(path: &str, subsong: u32) -> Result<sid_params::tune::Instruments, String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let bytes = sid_player::read_tune(path).map_err(|error| format!("{path}: {error}"))?;
     sid_params::tune::extract(&bytes, subsong)
 }
 

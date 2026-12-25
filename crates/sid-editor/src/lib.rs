@@ -302,6 +302,9 @@ pub struct EditorParams {
     /// read them with.
     /// The number is the subsong, 0 the first.
     pub load_tune: Option<fn(&[u8], u32) -> Result<Box<dyn TuneJob>, String>>,
+    /// A Sidplayer `.mus` file and the `.str` file beside it as one tune of six voices, or
+    /// None if either is not one. None where tunes cannot be loaded.
+    pub join_tune: Option<fn(&[u8], &[u8]) -> Option<Vec<u8>>>,
     /// Starts exporting a `.sid` file's bytes as the archive the web page's export makes.
     /// None where there is nothing to make it with.
     /// The numbers are the subsong, 0 the first, and how many seconds from its start.
@@ -329,6 +332,9 @@ pub struct Tune {
     /// The file is for an NTSC machine. Its patches are for the plugin's PAL chip all the
     /// same; the footer says so that the header's PAL is not read as the tune's.
     pub ntsc: bool,
+    /// Sidplayer music of two files, six voices: how the two play together is assumed, not
+    /// measured, and the panel says so.
+    pub six: bool,
 }
 
 /// A `.sid` file as it was dropped: what it holds, for reading another of its subsongs,
