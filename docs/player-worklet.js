@@ -46,6 +46,7 @@ class UndeadSidProcessor extends AudioWorkletProcessor {
         const count = Math.min(p.values.length, x.ui_value_count());
         new Float64Array(x.memory.buffer, x.synth_values(), count).set(p.values.subarray(0, count));
         if (p.program) { const n = x.program_message_length(); new Uint8Array(x.memory.buffer, x.synth_program(), n).set(p.program.subarray(0, n)); }
+        if (p.captures !== undefined) x.synth_captures(p.captures);
         x.synth_apply(p.keys[0], p.keys[1], p.keys[2], p.keys[3]);
       }
       // Samples go out as the chip produced them; the panel's LEVEL knob is the volume.

@@ -34,12 +34,25 @@ struct Engine {
     /// The register program in use, and the write of `Processor::program` it came with.
     program: Option<sid_instrument::Program>,
     program_seen: u32,
+    /// The instrument's sample rate, and a captured note taken out of it that the maker
+    /// has had no room for yet (crate::grains).
+    rate: u32,
+    retired: *mut sid_params::grains::Source,
     /// Where rendered samples are copied for the editor's monitor. Write-only here.
     #[cfg(feature = "gui")]
     monitor: std::sync::Arc<sid_editor::monitor::Monitor>,
     /// The on-screen keyboard keys already played, one bit per note.
     #[cfg(feature = "gui")]
     keys_seen: [u64; 2],
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if !self.retired.is_null() {
+            // SAFETY: from Box::into_raw in `play`, and given to nobody since.
+            drop(unsafe { Box::from_raw(self.retired) });
+        }
+    }
 }
 
 impl Engine {
@@ -59,6 +72,7 @@ impl Engine {
             instrument.set_tight(self.settings.tight);
             instrument.set_patch(&self.settings.patch);
             instrument.set_pitch_bend(self.settings.bend);
+            instrument.set_grains(&self.settings.grains, &self.settings.patch, self.settings.level, sid_params::player::bend_cents(&self.settings));
             self.dirty = false;
         }
     }
@@ -121,6 +135,7 @@ impl Engine {
             if let Some(instrument) = self.instrument.as_deref() {
                 self.monitor.push(mean, instrument.envelopes(), instrument.notes());
                 self.monitor.push_chips(&instrument.registers().map(|(registers, envelopes)| sid_editor::monitor::Chip { registers, envelopes }));
+                self.monitor.push_grains(&instrument.grain_view());
             }
             for (index, channel) in channels.iter().enumerate() {
                 if !channel.is_null() {
@@ -149,7 +164,7 @@ impl Engine {
             let note = unsafe { event.__field0.noteOn };
             let pitch = note.pitch.clamp(0, 127) as u8;
             if note.velocity > 0.0 {
-                sid_params::player::note_on(instrument, pitch, legato);
+                sid_params::player::note_on_velocity(instrument, pitch, legato, note.velocity);
             } else {
                 instrument.note_off(pitch);
             }
@@ -187,7 +202,9 @@ pub struct Processor {
     /// Every parameter's current plain value. Hosts call `getState` and `setState` from
     /// another thread while audio runs, so those two never touch the engine: they read
     /// and write here, and `process` keeps it current and picks up loads.
-    shared: [AtomicI32; params::COUNT],
+    shared: std::sync::Arc<[AtomicI32; params::COUNT]>,
+    /// Makes the grains' captured note off the audio thread.
+    grains: crate::grains::Maker,
     /// Counts `setState` loads. `process` reloads `shared` when it changes.
     loads: AtomicU32,
     /// Asks `process` to silence the chip before its next sample.
@@ -211,6 +228,8 @@ impl Processor {
 
     pub fn new() -> Processor {
         let defaults = params::default_plain();
+        let shared: std::sync::Arc<[AtomicI32; params::COUNT]> = std::sync::Arc::new(std::array::from_fn(|index| AtomicI32::new(defaults[index])));
+        let program = std::sync::Arc::new(sid_params::program::Slot::new());
         #[cfg(feature = "gui")]
         let monitor = sid_editor::monitor::Monitor::new();
         Processor {
@@ -222,6 +241,8 @@ impl Processor {
                 instrument: None,
                 program: None,
                 program_seen: u32::MAX,
+                rate: 0,
+                retired: std::ptr::null_mut(),
                 #[cfg(feature = "gui")]
                 monitor: monitor.clone(),
                 #[cfg(feature = "gui")]
@@ -230,10 +251,28 @@ impl Processor {
             host: RefCell::new(None),
             #[cfg(feature = "gui")]
             monitor,
-            shared: std::array::from_fn(|index| AtomicI32::new(defaults[index])),
+            grains: crate::grains::Maker::new(shared.clone(), program.clone()),
+            shared,
             loads: AtomicU32::new(0),
             reset: AtomicBool::new(false),
-            program: std::sync::Arc::new(sid_params::program::Slot::new()),
+            program,
+        }
+    }
+
+    /// Captures the grains' note here and now, from the parameters as they stand, and puts
+    /// it in place: for a block the host renders offline, where waiting is what makes two
+    /// renders alike and a capture that arrives in its own time is not. It runs a note,
+    /// allocates and frees: never for a block that is played as it is made.
+    fn capture_here(&self, engine: &mut Engine) {
+        let Some(instrument) = engine.instrument.as_deref_mut() else {
+            return;
+        };
+        self.grains.load(Some(self.shared_plain()));
+        if let Some(Some(source)) = self.grains.take() {
+            if source.rate() == engine.rate {
+                drop(instrument.set_source(Some(source)));
+                engine.dirty = true;
+            }
         }
     }
 
@@ -364,13 +403,18 @@ impl IComponentTrait for Processor {
         // A state without a program section has none: it replaces the one in use.
         self.program.set(loaded.program);
         self.program.set_label(&loaded.label);
+        // The grains' note as the project had it: captured here, off the audio thread, so
+        // that it is there from the first sample. A project from before the section, with
+        // grains on, gets the note of the sound as loaded.
+        let on = params::index_of(params::GRAINS).is_some_and(|index| loaded.plain[index] != 0);
+        self.grains.load(loaded.grains.or(on.then_some(loaded.plain)));
         // Published after the values, so process sees all of them.
         self.loads.fetch_add(1, Ordering::Release);
         kResultOk
     }
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
-        if state::write(state, &self.shared_plain(), self.program.get().as_ref(), &self.program.label()) {
+        if state::write(state, &self.shared_plain(), self.program.get().as_ref(), &self.program.label(), self.grains.captured().as_ref()) {
             kResultOk
         } else {
             kResultFalse
@@ -411,6 +455,9 @@ impl Processor {
         };
         let engine = &mut *engine;
 
+        // Rendering offline, the grains' note is captured in the block that asks for it.
+        let offline = data.processMode as i64 == ProcessModes_::kOffline as i64;
+        let mut capture = false;
         let loads = self.loads.load(Ordering::Acquire);
         if loads != engine.loads_seen {
             engine.loads_seen = loads;
@@ -421,9 +468,55 @@ impl Processor {
         // way reads as None: the program is picked up by the next block.
         if self.program.written() != engine.program_seen {
             if let Some((written, program)) = self.program.read() {
+                // Another program is another sound: its note is captured again. Not the
+                // first one seen, which is the state's, already captured by setState.
+                if engine.program_seen != u32::MAX && engine.program != program && engine.settings.grains.on {
+                    capture = true;
+                }
                 engine.program_seen = written;
                 engine.program = program;
                 engine.dirty = true;
+            }
+        }
+        // A knob changed the sound and no key is held: the note is captured again.
+        if engine.instrument.as_deref_mut().is_some_and(|instrument| instrument.capture_due()) {
+            capture = true;
+        }
+        match (capture, offline) {
+            (true, true) => self.capture_here(engine),
+            (true, false) => self.grains.ask(),
+            _ => {}
+        }
+        // A captured note the maker has ready, or its word that there is none. The one it
+        // replaces goes back to be dropped there: dropping frees memory.
+        if !engine.retired.is_null() && self.grains.retire(engine.retired) {
+            engine.retired = std::ptr::null_mut();
+        }
+        // One that has gone out under its successor.
+        if engine.retired.is_null() {
+            if let Some(left) = engine.instrument.as_deref_mut().and_then(|instrument| instrument.take_left()) {
+                engine.retired = Box::into_raw(left);
+            }
+        }
+        // Taken only where it can be put: a source dropped here would free memory.
+        if engine.retired.is_null() {
+            if let Some(instrument) = engine.instrument.as_deref_mut() {
+                if let Some(source) = self.grains.take() {
+                    // One made for another sample rate is of no use here: it goes back.
+                    let (source, other) = match source {
+                        Some(source) if source.rate() != engine.rate => (None, Some(source)),
+                        source => (source, None),
+                    };
+                    let old = match other {
+                        // Nothing changes: the one in use stays.
+                        Some(other) => Some(other),
+                        None => instrument.set_source(source),
+                    };
+                    if let Some(old) = old {
+                        engine.retired = Box::into_raw(old);
+                    }
+                    engine.dirty = true;
+                }
             }
         }
         if self.reset.swap(false, Ordering::AcqRel) {
@@ -520,8 +613,17 @@ impl Processor {
                     if let Some(points) = changes.as_ref().and_then(|c| ComRef::from_raw(c.getParameterData(index as int32))) {
                         let (mut point_at, mut value) = (0, 0.0);
                         if points.getPoint(cursors[index], &mut point_at, &mut value) == kResultOk {
+                            let was = engine.settings.grains.on;
                             if let Some((slot, plain)) = engine.settings.apply(points.getParameterId(), value) {
                                 self.shared[slot].store(plain, Ordering::Relaxed);
+                                // Grains switched on: the note of the sound as it stands.
+                                // Offline at this very point, so that the next note is grains.
+                                if engine.settings.grains.on && !was {
+                                    match offline {
+                                        true => self.capture_here(engine),
+                                        false => self.grains.ask(),
+                                    }
+                                }
                                 engine.dirty = true;
                             }
                         }
@@ -598,6 +700,10 @@ impl IAudioProcessorTrait for Processor {
         };
         // Allocates and settles the chips: allowed here, never in process.
         engine.instrument = Some(Box::new(Chips::new(engine.settings.model, rate.round() as u32)));
+        engine.rate = rate.round() as u32;
+        // The captured note was in the instrument just replaced, and is of one rate.
+        self.grains.set_rate(engine.rate);
+        self.grains.start();
         #[cfg(feature = "gui")]
         self.monitor.set_sample_rate(rate.round() as u32);
         engine.dirty = true;

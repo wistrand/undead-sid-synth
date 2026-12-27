@@ -323,11 +323,24 @@ pub struct Slot {
     words: [AtomicU64; WORDS],
     /// The sound's [label]. Never touched by the audio thread.
     label: Mutex<String>,
+    /// How often the editor asked for the grains' note to be captured again
+    /// ([Slot::ask_grains]): the slot is what the editor and the audio side share.
+    grains: AtomicU32,
 }
 
 impl Slot {
     pub fn new() -> Slot {
-        Slot { writers: Mutex::new(()), sequence: AtomicU32::new(0), present: AtomicU64::new(0), words: std::array::from_fn(|_| AtomicU64::new(0)), label: Mutex::new(String::new()) }
+        Slot { writers: Mutex::new(()), sequence: AtomicU32::new(0), present: AtomicU64::new(0), words: std::array::from_fn(|_| AtomicU64::new(0)), grains: AtomicU32::new(0), label: Mutex::new(String::new()) }
+    }
+
+    /// Asks whoever makes the grains' captured note (`crate::grains`) to make it again
+    /// from the sound as it stands.
+    pub fn ask_grains(&self) {
+        self.grains.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn grains_asked(&self) -> u32 {
+        self.grains.load(Ordering::Acquire)
     }
 
     /// Not for the audio thread.

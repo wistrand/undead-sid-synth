@@ -27,6 +27,8 @@ const FINE: f64 = 0.1;
 const DOUBLE_CLICK_MS: u64 = 400;
 /// How long the panel takes to turn over.
 const TURN_MS: u32 = 420;
+/// How long the change between the voices' page and the grains page takes.
+const PAGE_MS: u32 = 520;
 /// How long the dots on the back's lines take to move a pixel.
 const FLOW_MS: u32 = 40;
 /// The time between ticks, for a caller that does not say.
@@ -101,6 +103,9 @@ pub struct Ui {
     back: bool,
     /// Milliseconds until a turn to the side in `back` is over.
     turning: u32,
+    /// Milliseconds left of a page change, and the picture of the page that goes.
+    paging: u32,
+    page_from: Vec<u32>,
     /// The chip the back shows, what it holds, how long each register that
     /// changed stays lit, and for how long there has been sound: the dots on the lines.
     inside: usize,
@@ -156,6 +161,15 @@ pub struct Ui {
     inside_tune: bool,
     /// The pointer is on the play button.
     over_play: bool,
+    /// The pointer is on the button to the other page, or on the grains page's RECAPTURE.
+    over_page: bool,
+    over_capture: bool,
+    over_preset: Option<usize>,
+    /// The grains left out for want of a chip: the audio side's count as last read, those
+    /// counted in the second under way with its milliseconds, and the last whole second's.
+    drops_seen: Option<u64>,
+    drops_now: (u32, u32),
+    drops_shown: u32,
     /// Which of the panel's export lengths is chosen, and whether the pointer is on it.
     export_length: usize,
     over_length: bool,
@@ -230,6 +244,44 @@ fn write_export(name: &str, bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The one scale both painting and hit testing use: the largest at which the panel fits.
+/// A page change, `gone` of it done (0 to 1): `picture` holds the page that arrives and
+/// `from` the one that goes. The new page comes in as grains do: short strips of it, each
+/// starting at a moment of its own and fading in, until they cover the old one. Where the
+/// two pages are alike nothing is seen.
+fn grains_in(picture: &mut [u32], from: &[u32], width: usize, gone: f32) {
+    // A strip is 4 panel pixels high and 24 to 87 long, whatever the window's size.
+    let unit = (width as f32 / crate::WIDTH as f32).max(0.25);
+    let hash = |a: u32, b: u32| {
+        let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^ h >> 12
+    };
+    // A strip starts in the first 60 % of the time and takes 40 % to fade in.
+    const STARTS: f32 = 0.6;
+    for (row, (line, old)) in picture.chunks_exact_mut(width).zip(from.chunks_exact(width)).enumerate() {
+        let band = (row as f32 / (4.0 * unit)) as u32;
+        let long = (24 + hash(band, 7) % 64) as f32 * unit;
+        let shift = (hash(band, 13) % 97) as f32 * unit;
+        let mut strip = u32::MAX;
+        let mut share = 0u32;
+        for (column, (pixel, old)) in line.iter_mut().zip(old).enumerate() {
+            let now = ((column as f32 + shift) / long) as u32;
+            if now != strip {
+                strip = now;
+                let start = (hash(band, strip.wrapping_add(101)) % 1000) as f32 / 1000.0 * STARTS;
+                share = (((gone - start) / (1.0 - STARTS)).clamp(0.0, 1.0) * 256.0) as u32;
+            }
+            if share >= 256 || *pixel == *old {
+                continue;
+            }
+            let (new, was) = (*pixel, *old);
+            let mix = |shift: u32| (((new >> shift & 0xFF) * share + (was >> shift & 0xFF) * (256 - share)) >> 8) << shift;
+            *pixel = mix(16) | mix(8) | mix(0);
+        }
+    }
+}
+
 fn scale(width: u32, height: u32) -> Scale {
     Scale::from_factor(factor(width, height))
 }
@@ -302,10 +354,18 @@ impl Ui {
             preview: None,
             preview_block: Vec::new(),
             over_play: false,
+            over_page: false,
+            over_capture: false,
+            over_preset: None,
+            drops_seen: None,
+            drops_now: (0, 0),
+            drops_shown: 0,
             export_length: 0,
             over_length: false,
             back: false,
             turning: 0,
+            paging: 0,
+            page_from: Vec::new(),
             inside: 0,
             chip: Chip::SILENT,
             marks: [0; REGISTERS],
@@ -345,6 +405,11 @@ impl Ui {
 
     fn advance(&mut self, passed: u32) {
         self.frame = self.monitor.as_ref().map(|monitor| monitor.frame(SCOPE_HALF));
+        self.count_drops(passed);
+        self.paging = self.paging.saturating_sub(passed);
+        if self.paging == 0 && !self.page_from.is_empty() {
+            self.page_from = Vec::new();
+        }
         self.look_inside(passed);
         if self.song_wait > 0 {
             self.song_wait -= 1;
@@ -436,6 +501,39 @@ impl Ui {
     /// The pointer's position if the front is up and still.
     fn front(&self) -> Option<(i32, i32)> {
         self.logical().filter(|_| !self.back && self.turning == 0)
+    }
+
+    fn on_page_button(&self) -> bool {
+        self.front().is_some_and(|(x, y)| self.panel.page_hit(x, y))
+    }
+
+    /// Follows the audio side's count of grains left out, a second at a time.
+    fn count_drops(&mut self, passed: u32) {
+        let word = self.monitor.as_ref().map_or(0, |monitor| monitor.grains()[0]);
+        if word >> 63 == 0 {
+            (self.drops_seen, self.drops_now, self.drops_shown) = (None, (0, 0), 0);
+            return;
+        }
+        let count = word >> 48 & 0x7FFF;
+        // The count goes round at 15 bits, and starts again with a newly captured note.
+        let more = match self.drops_seen {
+            Some(seen) if count >= seen => count - seen,
+            Some(seen) if seen - count > 0x4000 => count + 0x8000 - seen,
+            _ => 0,
+        };
+        self.drops_seen = Some(count);
+        self.drops_now = (self.drops_now.0 + more as u32, self.drops_now.1 + passed);
+        if self.drops_now.1 >= 1000 {
+            (self.drops_shown, self.drops_now) = (self.drops_now.0, (0, 0));
+        }
+    }
+
+    fn on_preset(&self) -> Option<usize> {
+        self.front().and_then(|(x, y)| self.panel.preset_hit(x, y))
+    }
+
+    fn on_capture_button(&self) -> bool {
+        self.front().is_some_and(|(x, y)| self.panel.capture_hit(x, y))
     }
 
     fn on_logo(&self) -> bool {
@@ -821,6 +919,13 @@ impl Ui {
             self.panel.draw_foot(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base));
         } else {
             self.panel.draw_dynamic(&mut canvas, &value, active, self.frame.as_ref(), self.key, patch, Some(self.base), program.in_use().is_some());
+            self.panel.draw_page(&mut canvas, self.over_page);
+            if self.panel.page == crate::panel::GRAINS {
+                let words = self.monitor.as_ref().map_or([0; crate::monitor::GRAIN_WORDS], |monitor| monitor.grains());
+                self.panel.draw_grains(&mut canvas, &words, value(self.panel.params.map.grains.on) >= 0.5, self.drops_shown);
+                self.panel.draw_capture(&mut canvas, self.over_capture);
+                self.panel.draw_presets(&mut canvas, self.over_preset);
+            }
             let can_play = self.panel.params.play_tune.is_some() && self.monitor.is_some() && self.tune.is_some() && shared.source().is_some();
             if let Some(title) = &self.tune {
                 // Cut where the export's length is, if it is there.
@@ -856,6 +961,9 @@ impl Ui {
             self.panel.draw_message(&mut canvas, message);
         }
 
+        if self.paging > 0 && self.page_from.len() == self.scratch.len() {
+            grains_in(&mut self.scratch, &self.page_from, pw, 1.0 - self.paging as f32 / PAGE_MS as f32);
+        }
         if self.turning > 0 {
             let flat = self.scratch.clone();
             turn(&mut self.scratch, &flat, pw, ph, turned);
@@ -874,6 +982,9 @@ impl Ui {
         self.over_export = self.on_export_button();
         self.over_song = self.on_song_arrow();
         self.over_play = self.on_play_button();
+        self.over_page = self.on_page_button();
+        self.over_capture = self.on_capture_button();
+        self.over_preset = self.on_preset();
         self.over_length = self.on_length_button();
         self.over_logo = self.on_logo();
         self.over_chip = self.on_chooser();
@@ -1028,6 +1139,9 @@ impl Ui {
         self.over_export = false;
         self.over_song = None;
         self.over_play = false;
+        self.over_page = false;
+        self.over_capture = false;
+        self.over_preset = None;
         self.over_length = false;
         self.over_logo = false;
         self.over_chip = None;
@@ -1123,6 +1237,14 @@ impl Ui {
         mix(self.shared.label().bytes().fold(7u64, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as u64)));
         mix((self.song.0 as u64) << 32 | (self.song.1 as u64) << 2 | self.over_song.map_or(0, |step| if step < 0 { 1 } else { 2 }));
         mix(self.can_step_song() as u64 | (self.can_play() as u64) << 1 | (self.over_play as u64) << 2 | (self.preview.is_some() as u64) << 3 | (self.over_length as u64) << 4 | (self.export_length as u64) << 5);
+        mix(self.panel.page as u64 | (self.over_page as u64) << 8 | (self.over_capture as u64) << 9 | (self.paging as u64) << 16 | self.over_preset.map_or(0, |preset| preset as u64 + 1) << 32);
+        mix(self.drops_shown as u64);
+        // The grains' picture moves while they sound.
+        if self.panel.page == crate::panel::GRAINS {
+            if let Some(monitor) = &self.monitor {
+                monitor.grains().iter().for_each(|word| mix(*word));
+            }
+        }
         mix(self.back as u64 | (self.over_logo as u64) << 1 | (self.inside as u64) << 2 | self.over_chip.map_or(0, |chip| chip as u64 + 1) << 4 | (self.turning as u64) << 8);
         if self.back || self.turning > 0 {
             for byte in self.chip.registers.iter().chain(&self.chip.envelopes) {
@@ -1275,6 +1397,10 @@ impl Ui {
         if grouped {
             self.shared.push(Gesture::GroupEnd);
         }
+        // Another sound: with grains on, its note is captured.
+        if self.shared.value(self.panel.params.map.grains.on) >= 0.5 {
+            self.shared.push(Gesture::Capture);
+        }
     }
 
     fn end_drag(&mut self) {
@@ -1300,6 +1426,35 @@ impl Ui {
             self.turning = TURN_MS;
             self.look_at();
             self.hover = None;
+            self.last_press = None;
+            return;
+        }
+        if self.on_page_button() {
+            // To the other page of the front. The backdrop is the page's: drawn anew.
+            self.panel.page = if self.panel.page == crate::panel::GRAINS { crate::panel::FRONT } else { crate::panel::GRAINS };
+            // The page that goes, as it was last drawn: the other one arrives over it in grains.
+            self.page_from = self.scratch.clone();
+            self.paging = PAGE_MS;
+            self.backdrop = Vec::new();
+            self.hover = None;
+            self.revision += 1;
+            self.last_press = None;
+            return;
+        }
+        if let Some(preset) = self.on_preset() {
+            // Its settings as one action. The note stays: these are the grains', not the sound's.
+            let values = self.panel.params.grain_presets[preset].values.clone();
+            self.shared.push(Gesture::GroupBegin);
+            for (param, want) in values {
+                self.click(param, want);
+            }
+            self.shared.push(Gesture::GroupEnd);
+            self.revision += 1;
+            self.last_press = None;
+            return;
+        }
+        if self.on_capture_button() {
+            self.shared.push(Gesture::Capture);
             self.last_press = None;
             return;
         }

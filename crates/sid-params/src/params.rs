@@ -44,6 +44,20 @@ pub const ARP_SPEED: u32 = 36;
 /// long it takes to get home. Not [SWEEP_RATE]'s sweep, which is the pulse width's.
 pub const PITCH_SWEEP: u32 = 37;
 pub const PITCH_SWEEP_TIME: u32 = 38;
+/// The instrument as grains ([crate::grains]): notes play grains of one captured note of
+/// the patch in place of the chip's voices. How the sound is played, so a patch leaves all
+/// of these alone. `GRAIN_SCAN` 0 stands still at `GRAIN_PLACE`.
+pub const GRAINS: u32 = 40;
+pub const GRAIN_LENGTH: u32 = 41;
+pub const GRAIN_DENSITY: u32 = 42;
+pub const GRAIN_SCATTER: u32 = 43;
+pub const GRAIN_PLACE: u32 = 44;
+pub const GRAIN_SCAN: u32 = 45;
+pub const GRAIN_ATTACK: u32 = 46;
+pub const GRAIN_DETUNE: u32 = 47;
+/// A note's grains go through the sound once from where the key went down, and stop
+/// at its end (`grains::Source`): for sounds that are struck or plucked.
+pub const GRAIN_ONCE: u32 = 48;
 /// Voice parameters are `VOICE_BASE * (voice + 1) + offset`.
 pub const VOICE_BASE: u32 = 100;
 pub const V_WAVE: u32 = 0;
@@ -143,7 +157,7 @@ macro_rules! voice {
     };
 }
 
-const GLOBAL_COUNT: usize = 22;
+const GLOBAL_COUNT: usize = 31;
 const VOICE_COUNT: usize = 10;
 
 const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
@@ -170,6 +184,15 @@ const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     ParamDef { id: TIGHT, title: "Tight Timing", short: "Tight", units: "", min: 0, max: 1, default: 1, kind: Kind::Toggle },
     number(CHIPS, "Chips", "Chips", "", 1, 4, 1),
     number(SPREAD, "Chip Spread", "Spread", "%", 0, 100, 0),
+    toggle(GRAINS, "Grains", "Grains"),
+    number(GRAIN_LENGTH, "Grain Length", "Gr Length", "ms", 20, 800, 360),
+    number(GRAIN_DENSITY, "Grain Density", "Gr Dens", "/s", 1, 48, 24),
+    number(GRAIN_SCATTER, "Grain Scatter", "Gr Scat", "ms", 0, 1000, 120),
+    number(GRAIN_PLACE, "Grain Place", "Gr Place", "%", 0, 100, 15),
+    number(GRAIN_SCAN, "Grain Scan", "Gr Scan", "%", 0, 100, 0),
+    number(GRAIN_ATTACK, "Grain Attack", "Gr Attack", "%", 1, 99, 30),
+    number(GRAIN_DETUNE, "Grain Detune", "Gr Detune", "ct", 0, 100, 12),
+    toggle(GRAIN_ONCE, "Grain Once", "Gr Once"),
 ];
 const VOICE_1: [ParamDef; VOICE_COUNT] = voice!("1", 0);
 const VOICE_2: [ParamDef; VOICE_COUNT] = voice!("2", 1);
@@ -260,6 +283,8 @@ pub struct Settings {
     pub chips: usize,
     /// Their spread over left and right, 0 to 1.
     pub spread: f32,
+    /// The instrument as grains.
+    pub grains: crate::grains::GrainParams,
 }
 
 impl Settings {
@@ -269,7 +294,7 @@ impl Settings {
     }
 
     pub fn from_plain(plain: &[i32; COUNT]) -> Settings {
-        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0, legato: false, tight: true, chips: 1, spread: 0.0 };
+        let mut settings = Settings { plain: [0; COUNT], model: ChipModel::Mos6581, level: 1.0, patch: Patch::default(), bend: 0, legato: false, tight: true, chips: 1, spread: 0.0, grains: crate::grains::GrainParams::new() };
         for (index, value) in plain.iter().enumerate() {
             settings.set_plain(index, *value);
         }
@@ -310,6 +335,15 @@ impl Settings {
             CHIPS => self.chips = plain as usize,
             SPREAD => self.spread = plain as f32 / 100.0,
             PITCH_BEND => self.bend = plain,
+            GRAINS => self.grains.on = plain != 0,
+            GRAIN_LENGTH => self.grains.length_ms = plain as u32,
+            GRAIN_DENSITY => self.grains.density = plain as u32,
+            GRAIN_SCATTER => self.grains.scatter_ms = plain as u32,
+            GRAIN_PLACE => self.grains.place = plain as u32,
+            GRAIN_SCAN => self.grains.scan = plain as u32,
+            GRAIN_ATTACK => self.grains.attack = plain as u32,
+            GRAIN_DETUNE => self.grains.detune = plain as u32,
+            GRAIN_ONCE => self.grains.once = plain != 0,
             VIBRATO_RATE => self.patch.modulation.vibrato_rate = plain as u8,
             VIBRATO_DEPTH => self.patch.modulation.vibrato_depth = plain as u8,
             VIBRATO_DELAY => self.patch.modulation.vibrato_delay = plain as u8,

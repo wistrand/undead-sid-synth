@@ -16,7 +16,19 @@ use crate::{EditorParams, Shared};
 /// Host automation is polled, and redraws capped, at 30 frames a second.
 const FRAME: Duration = Duration::from_millis(33);
 
+/// How long after it opens the window is drawn every frame.
+const FIRST_FRAMES: std::time::Duration = std::time::Duration::from_millis(2000);
+
+/// Whether to say on stderr what the window does: UNDEAD_SID_TRACE in the environment.
+/// For a window that shows nothing.
+fn trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("UNDEAD_SID_TRACE").is_some())
+}
+
 pub struct Handler {
+    draws: Cell<u64>,
+    ticks: Cell<u64>,
     context: WindowContext,
     ui: RefCell<Ui>,
     surface: RefCell<softbuffer::Surface<WindowContext, WindowContext>>,
@@ -42,6 +54,12 @@ impl Handler {
         let display = softbuffer::Context::new(context.clone())?;
         let mut surface = softbuffer::Surface::new(&display, context.clone())?;
         let size = context.size().physical;
+        if trace() {
+            eprintln!("trace: opened {}x{}", size.width, size.height);
+            for (name, value) in std::env::vars().filter(|(name, _)| ["DISPLAY", "WAYLAND_DISPLAY", "DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GDK_BACKEND", "XAUTHORITY"].contains(&name.as_str()) || name.starts_with("GIO_")) {
+                eprintln!("trace: {name}={value}");
+            }
+        }
         surface.resize(size.width.try_into()?, size.height.try_into()?)?;
         // Stops with the window; nothing runs while the editor is closed.
         let timer = context.create_timer(FRAME)?;
@@ -50,7 +68,7 @@ impl Handler {
             ui.drop_files(dropped);
             wake();
         }
-        Ok(Handler { context, ui: RefCell::new(ui), surface: RefCell::new(surface), wake, _timer: timer, opened: Instant::now(), broken: Cell::new(false) })
+        Ok(Handler { draws: Cell::new(0), ticks: Cell::new(0), context, ui: RefCell::new(ui), surface: RefCell::new(surface), wake, _timer: timer, opened: Instant::now(), broken: Cell::new(false) })
     }
 
     /// Calls into the editor. The system calls this window, and on macOS and Windows the
@@ -74,8 +92,22 @@ impl Handler {
 impl WindowHandler for Handler {
     fn draw(&self) -> Result<(), HandlerError> {
         let mut surface = self.surface.borrow_mut();
-        let mut buffer = surface.buffer_mut()?;
-        if self.guarded(|ui| ui.draw(&mut buffer)) != Some(true) {
+        let mut buffer = match surface.buffer_mut() {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                if trace() {
+                    eprintln!("trace: no buffer: {error}");
+                }
+                return Err(error.into());
+            }
+        };
+        let drawn = self.guarded(|ui| ui.draw(&mut buffer));
+        let count = self.draws.get();
+        self.draws.set(count + 1);
+        if trace() && (count < 6 || count % 120 == 0) {
+            eprintln!("trace: draw {count}: {drawn:?}, buffer {} pixels, {} ms", buffer.len(), self.opened.elapsed().as_millis());
+        }
+        if drawn != Some(true) {
             return Ok(());
         }
         // A window of its own can get a 32-bit visual on X11, where the top byte is alpha
@@ -84,11 +116,19 @@ impl WindowHandler for Handler {
         for pixel in buffer.iter_mut() {
             *pixel |= 0xFF00_0000;
         }
-        buffer.present()?;
+        if let Err(error) = buffer.present() {
+            if trace() {
+                eprintln!("trace: present failed: {error}");
+            }
+            return Err(error.into());
+        }
         Ok(())
     }
 
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
+        if trace() {
+            eprintln!("trace: resized {}x{}", new_size.physical.width, new_size.physical.height);
+        }
         if let (Some(width), Some(height)) = (NonZeroU32::new(new_size.physical.width), NonZeroU32::new(new_size.physical.height)) {
             self.surface.borrow_mut().resize(width, height)?;
             self.guarded(|ui| ui.resize(width.get(), height.get()));
@@ -97,6 +137,11 @@ impl WindowHandler for Handler {
     }
 
     fn on_timer(&self, _timer: &TimerHandle) {
+        let ticks = self.ticks.get();
+        self.ticks.set(ticks + 1);
+        if trace() && (ticks < 3 || ticks % 120 == 0) {
+            eprintln!("trace: tick {ticks}, {} draws, {} ms", self.draws.get(), self.opened.elapsed().as_millis());
+        }
         let Some((reading, stale)) = self.guarded(|ui| {
             let reading = ui.reading();
             ui.tick_at(self.opened.elapsed().as_millis() as u64);
@@ -113,7 +158,11 @@ impl WindowHandler for Handler {
         if reading {
             (self.wake)();
         }
-        if stale {
+        // The first frames can be lost: presented before the desktop shows the window,
+        // which then stays empty (see-through on a 32-bit visual) until something on the
+        // panel changes. Seen when started from a desktop entry (user, 2026-12-27; inferred
+        // cause, it came and went). So the first seconds are drawn whether stale or not.
+        if stale || self.opened.elapsed() < FIRST_FRAMES {
             self.context.request_redraw();
         }
     }

@@ -63,7 +63,10 @@ const PROGRAM_MESSAGE: usize = 1 + sid_params::program::BYTES;
 
 /// Four chips between the two threads: each its registers, then its envelope levels.
 const CHIP_BYTES: usize = REGISTERS + 3;
-const CHIP_MESSAGE: usize = CHIPS * CHIP_BYTES;
+/// And after the chips the grains that sound, for the grains page's picture: the words of
+/// `sid_params::grains::Source::view`, eight bytes each.
+const CHIP_PART: usize = CHIPS * CHIP_BYTES;
+const CHIP_MESSAGE: usize = CHIP_PART + 8 * sid_editor::monitor::GRAIN_WORDS;
 
 /// How many bytes [ui_program] returns and [synth_program] takes. The same in both
 /// instances; the page asks instead of knowing.
@@ -136,7 +139,11 @@ pub extern "C" fn ui_draw(force: i32, now_ms: f64) -> i32 {
     };
     editor.ui.tick_at(now_ms.max(0.0) as u64);
     // There is no host here, so nobody wants the gestures: the page reads the values.
-    editor.shared.drain_gestures(|_| {});
+    editor.shared.drain_gestures(|gesture| {
+        if let sid_editor::Gesture::Capture = gesture {
+            CAPTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
     if force == 0 && !editor.ui.stale() {
         return 0;
     }
@@ -279,6 +286,25 @@ pub extern "C" fn ui_values() -> *const f64 {
     editor.values.as_ptr()
 }
 
+/// How often the panel has asked for the grains' note to be captured again (RECAPTURE, a
+/// patch chosen with grains on).
+static CAPTURES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// That count, for the page to pass to [synth_captures] with the values.
+#[no_mangle]
+pub extern "C" fn ui_captures() -> u32 {
+    CAPTURES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// [ui_captures] as the page last read it, before [synth_apply]: when it has moved and
+/// grains are on, that call captures the note again.
+#[no_mangle]
+pub extern "C" fn synth_captures(count: u32) {
+    if let Some(synth) = synth() {
+        synth.captures = count;
+    }
+}
+
 /// The register program the panel's switch has on, for the page to copy to
 /// [synth_program]: [program_message_length] bytes, the first 0 if there is none.
 #[no_mangle]
@@ -358,6 +384,7 @@ pub extern "C" fn ui_chips_written() {
             let at = |offset: usize| bytes[chip * CHIP_BYTES + offset];
             Chip { registers: std::array::from_fn(at), envelopes: std::array::from_fn(|voice| at(REGISTERS + voice)) }
         }));
+        editor.monitor.push_grains(&std::array::from_fn(|word| u64::from_le_bytes(std::array::from_fn(|byte| bytes[CHIP_PART + word * 8 + byte]))));
     }
 }
 
@@ -526,6 +553,7 @@ const RENDER_CAPACITY: usize = 4096;
 
 struct Synth {
     player: Player,
+    captures: u32,
     values: Vec<f64>,
     program: [u8; PROGRAM_MESSAGE],
     out: Vec<f32>,
@@ -544,12 +572,16 @@ fn synth() -> Option<&'static mut Synth> {
 #[no_mangle]
 pub extern "C" fn synth_init(rate: f64) {
     let synth = Synth {
+        captures: 0,
         player: Player::new(rate.clamp(8000.0, 768_000.0).round() as u32),
         values: (0..params::COUNT).map(|index| params::def(index).map_or(0.0, |d| d.default_normalized())).collect(),
         program: [0; PROGRAM_MESSAGE],
         out: vec![0.0; 2 * RENDER_CAPACITY],
         chips: [0; CHIP_MESSAGE],
     };
+    let mut synth = synth;
+    // No thread to make the grains' note on: where the switch lands, heard once as a gap.
+    synth.player.capture_when_switched_on();
     // SAFETY: as in `editor`.
     unsafe { SYNTH = Some(synth) };
 }
@@ -578,6 +610,7 @@ pub extern "C" fn synth_apply(keys0: u32, keys1: u32, keys2: u32, keys3: u32) {
         synth.player.set_value(index, *value);
     }
     synth.player.set_program(if synth.program[0] != 0 { sid_params::program::decode(&synth.program[1..]) } else { None });
+    synth.player.capture_asked(synth.captures);
     synth.player.set_keys([keys0 as u64 | (keys1 as u64) << 32, keys2 as u64 | (keys3 as u64) << 32]);
 }
 
@@ -611,9 +644,12 @@ pub extern "C" fn synth_chips() -> *const u8 {
     let Some(synth) = synth() else {
         return std::ptr::null();
     };
-    for (slots, (registers, envelopes)) in synth.chips.chunks_exact_mut(CHIP_BYTES).zip(synth.player.registers()) {
+    for (slots, (registers, envelopes)) in synth.chips[..CHIP_PART].chunks_exact_mut(CHIP_BYTES).zip(synth.player.registers()) {
         slots[..REGISTERS].copy_from_slice(&registers);
         slots[REGISTERS..].copy_from_slice(&envelopes);
+    }
+    for (slots, word) in synth.chips[CHIP_PART..].chunks_exact_mut(8).zip(synth.player.grain_view()) {
+        slots.copy_from_slice(&word.to_le_bytes());
     }
     synth.chips.as_ptr()
 }

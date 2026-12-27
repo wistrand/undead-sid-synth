@@ -89,6 +89,8 @@ pub struct Grains {
     engine: Engine,
     /// The filter all grains share ([Grains::bus]); kept, as [Grains::set] writes all settings.
     bus: Bus,
+    /// The stretch the scan and the grains' starts stay in ([Grains::bounds]), in samples; kept as the bus is.
+    bounds: Option<[u64; 2]>,
     rate: u32,
     clock: u32,
     /// Each side through the C64's output path after the mix, as the tune's chips are heard.
@@ -112,7 +114,7 @@ impl Grains {
         let writes: Vec<RegWrite> = (0..writes.len() / 8).map(|i| (word(i * 8), word(i * 8 + 4))).filter(|(_, word)| word & 255 < 25).map(|(cycle, word)| RegWrite { cycle: cycle as u64, addr: word as u8, val: (word >> 8) as u8 }).collect();
         let capture = Capture::settled(crate::play::model(mos8580), clock, true, Some(sid_player::PSID_DEFAULT_VOLUME), writes, end, CHECKPOINTS);
         let engine = Engine::new(capture, rate, GRAINS, SEED);
-        Grains { engine, bus: Bus::default(), rate, clock, paths: [OutputPath::c64(rate as f64), OutputPath::c64(rate as f64)], left: vec![0.0; BLOCK], right: vec![0.0; BLOCK], views: vec![0; GRAINS * VIEW] }
+        Grains { engine, bus: Bus::default(), bounds: None, rate, clock, paths: [OutputPath::c64(rate as f64), OutputPath::c64(rate as f64)], left: vec![0.0; BLOCK], right: vec![0.0; BLOCK], views: vec![0; GRAINS * VIEW] }
     }
 
     /// Times in milliseconds, pitches in cents, the density in grains a second, `scan` the
@@ -137,6 +139,7 @@ impl Grains {
             attack: if attack.is_finite() { attack.clamp(0.0, 1.0) as f32 } else { 0.5 },
             level: level.max(0.0) as f32,
             bus: self.bus,
+            bounds: self.bounds,
             ..Settings::default()
         });
     }
@@ -149,6 +152,16 @@ impl Grains {
     pub fn bus(&mut self, on: bool, follow: bool, cutoff: u32, resonance: u32, mode: u32) {
         self.bus = Bus { on, follow, cutoff: cutoff.min(2047) as u16, resonance: resonance.min(15) as u8, mode: (mode & 0x70) as u8, drive: 1.0 };
         self.engine.set_settings(Settings { bus: self.bus, ..self.engine.settings() });
+    }
+
+    /// The stretch of the recording, in cycles, that the scan goes round in and that every
+    /// grain starts in, whatever its scatter and its note's place (`Settings::bounds`); the
+    /// whole recording where `to` is not after `from`. For one note of an instrument, most of
+    /// whose recording is not sound. In force at once.
+    pub fn bounds(&mut self, from: f64, to: f64) {
+        let sample = |cycles: f64| (cycles.max(0.0) * self.rate as f64 / self.clock as f64) as u64;
+        self.bounds = if to > from && from >= 0.0 { Some([sample(from), sample(to).max(sample(from) + 1)]) } else { None };
+        self.engine.set_settings(Settings { bounds: self.bounds, ..self.engine.settings() });
     }
 
     /// With `on`, grains start for held notes only, a stream for each.

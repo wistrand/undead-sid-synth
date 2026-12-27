@@ -589,6 +589,7 @@ dependencies = [
  "raw-window-handle",
  "sid-draw",
  "softbuffer",
+ "x11rb",
 ]
 
 [[package]]
@@ -621,6 +622,7 @@ version = "2026.12.5"
 dependencies = [
  "sid-core",
  "sid-editor",
+ "sid-grains",
  "sid-instrument",
  "sid-player",
 ]

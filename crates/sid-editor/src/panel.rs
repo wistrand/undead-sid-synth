@@ -139,6 +139,17 @@ const LOGO_BACK: Color = ACCENT;
 const LOGO_LEAD: Color = 0x004B_419F;
 const LOGO_INK: Color = BG;
 
+/// The logo alone as a picture, for a window's icon: its side in pixels at `percent` of
+/// the panel's size, and its pixels as `0xAARRGGBB`, clear round the corners.
+pub fn logo_icon(percent: u32) -> (u32, Vec<u32>) {
+    // No color of the logo: what is left of it after drawing is outside the logo.
+    const CLEAR: u32 = 0x00FF_00FF;
+    let side = (LOGO_SIZE as u32 * percent / 100) as usize;
+    let mut pixels = vec![CLEAR; side * side];
+    draw_logo(&mut Canvas::new(&mut pixels, side, side, sid_draw::Scale::from_percent(percent)), 0, 0);
+    (side as u32, pixels.into_iter().map(|pixel| if pixel == CLEAR { 0 } else { pixel | 0xFF00_0000 }).collect())
+}
+
 /// The logo with its top left at `(x, y)`: a pulse wave on a rounded square.
 fn draw_logo(canvas: &mut Canvas, x: i32, y: i32) {
     let (size, r) = (LOGO_SIZE, LOGO_CORNER);
@@ -205,6 +216,8 @@ pub struct Control {
     h: i32,
     face: Face,
     color: Color,
+    /// The page it is on: [FRONT], [GRAINS] or [EVERY].
+    page: u8,
     /// When the control does nothing and is drawn dim.
     idle: Idle,
     /// The voice row whose sound it shapes, if it is one voice's: dim while that voice is
@@ -222,18 +235,35 @@ pub struct Control {
     pad_bottom: i32,
 }
 
+/// The front's pages: the voices, and the instrument as grains. Header, filter, keys and
+/// footer are on both.
+pub const FRONT: u8 = 0;
+pub const GRAINS: u8 = 1;
+const EVERY: u8 = 2;
+/// The button that goes from one page to the other, under the wordmark: x, y, width, height.
+const PAGE_BUTTON: [i32; 4] = [52, HEADER_Y + 23, 44, 13];
+/// The picture of the grains that sound, where the modulation row is on the other page.
+const GRAIN_PICTURE: [i32; 4] = [12, MOD_Y + 16, W - 24, KEYS_Y - 8 - (MOD_Y + 16)];
+/// The first of the grains page's presets, beside the title: x, y, width, height. The
+/// others follow to the right, 2 apart.
+const PRESET_BUTTON: [i32; 4] = [104, ROW_Y[0] + 11, 50, 15];
+/// The button that captures the grains' note again, on the grains page.
+const CAPTURE_BUTTON: [i32; 4] = [14, ROW_Y[2] + 37, 64, 15];
+
 pub struct Panel {
     pub controls: Vec<Control>,
     pub params: EditorParams,
+    /// The page that shows: [FRONT] or [GRAINS].
+    pub page: u8,
 }
 
 fn knob(param: usize, cx: i32, cy: i32, label: &'static str, color: Color) -> Control {
     let half = KNOB_RADIUS + 3;
-    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, idle: Idle::Never, sound_of: None, overridden: false, bar: false, signed: false, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
+    Control { param, kind: Kind::Knob, x: cx - half, y: cy - half, w: 2 * half + 1, h: 2 * half + 1, face: Face::Text(label), color, page: FRONT, idle: Idle::Never, sound_of: None, overridden: false, bar: false, signed: false, pad_x: KNOB_PAD_X, pad_bottom: KNOB_PAD_BOTTOM }
 }
 
 fn button(param: usize, kind: Kind, x: i32, y: i32, w: i32, face: Face, color: Color) -> Control {
-    Control { param, kind, x, y, w, h: 15, face, color, idle: Idle::Never, sound_of: None, overridden: false, bar: false, signed: false, pad_x: 0, pad_bottom: 0 }
+    Control { param, kind, x, y, w, h: 15, face, color, page: FRONT, idle: Idle::Never, sound_of: None, overridden: false, bar: false, signed: false, pad_x: 0, pad_bottom: 0 }
 }
 
 impl Panel {
@@ -324,7 +354,114 @@ impl Panel {
 
         }
 
-        Panel { controls, params }
+        // On both pages: the header's, the filter's and the footer's.
+        let every = [map.model, map.chips, map.level, map.low_pass, map.band_pass, map.high_pass, map.cutoff, map.resonance, map.legato, map.tight, map.spread];
+        for control in &mut controls {
+            if matches!(control.kind, Kind::Patch(_)) || every.contains(&control.param) {
+                control.page = EVERY;
+            }
+        }
+        // The grains page: the switch, and a row of knobs where the second voice is.
+        let grains = map.grains;
+        controls.push(Control { page: GRAINS, ..button(grains.on, Kind::Toggle, BUTTON_X, ROW_Y[1] + 14, 46, Face::Text("GRAINS"), ACCENT_2) });
+        // Under it: a note goes through the sound once.
+        controls.push(Control { page: GRAINS, ..button(grains.once, Kind::Toggle, BUTTON_X, ROW_Y[1] + 32, 46, Face::Text("ONCE"), ACCENT_2) });
+        let knobs = [(grains.length, "LENGTH"), (grains.density, "DENSITY"), (grains.scatter, "SCATTER"), (grains.place, "PLACE"), (grains.scan, "SCAN"), (grains.attack, "ATTACK"), (grains.detune, "DETUNE")];
+        for (column, (param, label)) in knobs.into_iter().enumerate() {
+            controls.push(Control { page: GRAINS, ..knob(param, MOD_X[column + 1], ROW_Y[1] + 20, label, ACCENT_2) });
+        }
+
+        Panel { controls, params, page: FRONT }
+    }
+
+    fn shows(&self, control: &Control) -> bool {
+        control.page == EVERY || control.page == self.page
+    }
+
+    /// Whether the point is on the button that changes the page, which [Panel::draw_page] draws.
+    pub fn page_hit(&self, x: i32, y: i32) -> bool {
+        let [sx, sy, sw, sh] = PAGE_BUTTON;
+        x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    /// The button to the other page: it names where it goes.
+    pub fn draw_page(&self, canvas: &mut Canvas, highlighted: bool) {
+        let [x, y, w, h] = PAGE_BUTTON;
+        let text = if self.page == GRAINS { "VOICES" } else { "GRAINS" };
+        canvas.fill_rect(x, y, w, h, BG);
+        canvas.frame_rect(x, y, w, h, if highlighted { TEXT } else { ACCENT_2 });
+        canvas.text(x + (w - text_width(text)) / 2 + 1, y + 3, text, ACCENT_2);
+    }
+
+    /// The grains that sound, on the grains page: the captured note from left to right, the
+    /// part that is its sound brighter, the position as a line, and a bar for each grain
+    /// from where it starts, as long as it is, the part it has played filled
+    /// (`sid_params::grains::Source::view` packs the words). With no note captured it says so.
+    /// `left_out`: grains left out in the last second for want of a free chip.
+    pub fn draw_grains(&self, canvas: &mut Canvas, words: &[u64; crate::monitor::GRAIN_WORDS], on: bool, left_out: u32) {
+        let [x, y, w, h] = GRAIN_PICTURE;
+        canvas.fill_rect(x, y, w, h, BG);
+        canvas.frame_rect(x, y, w, h, BORDER);
+        if words[0] >> 63 == 0 {
+            let text = if on { "THE NOTE IS BEING CAPTURED" } else { "SWITCH GRAINS ON TO CAPTURE A NOTE OF THE SOUND" };
+            canvas.text(x + (w - text_width(text)) / 2, y + h / 2 - 3, text, MUTED);
+            return;
+        }
+        let at = |share: u64| x + 1 + ((share & 0xFFFF) as i32 * (w - 3)) / 65_535;
+        let (count, cursor, sound) = ((words[0] & 0xFFFF) as usize, at(words[0] >> 16), at(words[0] >> 32));
+        // The sound, and after it the stretch that only dies away.
+        canvas.fill_rect(x + 1, y + h - 3, sound - x - 1, 2, ACCENT);
+        canvas.fill_rect(cursor, y + 1, 1, h - 2, TEXT);
+        for word in words[1..].iter().take(count) {
+            let (from, long, played, serial) = (at(*word), ((word >> 16 & 0xFFFF) as i32 * (w - 3)) / 65_535, (word >> 32 & 0xFFFF) as i32, (word >> 48) as i32);
+            let to = (from + long.max(1)).min(x + w - 1);
+            // Its row from its number alone, so that it stays where it is while it plays.
+            let row = y + 3 + serial.rem_euclid((h - 8) / 3) * 3;
+            canvas.fill_rect(from, row + 1, to - from, 1, ACCENT);
+            canvas.fill_rect(from, row, ((to - from) * played / 65_535).max(1), 3, ACCENT_2);
+        }
+        // Grains that were due with every chip in use, in the last second: fewer are
+        // heard than the knobs ask for.
+        if left_out > 0 {
+            let text = format!("{left_out} LEFT OUT A SECOND");
+            let tx = x + w - 4 - text_width(&text);
+            canvas.fill_rect(tx - 2, y + 2, text_width(&text) + 4, 9, BG);
+            canvas.text(tx, y + 3, &text, TEXT);
+        }
+    }
+
+    /// Which of the grains page's presets the point is on.
+    pub fn preset_hit(&self, x: i32, y: i32) -> Option<usize> {
+        let [sx, sy, w, h] = PRESET_BUTTON;
+        if self.page != GRAINS || y < sy || y >= sy + h || x < sx {
+            return None;
+        }
+        let index = ((x - sx) / (w + 2)) as usize;
+        (index < self.params.grain_presets.len() && (x - sx) % (w + 2) < w).then_some(index)
+    }
+
+    /// The presets, beside the page's title: the one under the pointer framed bright.
+    pub fn draw_presets(&self, canvas: &mut Canvas, highlighted: Option<usize>) {
+        let [sx, y, w, h] = PRESET_BUTTON;
+        for (index, preset) in self.params.grain_presets.iter().enumerate() {
+            let x = sx + index as i32 * (w + 2);
+            canvas.fill_rect(x, y, w, h, BG);
+            canvas.frame_rect(x, y, w, h, if highlighted == Some(index) { TEXT } else { BORDER });
+            canvas.text(x + (w - text_width(&preset.name)) / 2 + 1, y + 4, &preset.name, TEXT);
+        }
+    }
+
+    /// Whether the point is on the grains page's RECAPTURE button.
+    pub fn capture_hit(&self, x: i32, y: i32) -> bool {
+        let [sx, sy, sw, sh] = CAPTURE_BUTTON;
+        self.page == GRAINS && x >= sx && x < sx + sw && y >= sy && y < sy + sh
+    }
+
+    pub fn draw_capture(&self, canvas: &mut Canvas, highlighted: bool) {
+        let [x, y, w, h] = CAPTURE_BUTTON;
+        canvas.fill_rect(x, y, w, h, BG);
+        canvas.frame_rect(x, y, w, h, if highlighted { TEXT } else { ACCENT_2 });
+        canvas.text(x + (w - text_width("RECAPTURE")) / 2 + 1, y + 4, "RECAPTURE", ACCENT_2);
     }
 
     /// The control at a logical position, if any.
@@ -436,7 +573,7 @@ impl Panel {
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        self.controls.iter().position(|c| x >= c.x - c.pad_x && x < c.x + c.w + c.pad_x && y >= c.y && y < c.y + c.h + c.pad_bottom)
+        self.controls.iter().position(|c| self.shows(c) && x >= c.x - c.pad_x && x < c.x + c.w + c.pad_x && y >= c.y && y < c.y + c.h + c.pad_bottom)
     }
 
     /// Whether ring or sync is on for voice row `row`.
@@ -535,7 +672,8 @@ impl Panel {
         draw_logo(canvas, 12, HEADER_Y + 3);
         canvas.text_scaled(52, HEADER_Y + 6, "UNDEAD", TEXT, 2);
         canvas.text_scaled(52 + 7 * 12, HEADER_Y + 6, "SID", ACCENT_2, 2);
-        canvas.text(52, HEADER_Y + 26, "6581 / 8580  PAL", MUTED);
+        // Beside the page's button.
+        canvas.text(PAGE_BUTTON[0] + PAGE_BUTTON[2] + 6, HEADER_Y + 26, "PAL", MUTED);
 
         let [mx, my, mw, mh] = MONITOR;
         canvas.fill_rect(mx, my, mw, mh, BG);
@@ -553,21 +691,41 @@ impl Panel {
             canvas.text(bx - 1, my + mh - 10, ["V1", "V2", "V3"][i], *color);
         }
 
-        for (row, color) in VOICE_COLORS.iter().enumerate() {
-            let y = ROW_Y[row];
-            canvas.hline(8, y - 1, W - 16, BORDER);
-            // The number stays readable without the color.
-            canvas.text_scaled(14, y + 12, ["V1", "V2", "V3"][row], *color, 2);
-            canvas.fill_rect(8, y + 2, 3, ROW_H - 6, *color);
+        if self.page == GRAINS {
+            // Where the voices are on the other page: what grains are, the knobs, and when
+            // the note is captured.
+            canvas.hline(8, ROW_Y[0] - 1, W - 16, BORDER);
+            canvas.fill_rect(8, ROW_Y[0] + 2, 3, 3 * ROW_H + 2 * 2 - 6, ACCENT_2);
+            canvas.text_scaled(14, ROW_Y[0] + 12, "GRAINS", ACCENT_2, 2);
+            let lines = ["A NOTE PLAYS SHORT OVERLAPPING PIECES OF ONE NOTE OF THE", "SOUND, EACH PIECE A WHOLE CHIP. EXPERIMENTAL."];
+            for (i, line) in lines.into_iter().enumerate() {
+                canvas.text(14, ROW_Y[0] + 32 + i as i32 * 10, line, MUTED);
+            }
+            canvas.hline(8, ROW_Y[1] - 1, W - 16, BORDER);
+            canvas.hline(8, ROW_Y[2] - 1, W - 16, BORDER);
+            let lines = ["THE NOTE IS CAPTURED WHEN GRAINS IS SWITCHED ON, WHEN A PATCH IS", "CHOSEN, AND AFTER A VOICE KNOB WAS TURNED, ONCE NO KEY IS HELD:", "PLAY THE NEXT NOTE TO HEAR IT. THE FILTER BELOW IS HEARD AT ONCE."];
+            for (i, line) in lines.into_iter().enumerate() {
+                canvas.text(14, ROW_Y[2] + 4 + i as i32 * 10, line, MUTED);
+            }
+            canvas.hline(8, MOD_Y - 1, W - 16, BORDER);
+            canvas.text(14, MOD_Y + 4, "ONE FILTER FOR ALL GRAINS. WITH NO OUTPUT ON, EACH GRAIN KEEPS ITS OWN.", MUTED);
+        } else {
+            for (row, color) in VOICE_COLORS.iter().enumerate() {
+                let y = ROW_Y[row];
+                canvas.hline(8, y - 1, W - 16, BORDER);
+                // The number stays readable without the color.
+                canvas.text_scaled(14, y + 12, ["V1", "V2", "V3"][row], *color, 2);
+                canvas.fill_rect(8, y + 2, 3, ROW_H - 6, *color);
+            }
+            canvas.hline(8, MOD_Y - 1, W - 16, BORDER);
+            canvas.text(14, MOD_Y + 4, "MOD", TEXT);
         }
         canvas.hline(8, FILTER_Y - 1, W - 16, BORDER);
         canvas.text(14, FILTER_Y + 4, "FILTER", TEXT);
-        canvas.hline(8, MOD_Y - 1, W - 16, BORDER);
-        canvas.text(14, MOD_Y + 4, "MOD", TEXT);
         canvas.hline(8, KEYS_Y - 4, W - 16, BORDER);
         canvas.hline(8, FOOTER_Y - 1, W - 16, BORDER);
 
-        for control in &self.controls {
+        for control in self.controls.iter().filter(|control| self.shows(control)) {
             if let (Kind::Knob, false, Face::Text(label)) = (control.kind, control.bar, control.face) {
                 let cx = control.x + control.w / 2;
                 canvas.text(cx - text_width(label) / 2, control.y + control.h + 2, label, TEXT);
@@ -662,7 +820,7 @@ impl Panel {
         }
 
         for (index, control) in self.controls.iter().enumerate() {
-            if let Kind::Patch(_) = control.kind {
+            if matches!(control.kind, Kind::Patch(_)) || !self.shows(control) {
                 continue;
             }
             let v = value(control.param);

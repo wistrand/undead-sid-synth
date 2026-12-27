@@ -11,6 +11,7 @@
 
 mod controller;
 pub use sid_params::params;
+mod grains;
 mod processor;
 pub mod state;
 mod util;

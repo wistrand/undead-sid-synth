@@ -51,25 +51,19 @@ granular engine (`sid-grains`). What a grain is, and the engine's own rules, are
   heard: a pulse swept to full width is a level with a needle in it, as tall as the wave and
   not heard, and a note that died away can click when let go. A lead silent after 0.9 s
   counted as 3 s of sound, and most of the pad played nothing (user, 2026-12-27).
-- With Frozen off over an instrument the page turns the scan round inside the same stretch
-  (`onGrains`: a `grains-seek` to its start when the reported position passes its end, up
-  to a report late, some 30 ms). The recording runs on after the sound, and left to wrap at
-  its end the grains were silent for most of every round of a short sound (user,
-  2026-12-27). A sound no longer than a grain has no stretch (`grainStill`): the settings go out as frozen
-  and every change puts the position back on Place, since a change of Length can make it so
-  with the position left past the sound.
-  The engine has no loop bounds of its own; ask `undead-sid` for them if the late turn is heard.
+- Over an instrument the engine keeps the scan and every grain's start inside that part of
+  the sound (`Settings::bounds`, `grains_bounds`, sent with the settings as `from` and `to`):
+  the scan wraps there on the sample, and a start is held at the edge whatever its scatter
+  or its finger's slide, also with Frozen off. The recording runs on after the sound, and
+  left to wrap at its end the grains were silent for most of every round of a short sound
+  (user, 2026-12-27). The page turned the scan itself before `undead-sid` had the bounds.
+- A sound no longer than a grain has no stretch (`grainStill`): the settings go out as frozen
+  and every change puts the position back on Place.
+- A grain plays the recording at its own speed whatever its pitch (the pitch is an edit of
+  the frequency registers), so it ends its length after its start for every key.
 - Attack (user, 2026-12-27; as on `undead-sid`'s grain page): the share of a grain its window
   rises for, 30 % at first for tune and instrument alike. Low values let a short sound be
   heard from its start.
-- Not covered: a key above the recording's note plays its grains faster, so they reach
-  further into the recording than their length; and with Frozen off a slide is an offset
-  from a cursor that moves, which can reach past the sound. A 40 ms
-  drum under a 360 ms grain sat under the rise of the window and was not heard (user,
-  2026-12-27; peak 0.017 before, 0.19 after, on the demo tune).
-- Frozen over the tune, the grains' cursor is the page's position and a jump moves it; not
-  frozen, the worklet reports it and the page follows. Over an instrument the frozen cursor is
-  the Place slider and the page's position is left alone.
 
 ## The shared filter
 

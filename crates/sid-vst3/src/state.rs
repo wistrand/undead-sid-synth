@@ -30,6 +30,10 @@
 //! |--------|-----------------------------------------------------------------|
 //! | `PROG` | the register program in use (`sid_params::program`), if any    |
 //! | `NAME` | the sound's label (`sid_params::program::label`), if it has one |
+//! | `GRAN` | the parameters the grains' note was captured with, as entries   |
+//!
+//! `GRAN` is written last: a published build reads a fixed number of bytes after the
+//! entries, and what it knows comes first.
 //!
 //! Never change the meaning of version 1 once a build has been published.
 //! Never make this build's reader reject bytes after the entries: published builds must
@@ -54,13 +58,14 @@ pub const ENCODED_LEN: usize = HEADER + ENTRY * COUNT;
 const SECTION_HEADER: usize = 8;
 const TAG_PROGRAM: u32 = u32::from_le_bytes(*b"PROG");
 const TAG_NAME: u32 = u32::from_le_bytes(*b"NAME");
+const TAG_GRAINS: u32 = u32::from_le_bytes(*b"GRAN");
 /// The length with the longest program and no label.
 const WITH_PROGRAM: usize = ENCODED_LEN + SECTION_HEADER + program::BYTES;
 /// The most this build writes: the parameters, a program and a label.
-const MAX_WRITTEN: usize = WITH_PROGRAM + SECTION_HEADER + program::LABEL_BYTES;
+const MAX_WRITTEN: usize = WITH_PROGRAM + SECTION_HEADER + program::LABEL_BYTES + SECTION_HEADER + ENTRY * COUNT;
 /// Bytes read after the most entries a state may declare: room for sections.
-const SECTION_ROOM: usize = 2048;
-const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES) + SECTION_HEADER + program::LABEL_BYTES);
+const SECTION_ROOM: usize = 8192;
+const _: () = assert!(SECTION_ROOM >= 2 * (SECTION_HEADER + program::BYTES) + SECTION_HEADER + program::LABEL_BYTES + 2 * (SECTION_HEADER + ENTRY * MAX_ENTRIES));
 
 /// What a state holds.
 #[derive(Debug, PartialEq)]
@@ -69,6 +74,8 @@ pub struct Loaded {
     pub program: Option<Program>,
     /// The sound's label ([program::label]); empty if the state has none.
     pub label: String,
+    /// The parameters the grains' note was captured with ([decode_grains]), if it has them.
+    pub grains: Option<[i32; COUNT]>,
 }
 /// The most entries a state may declare. Room for future parameters, small enough to read
 /// into a stack buffer.
@@ -178,6 +185,45 @@ pub fn decode_label(bytes: &[u8]) -> String {
     text.chars().filter(|c| (' '..='~').contains(c) || *c == '\n').collect()
 }
 
+/// The parameters the grains' note was captured with, from a state's `GRAN` section: the
+/// sound as it was when the note was captured, which the knobs may have left since. As
+/// [decode] reads entries, over this build's defaults; an ID it does not know is skipped.
+pub fn decode_grains(bytes: &[u8]) -> Option<[i32; COUNT]> {
+    let count = u16::from_le_bytes([*bytes.get(6)?, *bytes.get(7)?]) as usize;
+    let mut rest = bytes.get(HEADER + ENTRY * count..)?;
+    while rest.len() >= SECTION_HEADER {
+        let tag = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
+        let length = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
+        let content = rest[SECTION_HEADER..].get(..length)?;
+        if tag == TAG_GRAINS {
+            let mut plain = params::default_plain();
+            for entry in content.chunks_exact(ENTRY) {
+                let id = u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
+                let value = i32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
+                if let Some((index, def)) = params::index_of(id).and_then(|index| Some((index, params::def(index)?))) {
+                    plain[index] = value.clamp(def.min, def.max);
+                }
+            }
+            return Some(plain);
+        }
+        rest = &rest[SECTION_HEADER + length..];
+    }
+    None
+}
+
+/// As [encode_labelled], with a `GRAN` section last where the grains' note was captured.
+pub fn encode_full(plain: &[i32; COUNT], program: Option<&Program>, label: &str, grains: Option<&[i32; COUNT]>) -> ([u8; MAX_WRITTEN], usize) {
+    let (mut out, mut length) = encode_labelled(plain, program, label);
+    if let Some(captured) = grains {
+        out[length..length + 4].copy_from_slice(&TAG_GRAINS.to_le_bytes());
+        out[length + 4..length + 8].copy_from_slice(&((ENTRY * COUNT) as u32).to_le_bytes());
+        // The entries of a state, without its header.
+        out[length + SECTION_HEADER..length + SECTION_HEADER + ENTRY * COUNT].copy_from_slice(&encode(captured)[HEADER..]);
+        length += SECTION_HEADER + ENTRY * COUNT;
+    }
+    (out, length)
+}
+
 /// The parameters and, after them, a section for the program if there is one. Returns
 /// the bytes and how many of them count.
 pub fn encode_all(plain: &[i32; COUNT], program: Option<&Program>) -> ([u8; MAX_WRITTEN], usize) {
@@ -232,18 +278,18 @@ pub unsafe fn read(stream: *mut IBStream) -> Result<Loaded, StateError> {
     }
     let bytes = &buffer[..len.min(ROOM)];
     let plain = decode(bytes)?;
-    Ok(Loaded { plain, program: decode_program(bytes), label: decode_label(bytes) })
+    Ok(Loaded { plain, program: decode_program(bytes), label: decode_label(bytes), grains: decode_grains(bytes) })
 }
 
 /// Writes a state to a host stream. Returns false if the stream took less than all of it.
 ///
 /// # Safety
 /// `stream` must be null or a valid `IBStream`.
-pub unsafe fn write(stream: *mut IBStream, plain: &[i32; COUNT], program: Option<&Program>, label: &str) -> bool {
+pub unsafe fn write(stream: *mut IBStream, plain: &[i32; COUNT], program: Option<&Program>, label: &str, grains: Option<&[i32; COUNT]>) -> bool {
     let Some(stream) = ComRef::from_raw(stream) else {
         return false;
     };
-    let (mut bytes, length) = encode_labelled(plain, program, label);
+    let (mut bytes, length) = encode_full(plain, program, label, grains);
     let mut written = 0;
     let result = stream.write(bytes.as_mut_ptr() as *mut c_void, length as i32, &mut written);
     result == kResultOk && written as usize == length

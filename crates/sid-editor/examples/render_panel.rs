@@ -28,6 +28,10 @@ fn params() -> EditorParams {
     infos.push(ParamInfo { id: 0, title: "Pitch Sweep", default: 0.5, steps: 48 });
     infos.push(ParamInfo { id: 0, title: "Pitch Sweep Time", default: 0.5, steps: 15 });
     infos.push(ParamInfo { id: 0, title: "Tight Timing", default: 1.0, steps: 1 });
+    // The grains page: 51 to 58.
+    for (title, steps) in [("Grains", 1), ("Grain Length", 780), ("Grain Density", 47), ("Grain Scatter", 1000), ("Grain Place", 100), ("Grain Scan", 100), ("Grain Attack", 98), ("Grain Detune", 100), ("Grain Once", 1)] {
+        infos.push(ParamInfo { id: 0, title, default: 0.3, steps });
+    }
     let row = |base: usize| VoiceMap { wave: base, tune: base + 1, width: base + 2, attack: base + 3, decay: base + 4, sustain: base + 5, release: base + 6, filter: base + 7, ring: 42 + (base - 15) / 8, sync: 45 + (base - 15) / 8 };
     let map = ParamMap {
         model: 0, level: 1, cutoff: 2, resonance: 3, low_pass: 4, band_pass: 5, high_pass: 6,
@@ -38,10 +42,12 @@ fn params() -> EditorParams {
         spread: 41,
         pitch_sweep: 48,
         pitch_sweep_time: 49,
+        grains: sid_editor::GrainMap { on: 51, length: 52, density: 53, scatter: 54, place: 55, scan: 56, attack: 57, detune: 58, once: 59 },
         voices: [row(15), row(23), row(31)],
     };
     let patches = vec![PatchInfo { name: "NIGHT DRIVE".to_string(), values: vec![(2, 0.0)], program: None }];
-    EditorParams { infos, map, patches, load_tune: None, join_tune: None, export_tune: None, play_tune: None, display: |_, value| format!("{:.0}%", value * 100.0) }
+    let grain_presets = ["AMBER", "GLASS", "RAIN", "ORBIT", "PAD", "DEEP", "SINGLE"].map(|name| PatchInfo { name: name.to_string(), values: Vec::new(), program: None }).to_vec();
+    EditorParams { infos, map, patches, grain_presets, load_tune: None, join_tune: None, export_tune: None, play_tune: None, display: |_, value| format!("{:.0}%", value * 100.0) }
 }
 
 /// A PNG with stored (uncompressed) deflate blocks: no dependency needed.
@@ -102,7 +108,11 @@ fn main() {
     let percent: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(100);
     let (width, height) = (WIDTH * percent / 100, HEIGHT * percent / 100);
 
-    let panel = Panel::new(params());
+    let mut panel = Panel::new(params());
+    // A third argument "grains": the grains page.
+    if args.get(2).is_some_and(|page| page == "grains") {
+        panel.page = sid_editor::panel::GRAINS;
+    }
     let mut pixels = vec![0u32; (width * height) as usize];
     let mut canvas = Canvas::new(&mut pixels, width as usize, height as usize, Scale::from_percent(percent));
     panel.draw_static(&mut canvas);
@@ -126,5 +136,18 @@ fn main() {
         };
     }
     panel.draw_dynamic(&mut canvas, &value, panel.controls.iter().position(|c| c.param == 2), Some(&frame), Some(72), 0, Some(48), false);
+    panel.draw_page(&mut canvas, false);
+    if panel.page == sid_editor::panel::GRAINS {
+        panel.draw_capture(&mut canvas, false);
+        panel.draw_presets(&mut canvas, Some(1));
+        // Made-up grains: the position at a third, the sound two thirds of the recording.
+        let mut words = [0u64; sid_editor::monitor::GRAIN_WORDS];
+        words[0] = 5 | 21_000 << 16 | 44_000 << 32 | 1 << 63;
+        for (index, word) in words[1..6].iter_mut().enumerate() {
+            let index = index as u64;
+            *word = (12_000 + index * 4_500) | 9_000 << 16 | (index * 13_000) << 32 | (index * 3 + 1) << 48;
+        }
+        panel.draw_grains(&mut canvas, &words, true, 7);
+    }
     std::fs::write(path, png(width, height, &pixels)).expect("write png");
 }

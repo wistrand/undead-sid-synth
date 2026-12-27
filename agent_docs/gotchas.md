@@ -82,6 +82,19 @@ Append traps as they are diagnosed.
   can get a 32-bit X11 visual, where a zero top byte is transparent: the standalone
   window showed blank white under a Wayland compositor. Inferred cause; the fix is in
   `window.rs` `draw`. A plugin child window (24-bit visual) never showed it.
+- **Always draw the first seconds of a window whether anything changed or not.** The
+  panel is drawn only when stale, twice at the start. Started from its desktop entry the
+  standalone's window was see-through at least once and fine the next time
+  (user, 2026-12-27): inferred, the first frames were presented before the desktop showed
+  the window. `window.rs` `on_timer` asks for a redraw for 2 s after opening.
+  **Open:** that did not end it. Forty minutes later the window was see-through on every
+  start, also after a resize, and fine again on the next build with nothing in the window
+  code changed. Not explained: the panel's drawing does not fail (the page build draws),
+  and no trace was taken in the failing state. Suspects, untested: the title, class and
+  icon set over a second X connection (`open.rs` `name_window`, added minutes before the
+  first case), and the desktop entry GNOME now matches the window to. Take a trace first.
+  `UNDEAD_SID_TRACE=1` in the environment prints what the window does (size, draws,
+  present errors) to stderr.
 - **Changes reach the instrument at the start of a render call.** For a sample-accurate
   note or automation point the wrapper must end one `Instrument::render` there and start
   the next, as `process` does. Applying an event and rendering the whole block puts it at

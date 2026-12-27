@@ -13,6 +13,18 @@ pub fn note_on(chips: &mut Chips, note: u8, legato: bool) {
     chips.note_on(note, legato);
 }
 
+/// [note_on] for a key with a velocity, 0 to 1 (MIDI's 1 to 127 over 127): the grains'
+/// level for that note ([Chips::note_on_touch]), from a quarter for the softest key to
+/// full for the hardest, as the lab's keyboard has it. The chip's own notes do not hear it.
+pub fn note_on_velocity(chips: &mut Chips, note: u8, legato: bool, velocity: f32) {
+    chips.note_on_touch(note, legato, 0, 0.25 + 0.75 * velocity.clamp(0.0, 1.0));
+}
+
+/// The pitch wheel in cents, for the grains ([Chips::set_grains]).
+pub fn bend_cents(settings: &Settings) -> i32 {
+    (settings.bend as i64 * settings.patch.bend_range as i64 * 100 / 8192) as i32
+}
+
 /// Samples mixed to mono per round in [Player::render].
 const CHUNK: usize = 256;
 
@@ -22,13 +34,21 @@ pub struct Player {
     chips: Chips,
     /// The keys already played, one bit per note.
     keys_seen: [u64; 2],
+    rate: u32,
+    /// Whether the grains' note is captured here when grains are switched on
+    /// ([Player::capture_when_switched_on]), and whether they were on.
+    capture_here: bool,
+    grains_on: bool,
+    /// The count of asks last given to [Player::capture_asked], and whether one waits.
+    asks: u32,
+    asked: bool,
 }
 
 impl Player {
     /// Allocates and settles the chips. Never call it from a real-time callback.
     pub fn new(sample_rate: u32) -> Player {
         let settings = Settings::new();
-        Player { chips: Chips::new(settings.model, sample_rate), settings, dirty: true, keys_seen: [0; 2] }
+        Player { chips: Chips::new(settings.model, sample_rate), settings, dirty: true, keys_seen: [0; 2], rate: sample_rate, capture_here: false, grains_on: false, asks: 0, asked: false }
     }
 
     /// Sets the parameter at `index` from a normalized value. No allocation.
@@ -68,6 +88,34 @@ impl Player {
         }
     }
 
+    /// Captures one note of the sound as it stands now, for the grains
+    /// ([crate::grains::Source::capture]). Runs the note and allocates: never from a
+    /// real-time callback where that matters.
+    pub fn capture_grains(&mut self, sample_rate: u32) {
+        let source = self.grain_capture(sample_rate)();
+        self.set_grain_source(source);
+    }
+
+    /// [Player::capture_grains] in two parts, for a caller with a thread to spare: what
+    /// this returns captures the note of the sound as it stands now, anywhere, and
+    /// [Player::set_grain_source] takes the result.
+    pub fn grain_capture(&self, sample_rate: u32) -> impl FnOnce() -> Box<crate::grains::Source> + Send + 'static {
+        let (model, patch, tight) = (self.settings.model, self.settings.patch.clone(), self.settings.tight);
+        move || Box::new(crate::grains::Source::capture(model, sample_rate, &patch, tight))
+    }
+
+    /// The grains play this source from now on; the one before it goes out under it and
+    /// is dropped here once silent.
+    pub fn set_grain_source(&mut self, source: Box<crate::grains::Source>) {
+        drop(self.chips.set_source(Some(source)));
+        self.dirty = true;
+    }
+
+    /// Whether the Grains parameter is on.
+    pub fn grains_on(&self) -> bool {
+        self.settings.grains.on
+    }
+
     /// Plays what changed in the set of held keys, one bit per note. No allocation.
     pub fn set_keys(&mut self, keys: [u64; 2]) {
         // The count and the patch decide where a note goes: in force before the note.
@@ -88,7 +136,45 @@ impl Player {
         }
     }
 
+    /// From now on the grains' note is captured where the parameters are applied, at the
+    /// moment grains are switched on: for a caller with no thread to make it on (the web
+    /// page's and the standalone's audio side). The capture runs a note and allocates,
+    /// which is heard as a gap of some tens of milliseconds, once. The plugin does not
+    /// use this: its processor makes the note on a thread of its own.
+    pub fn capture_when_switched_on(&mut self) {
+        self.capture_here = true;
+    }
+
+    /// The count of the panel's asks for a new capture (RECAPTURE, a patch chosen with
+    /// grains on) as it stands: when it has moved and grains are on, the note is captured
+    /// where the parameters are next applied. Give the values and the program first.
+    /// Only after [Player::capture_when_switched_on].
+    pub fn capture_asked(&mut self, count: u32) {
+        if count != self.asks {
+            self.asks = count;
+            self.asked = true;
+            self.dirty = true;
+        }
+    }
+
+    /// [Chips::capture_due]: for a caller that captures on a thread of its own.
+    pub fn capture_due(&mut self) -> bool {
+        self.chips.capture_due()
+    }
+
     fn settle(&mut self) {
+        drop(self.chips.take_left());
+        if self.capture_here && self.chips.capture_due() {
+            self.asked = true;
+        }
+        if self.capture_here && (self.settings.grains.on != self.grains_on || self.asked) {
+            let switched = self.settings.grains.on != self.grains_on;
+            self.grains_on = self.settings.grains.on;
+            if self.grains_on && (switched || self.asked) {
+                self.capture_grains(self.rate);
+            }
+            self.asked = false;
+        }
         if self.dirty {
             self.chips.set_count(self.settings.chips);
             self.chips.set_spread(self.settings.spread);
@@ -97,6 +183,7 @@ impl Player {
             self.chips.set_tight(self.settings.tight);
             self.chips.set_patch(&self.settings.patch);
             self.chips.set_pitch_bend(self.settings.bend);
+            self.chips.set_grains(&self.settings.grains, &self.settings.patch, self.settings.level, bend_cents(&self.settings));
             self.dirty = false;
         }
     }
@@ -129,6 +216,11 @@ impl Player {
     /// Each chip's registers and envelope levels: [Chips::registers].
     pub fn registers(&self) -> [([u8; 25], [u8; 3]); crate::chips::MAX_CHIPS] {
         self.chips.registers()
+    }
+
+    /// The grains that sound: [Chips::grain_view].
+    pub fn grain_view(&self) -> [u64; crate::grains::VIEW_WORDS] {
+        self.chips.grain_view()
     }
 
     /// The note each voice holds, or [NO_NOTE]: chip by chip, three each.

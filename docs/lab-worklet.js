@@ -5,7 +5,7 @@
 // each of the two: they start with the registers as they were, without a saved state, play
 // the same samples and are summed. Each chip has its own mutes, held registers and
 // transpositions; the pitch is one for all.
-import { edited } from './lab-edited.js?v=2026.12.5.8';   // how held registers change a write
+import { edited } from './lab-edited.js?v=2026.12.5.21';   // how held registers change a write
 let CLOCK = 985248;   // of the machine the recording is of; the page says when it is the NTSC one
 const REPORT_SAMPLES = 1024;
 const PREPARE = 384;                   // samples a preparing chip plays per block, unheard
@@ -96,7 +96,8 @@ class LabProcessor extends AudioWorkletProcessor {
 
   setGrains(s) {
     this.grains.frozen = s.frozen;
-    // The shared filter first: grains_set keeps it.
+    // The stretch and the shared filter first: grains_set keeps them.
+    if (this.x.grains_bounds) this.x.grains_bounds(s.from ?? -1, s.to ?? -1);
     if (this.x.grains_bus) this.x.grains_bus(s.filter !== 'own' ? 1 : 0, s.filter === 'tune' ? 1 : 0, s.filterCutoff, s.resonance, s.kind);
     this.x.grains_set(s.frozen ? 1 : 0, s.scan, s.length, s.density, s.scatter, s.pitch, s.detune, s.cutoff, s.jitter, s.level, s.attack ?? 0.5);
   }

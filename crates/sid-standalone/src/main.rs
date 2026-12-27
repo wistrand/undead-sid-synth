@@ -14,7 +14,7 @@ mod tune;
 
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -45,15 +45,22 @@ fn player() -> Option<Child> {
     started
 }
 
-fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut sink: impl Write) {
+fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, captures: Arc<AtomicU32>, mut sink: impl Write) {
     // The same player the web page uses.
     let mut player = Player::new(RATE);
+    // The grains' note is captured on a thread of its own, so that the sound goes on
+    // meanwhile: when grains are switched on and when the panel asks.
+    let (made, ready) = std::sync::mpsc::channel();
+    let (mut grains_on, mut asked) = (false, 0);
+    let (mut serial, mut newest) = (0u64, 0u64);
     let (mut left, mut right, mut mean) = ([0.0f32; BLOCK], [0.0f32; BLOCK], [0.0f32; BLOCK]);
     let mut bytes = [0u8; BLOCK * 8];
     let start = Instant::now();
     let mut written = 0u64;
 
     while !stop.load(Ordering::Relaxed) {
+        // Counted before the values are read: an ask comes after the values it is about.
+        let asks = captures.load(Ordering::Relaxed);
         // The editor's values and keyboards are the only source of settings and notes.
         for index in 0..params::COUNT {
             player.set_value(index, shared.value(index));
@@ -61,6 +68,27 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
         // The program the editor's switch has on, if the editor is not just changing it.
         if let Some(choice) = shared.try_program() {
             player.set_program(choice.in_use().and_then(|bytes| sid_params::program::decode(&bytes)));
+        }
+        // The panel's RECAPTURE, a patch chosen with grains on, or the switch: after the
+        // values that came with it.
+        let on = player.grains_on();
+        // Or a knob that changed the sound, once no key is held.
+        let due = player.capture_due();
+        if on && (!grains_on || asks != asked || due) {
+            // Numbered: two under way may end in either order, and the later ask is the
+            // sound that stands.
+            serial += 1;
+            let (capture, made, serial) = (player.grain_capture(RATE), made.clone(), serial);
+            std::thread::spawn(move || {
+                let _ = made.send((serial, capture()));
+            });
+        }
+        (grains_on, asked) = (on, asks);
+        if let Ok((number, source)) = ready.try_recv() {
+            if number > newest {
+                newest = number;
+                player.set_grain_source(source);
+            }
         }
         player.set_keys(monitor.keys());
         player.render_stereo(&mut left, &mut right);
@@ -70,6 +98,7 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, mut 
         }
         monitor.push(&mean, player.envelopes(), player.notes());
         monitor.push_chips(&player.registers().map(|(registers, envelopes)| sid_editor::monitor::Chip { registers, envelopes }));
+        monitor.push_grains(&player.grain_view());
         for (chunk, (l, r)) in bytes.chunks_exact_mut(8).zip(left.iter().zip(&right)) {
             chunk[..4].copy_from_slice(&l.to_le_bytes());
             chunk[4..].copy_from_slice(&r.to_le_bytes());
@@ -374,16 +403,23 @@ fn main() {
     }
     let stop = Arc::new(AtomicBool::new(false));
 
+    let captures = Arc::new(AtomicU32::new(0));
     let thread = {
-        let (shared, monitor, stop) = (shared.clone(), monitor.clone(), stop.clone());
-        std::thread::spawn(move || synth(shared, monitor, stop, sink))
+        let (shared, monitor, stop, captures) = (shared.clone(), monitor.clone(), stop.clone(), captures.clone());
+        std::thread::spawn(move || synth(shared, monitor, stop, captures, sink))
     };
 
     // There is no host to tell about edits: the synth reads the values. The queue is
-    // emptied so it does not grow.
+    // emptied so it does not grow; an ask for the grains' note is counted for the synth.
     let wake = {
-        let shared = shared.clone();
-        Box::new(move || shared.drain_gestures(|_| {}))
+        let (shared, captures) = (shared.clone(), captures.clone());
+        Box::new(move || {
+            shared.drain_gestures(|gesture| {
+                if let sid_editor::Gesture::Capture = gesture {
+                    captures.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        })
     };
     let result = sid_editor::run_standalone(&options.title, shared, editor_params, Some(monitor), wake, options.drop);
 

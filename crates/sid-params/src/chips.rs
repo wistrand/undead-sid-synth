@@ -8,6 +8,8 @@
 
 use sid_instrument::{ChipModel, Instrument, Patch};
 
+use crate::grains::{GrainParams, Source};
+
 pub const MAX_CHIPS: usize = 4;
 /// Voices of all chips: chip by chip, three each.
 pub const VOICES: usize = MAX_CHIPS * sid_instrument::VOICES;
@@ -53,7 +55,38 @@ pub struct Chips {
     /// When each note was last started, to find the oldest when every voice is taken.
     started: [u64; 128],
     note_ons: u64,
+    /// For capturing the grains' note again by itself ([Chips::capture_due]): the sound
+    /// as it stands, the stale sound waited on and for how many samples, and the one last
+    /// asked for, so that each is asked for once.
+    tight_now: bool,
+    patch_now: Option<Patch>,
+    stale: Option<(ChipModel, Patch, bool)>,
+    stale_for: u32,
+    stale_asked: Option<(ChipModel, Patch, bool)>,
+    /// The patch's note as grains, where one was captured ([Chips::set_source]), and
+    /// whether notes go to it.
+    source: Option<Box<Source>>,
+    /// The source before it, while it goes out, and after that until [Chips::take_left]
+    /// hands it back.
+    leaving: Option<Box<Source>>,
+    grains: bool,
+    /// The filter outputs of the patch last set, and the blend over a change of them:
+    /// samples left of it, its length, the chips' sound when it began and their last sample.
+    outputs: Option<[bool; 3]>,
+    model: Option<ChipModel>,
+    mend: u32,
+    mend_samples: u32,
+    held: [f32; 2],
+    last: [f32; 2],
+    /// Whether a sample was rendered yet.
+    heard: bool,
 }
+
+/// How long the chips' sound takes to come back from where it stood when a filter output
+/// was switched: the chip's spike is in the first millisecond, where this lets little through.
+const MEND_SECONDS: f32 = 0.006;
+/// How long a changed sound stands, with no key held, before its note is captured again.
+const RECAPTURE_SECONDS: f32 = 0.15;
 
 impl Chips {
     /// Allocates and settles the chips. Call it off the real-time thread.
@@ -66,6 +99,21 @@ impl Chips {
             pan_step: 1.0 / (PAN_SECONDS * sample_rate.max(1) as f32),
             started: [0; 128],
             note_ons: 0,
+            tight_now: false,
+            patch_now: None,
+            stale: None,
+            stale_for: 0,
+            stale_asked: None,
+            source: None,
+            leaving: None,
+            outputs: None,
+            model: Some(model),
+            mend: 0,
+            mend_samples: ((MEND_SECONDS * sample_rate as f32) as u32).max(1),
+            held: [0.0; 2],
+            last: [0.0; 2],
+            heard: false,
+            grains: false,
         }
     }
 
@@ -84,6 +132,10 @@ impl Chips {
             chip.reset();
         }
         self.count = count;
+        // A chip that joins is written all its registers at once, and one that leaves
+        // stops mid-wave: both a click, the first far louder than a note (measured 1.77
+        // for three joining with a filter output on; user's report, 2026-12-27).
+        self.blend();
     }
 
     /// How far the chips are spread over left and right, 0 (all in the middle) to 1.
@@ -91,7 +143,25 @@ impl Chips {
         self.spread = if spread.is_nan() { 0.0 } else { spread.clamp(0.0, 1.0) };
     }
 
+    /// From now the chips' sound comes back from where it stands over [MEND_SECONDS].
+    fn blend(&mut self) {
+        // Before anything was heard there is nothing to come back from: setting an
+        // instrument up is not a change of its sound.
+        if !self.heard {
+            return;
+        }
+        self.mend = self.mend_samples;
+        self.held = self.last;
+    }
+
     pub fn set_model(&mut self, model: ChipModel) {
+        // The other chip starts from all its registers: as a chip that joins.
+        if self.model != Some(model) {
+            if self.model.is_some() {
+                self.blend();
+            }
+            self.model = Some(model);
+        }
         for chip in &mut self.chips {
             chip.set_model(model);
         }
@@ -99,6 +169,7 @@ impl Chips {
 
     /// Whether notes on sounding voices start on time ([Instrument::set_tight]).
     pub fn set_tight(&mut self, tight: bool) {
+        self.tight_now = tight;
         for chip in &mut self.chips {
             chip.set_tight(tight);
         }
@@ -111,6 +182,15 @@ impl Chips {
     }
 
     pub fn set_patch(&mut self, patch: &Patch) {
+        self.patch_now = Some(*patch);
+        // A filter output switched on or off is a spike from the chip, as tall as a loud
+        // note and a millisecond long, with or without a note: a click at a patch change
+        // (user, 2026-12-27). The sound is blended over it ([MEND_SECONDS]).
+        let outputs = Some([patch.low_pass, patch.band_pass, patch.high_pass]);
+        if self.outputs.is_some() && self.outputs != outputs {
+            self.blend();
+        }
+        self.outputs = outputs;
         for chip in &mut self.chips {
             chip.set_patch(patch);
         }
@@ -119,6 +199,86 @@ impl Chips {
     pub fn set_pitch_bend(&mut self, position: i32) {
         for chip in &mut self.chips {
             chip.set_pitch_bend(position);
+        }
+    }
+
+    /// Puts a captured note in place and gives back the one before, to be dropped off the
+    /// audio thread: dropping frees memory. Notes held on the old one are let go with it;
+    /// the chips' own notes play on. No allocation.
+    pub fn set_source(&mut self, mut source: Option<Box<Source>>) -> Option<Box<Source>> {
+        // The one that sounds goes out while the new one comes in, with the notes that are
+        // held: a cut is a click. One that was still going out is given back at once.
+        if let (Some(new), Some(old)) = (&mut source, &mut self.source) {
+            let held = old.held();
+            for note in (0..128u8).filter(|note| held[*note as usize / 64] >> (note % 64) & 1 == 1) {
+                new.note_on(note, old.level_of(note));
+            }
+            if held == [0; 2] {
+                // Nothing held: what still sounds plays to its end under the new one.
+                old.ring_out();
+            } else {
+                new.fade(false);
+                old.reset();
+                old.fade(true);
+            }
+        }
+        // One before it that still rings stays where it is when the one replaced has
+        // nothing to say: a second capture while a tail rings would cut the tail.
+        let keep = self.leaving.as_ref().is_some_and(|leaving| !leaving.silent()) && self.source.as_ref().is_some_and(|old| old.idle()) && source.is_some();
+        let old = std::mem::replace(&mut self.source, source);
+        if keep {
+            return old;
+        }
+        match old {
+            // With a successor it goes out first; with none it stops here.
+            Some(old) if self.source.is_some() => std::mem::replace(&mut self.leaving, Some(old)),
+            old => old,
+        }
+    }
+
+    /// The source that has gone out, once it is silent: for the caller to drop where
+    /// freeing memory is allowed. No allocation.
+    pub fn take_left(&mut self) -> Option<Box<Source>> {
+        if self.leaving.as_ref().is_some_and(|source| source.silent()) {
+            self.leaving.take()
+        } else {
+            None
+        }
+    }
+
+    /// Whether the grains' note should be captured again now: grains are on, the sound
+    /// is another than the one the note was captured from (a voice or modulation knob,
+    /// the chip, tight timing or the program; not the filter, which is heard as it
+    /// stands), no key is held, and it has stood so for [RECAPTURE_SECONDS] of sound, so
+    /// that a knob being turned is captured when it rests. True once for each such sound.
+    /// Counted in rendered samples: the same whatever the blocks. No allocation.
+    pub fn capture_due(&mut self) -> bool {
+        if self.stale_for < (RECAPTURE_SECONDS / MEND_SECONDS) as u32 * self.mend_samples.max(1) {
+            return false;
+        }
+        self.stale_for = 0;
+        self.stale_asked = self.stale;
+        true
+    }
+
+    /// The grains that sound ([Source::view]); zeros without a source. No allocation.
+    pub fn grain_view(&self) -> [u64; crate::grains::VIEW_WORDS] {
+        self.source.as_ref().map_or([0; crate::grains::VIEW_WORDS], |source| source.view())
+    }
+
+    pub fn has_source(&self) -> bool {
+        self.source.is_some()
+    }
+
+    /// The grain parameters, with the patch's filter and the level the grains share with
+    /// the chips. With grains on and a source, a new note plays grains; without a source
+    /// it plays the chips as ever, so nothing is silent while the first one is made. A
+    /// note keeps what it started on. No allocation.
+    pub fn set_grains(&mut self, params: &GrainParams, patch: &Patch, level: f32, bend_cents: i32) {
+        self.grains = params.on;
+        if let Some(source) = &mut self.source {
+            source.set(params, patch, level);
+            source.set_bend_cents(bend_cents);
         }
     }
 
@@ -147,7 +307,19 @@ impl Chips {
     /// ([sid_instrument::Instrument::note_on_chord]). A tied note keeps the chord of
     /// the note it is tied to. No allocation.
     pub fn note_on_chord(&mut self, note: u8, legato: bool, chord: u8) {
+        self.note_on_touch(note, legato, chord, 1.0);
+    }
+
+    /// [Chips::note_on_chord] for a note that says how hard its key was struck, 0 to 1.
+    /// Heard in the grains alone, as their level: the chip plays every note alike.
+    /// No allocation.
+    pub fn note_on_touch(&mut self, note: u8, legato: bool, chord: u8, level: f32) {
         let note = note.min(127);
+        if self.grains {
+            if let Some(source) = &mut self.source {
+                return source.note_on(note, level);
+            }
+        }
         self.note_ons += 1;
         self.started[note as usize] = self.note_ons;
         if let Some(chip) = self.holder(note) {
@@ -176,12 +348,18 @@ impl Chips {
         for chip in &mut self.chips {
             chip.note_off(note);
         }
+        if let Some(source) = &mut self.source {
+            source.note_off(note);
+        }
     }
 
     /// Releases every voice and silences the chips at once.
     pub fn reset(&mut self) {
         for chip in &mut self.chips {
             chip.reset();
+        }
+        if let Some(source) = &mut self.source {
+            source.reset();
         }
     }
 
@@ -218,6 +396,31 @@ impl Chips {
     /// No allocation.
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
         let len = left.len().min(right.len());
+        self.render_chips(&mut left[..len], &mut right[..len]);
+        // The grains on top, whenever there is a source: its engine runs whether a note is
+        // held or not, so the sound does not depend on the block size.
+        self.heard |= len > 0;
+        let now = match (self.model, &self.patch_now) {
+            (Some(model), Some(patch)) if self.grains => Some(Source::made_of(model, patch, self.tight_now)),
+            _ => None,
+        };
+        let waits = now.is_some_and(|now| Some(now) != self.stale_asked && self.source.as_ref().is_some_and(|source| source.held() == [0; 2] && source.stale(&now)));
+        if waits && now == self.stale {
+            self.stale_for = self.stale_for.saturating_add(len as u32);
+        } else {
+            self.stale = if waits { now } else { None };
+            self.stale_for = 0;
+        }
+        if let Some(source) = &mut self.source {
+            source.render_add(&mut left[..len], &mut right[..len]);
+        }
+        if let Some(source) = self.leaving.as_mut().filter(|source| !source.silent()) {
+            source.render_add(&mut left[..len], &mut right[..len]);
+        }
+    }
+
+    fn render_chips(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let len = left.len().min(right.len());
         let mut scratch = [0.0f32; CHUNK];
         let mut done = 0;
         while done < len {
@@ -241,6 +444,18 @@ impl Chips {
                     *l += sample * pan[0];
                     *r += sample * pan[1];
                 }
+            }
+            // Over a switched filter output: from the sound as it stood to the sound as it
+            // is, along a raised cosine. Sample by sample, as above.
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                if self.mend > 0 {
+                    let gone = 1.0 - self.mend as f32 / self.mend_samples as f32;
+                    let share = 0.5 - 0.5 * (std::f32::consts::PI * gone).cos();
+                    *l = self.held[0] + (*l - self.held[0]) * share;
+                    *r = self.held[1] + (*r - self.held[1]) * share;
+                    self.mend -= 1;
+                }
+                self.last = [*l, *r];
             }
             // A chip that is not playing takes its place at once: nothing is heard of it.
             for chip in self.count..MAX_CHIPS {

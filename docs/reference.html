@@ -19,8 +19,8 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<script src="theme.js?v=2026.12.5.8"></script>
-<link rel="stylesheet" href="style.css?v=2026.12.5.8">
+<script src="theme.js?v=2026.12.5.21"></script>
+<link rel="stylesheet" href="style.css?v=2026.12.5.21">
 </head>
 <body>
 
@@ -44,7 +44,7 @@
     <h1>Reference</h1>
     <p>
       This page describes the controls on the UndeadSID panel. Click a numbered area to jump to
-      its section. All 52 settings can be automated from the DAW, where some of them have longer
+      its section. All 61 settings can be automated from the DAW, where some of them have longer
       names than on the panel, so the tables list both.
     </p>
     <div class="marked">
@@ -289,6 +289,40 @@
         <tr><td>The pitch wheel</td><td>Pitch Bend</td><td>-8192 to 8191</td><td>0</td><td>Position of the wheel. It is reset to the middle when a project is opened.</td></tr>
       </table>
     </div>
+    <h3 id="grains">Grains (experimental)</h3>
+    <p>
+      The GRAINS button under the name goes to a second page, and VOICES there goes back.
+      With GRAINS on, a note plays grains of the sound in place of the chip's voices: short
+      overlapping pieces of one note of the patch, each piece a whole chip. The picture above
+      the keys shows the captured note from left to right and a bar for each grain that
+      sounds. At most 24 grains sound at once, over all held notes; when more are asked
+      for, the picture says how many were left out in the last second. The note is captured when GRAINS is switched on, when a patch is chosen and
+      when a project opens. After a voice or modulation knob is turned it is captured again by itself, a moment
+      after the last key is let go, so the next note has the new sound; notes that still
+      ring keep the old one to their ends. RECAPTURE does it at once, under held keys too. The filter's cutoff, resonance and outputs are heard at once.
+      The seven buttons beside the title are settings to start from: each sets the knobs
+      other than PLACE and switches ONCE off. The last nine factory patches are sounds written for grains: choosing one also
+      sets the grain knobs and ONCE, and switches to the 8580, whose filter they are tuned for.
+      GRAIN STRINGS, GRAIN CELLO and GRAIN BRASS are held sounds. GRAIN FELT, GRAIN PIANO,
+      GRAIN NYLON, GRAIN STEEL 12, GRAIN MARIMBA and GRAIN CLAV are struck or plucked: each
+      key is one stroke of a few grains that dies away, however long it is held, and the
+      voice's R is how fast a released key is damped. A key's velocity sets how loud its
+      grains are; the chip's own notes are all alike.
+    </p>
+    <div class="tablewrap">
+      <table class="params">
+        <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
+        <tr><td>GRAINS</td><td>Grains</td><td>Off, On</td><td>Off</td><td>Notes play grains of the sound.</td></tr>
+        <tr><td>LENGTH</td><td>Grain Length</td><td>20 to 800 ms</td><td>360 ms</td><td>How long a grain sounds. Never longer than the note itself.</td></tr>
+        <tr><td>DENSITY</td><td>Grain Density</td><td>1 to 48 /s</td><td>24 /s</td><td>Grains started a second for each held note.</td></tr>
+        <tr><td>SCATTER</td><td>Grain Scatter</td><td>0 to 1000 ms</td><td>120 ms</td><td>A grain starts within this much either side of the place.</td></tr>
+        <tr><td>PLACE</td><td>Grain Place</td><td>0 to 100 %</td><td>15 %</td><td>Where in the note the grains are taken from, from its start to its end.</td></tr>
+        <tr><td>SCAN</td><td>Grain Scan</td><td>0 to 100 %</td><td>0 %</td><td>How fast the place moves round the note. At 0 it stands still.</td></tr>
+        <tr><td>ATTACK</td><td>Grain Attack</td><td>1 to 99 %</td><td>30 %</td><td>The share of a grain that fades in. Low values cut in.</td></tr>
+        <tr><td>DETUNE</td><td>Grain Detune</td><td>0 to 100 ct</td><td>12 ct</td><td>Each grain's own pitch, within this many cents either way.</td></tr>
+        <tr><td>ONCE</td><td>Grain Once</td><td>Off, On</td><td>Off</td><td>A key goes through the note once, from PLACE at the speed of SCAN, and then falls silent. With SCAN at 0 a key is a stroke: DENSITY grains, laid over SCATTER, each the note from PLACE to its end; voice 1's R is how fast a released key is damped.</td></tr>
+      </table>
+    </div>
     <h3 id="keys">Computer keyboard</h3>
     <p>
       When the panel has focus you can play notes on the computer keyboard, using the same layout
@@ -306,7 +340,7 @@
   <div class="container">
     <h2><span class="num">7</span>Patches</h2>
     <p>
-      Use the arrows to step through the 26 factory patches. A small square after the name shows
+      Use the arrows to step through the 35 factory patches. A small square after the name shows
       that you have changed the patch since loading it. Your changes are saved with the DAW
       project.
     </p>

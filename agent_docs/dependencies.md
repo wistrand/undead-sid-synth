@@ -112,6 +112,10 @@ No new crate. `sid-web` depends on `sid-params` and on `sid-editor` with `defaul
 
 No external crate: `sid-lab` links `sid-core`, `sid-player` (with its `mos6502`), `sid-grains` (the granular engine, for the Grains card, 2026-12-27; it depends on `sid-core` alone) and, for the keyboard (2026-12-20), `sid-params` with its `tune` feature (and so `sid-instrument`), all own code. `docs/sid_lab.wasm` carries nothing else, and the plugin does not link it.
 
+## Grains in the plugin (`sid-params`), 2026-12-27
+
+No external crate. `sid-params` now links `sid-grains` and `sid-core` by name, always (before, `sid-core` came with the `tune` feature): own code from the sibling checkout, Apache-2.0, `sid-grains` depending on `sid-core` alone. So the plugin, the standalone, the web page's wasm and the lab's all carry the granular engine. `Cargo.lock` gains no package from outside. `scripts/dep-review.sh` has not been run since.
+
 ## Tune loading (`sid-params` feature `tune`), 2026-12-13
 
 No external crate. The feature links `sid-player` and its `mos6502` core from the sibling checkout (own code, Apache-2.0, zero dependencies) into the plugin's editor build, the standalone player and the web page's wasm. The plugin built with `--no-default-features` does not link them. `sid-standalone` also links `specmetric` for the `--wav` comparison. `sid-params` with `tune` links `sid-instrument` directly as well, for the program types, and since 2026-12-14 names `sid-core` (already linked through `sid-instrument`; own code, zero dependencies) to render a tune's sampled sound for the export. `Cargo.lock` gained that one edge and no crate.
@@ -137,3 +141,13 @@ All four are compatible with this project's Apache-2.0 license.
 - Never put "VST" in the product or company name. Using the name or logo is optional under MIT, but any use must follow Steinberg's usage guidelines. "VST3" as a format description is fine.
 - Always ship a third-party notices file with the copyright notices of the SDK bindings and every linked crate. MIT requires it.
 - The transitive dependencies of `baseview` and `softbuffer` were listed on 2026-12-12: no GPL, LGPL or MPL crate on any target. See this file for the counts and the notices still to write.
+
+## The standalone's window title, class and icon (`x11rb`), 2026-12-27
+
+`sid-editor` depends on `x11rb` 0.13.2 directly, on Linux only and behind feature `window`, with no feature of its own asked for (user, 2026-12-27). It was in the tree already through `baseview` and `softbuffer` at that version: `Cargo.lock` gained one line, the name under `sid-editor`, and no crate. License MIT OR Apache-2.0.
+
+- Why: `baseview` sets `WM_NAME` alone. GNOME under Wayland showed the standalone's window with no title (user, `xprop`: `_NET_WM_NAME` and `WM_CLASS` not found).
+- `name_window` in `crates/sid-editor/src/open.rs` sets `_NET_WM_NAME`, `WM_CLASS` ("undead-sid", "UndeadSID") and `_NET_WM_ICON` (the panel's logo at 30, 60 and 120 pixels, `panel::logo_icon`) over a connection of its own, for the standalone only. The plugin's window is a child of the host's and is left alone.
+- GNOME showed the title after this but not the icon (user, 2026-12-27): it takes the icon from the desktop entry whose `StartupWMClass` is the window's class. `scripts/install-desktop.sh` (user-run) writes one for the user, with `docs/logo.svg` as the icon.
+- Always keep it on the version `baseview` uses, so that it stays one crate.
+- Not checked by an agent: the window is the user's to look at.

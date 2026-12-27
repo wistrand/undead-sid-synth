@@ -58,6 +58,9 @@ pub enum Gesture {
     /// The patch now loaded has this register program, or none. Not a parameter: the
     /// plugin carries it to its instrument and into its saved state.
     Program(Option<ProgramBytes>),
+    /// The grains' note is to be captured again from the sound as it stands (the panel's
+    /// RECAPTURE button, and a patch chosen while grains are on). Not a parameter.
+    Capture,
 }
 
 /// A register program as the editor passes it on: bytes it does not look into.
@@ -250,6 +253,20 @@ pub struct VoiceMap {
     pub sync: usize,
 }
 
+/// Which parameter index each control of the grains page edits.
+#[derive(Clone, Copy, Default)]
+pub struct GrainMap {
+    pub on: usize,
+    pub length: usize,
+    pub density: usize,
+    pub scatter: usize,
+    pub place: usize,
+    pub scan: usize,
+    pub attack: usize,
+    pub detune: usize,
+    pub once: usize,
+}
+
 /// Which parameter index each control of the panel edits.
 #[derive(Clone, Copy)]
 pub struct ParamMap {
@@ -278,6 +295,8 @@ pub struct ParamMap {
     /// How many chips play, and how far they are spread over left and right.
     pub chips: usize,
     pub spread: usize,
+    /// The instrument as grains: the second page.
+    pub grains: GrainMap,
     pub voices: [VoiceMap; 3],
 }
 
@@ -297,6 +316,9 @@ pub struct EditorParams {
     pub map: ParamMap,
     /// Factory patches, in selector order. May be empty: then there is no selector.
     pub patches: Vec<PatchInfo>,
+    /// The grains page's presets, in button order: a name and the grain settings it
+    /// sets (no program). May be empty: then there are no buttons.
+    pub grain_presets: Vec<PatchInfo>,
     /// Starts reading the bytes of a file dropped on the panel as a tune, whose instruments
     /// the selector then lists after the factory patches. None where there is nothing to
     /// read them with.

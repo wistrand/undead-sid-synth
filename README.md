@@ -34,7 +34,7 @@ No installer, no account, no sample packs, no internet connection.
 - A tight switch that starts fast notes on time. Off, they can be up to 33 ms late, as on
   the chip
 - 6581 or 8580, selectable
-- Its own pixel-art interface with an oscilloscope, a keyboard and 26 factory patches, and
+- Its own pixel-art interface with an oscilloscope, a keyboard and 35 factory patches, and
   a plugin build without it for hosts that show their own controls
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
   can edit, or as the frame-by-frame register program the tune used. Step through the

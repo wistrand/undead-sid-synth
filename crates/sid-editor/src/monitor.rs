@@ -89,7 +89,14 @@ pub struct Monitor {
     /// The other direction: one bit per note held on the editor's keyboard. The audio
     /// thread reads it at the start of each block and plays the differences.
     keys: [AtomicU64; 2],
+    /// The grains that sound, as the audio side packs them ([GRAIN_WORDS] words: see
+    /// `sid_params::grains::Source::view`); all zero where there are none.
+    grains: [AtomicU64; GRAIN_WORDS],
 }
+
+/// Words of the grains' picture: one for the whole and one a grain, 24 grains at the most
+/// (`sid_params::grains::GRAINS`; a test there holds the two together).
+pub const GRAIN_WORDS: usize = 25;
 
 impl Monitor {
     pub fn new() -> Arc<Monitor> {
@@ -111,6 +118,7 @@ impl Monitor {
             notes: std::array::from_fn(|_| AtomicU8::new(NO_NOTE)),
             chips: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU8::new(0))),
             keys: [AtomicU64::new(0), AtomicU64::new(0)],
+            grains: std::array::from_fn(|_| AtomicU64::new(0)),
         })
     }
 
@@ -272,6 +280,19 @@ impl Monitor {
                 slot.store(*byte, Ordering::Relaxed);
             }
         }
+    }
+
+    /// Audio thread: the grains that sound. Stored whether or not anyone looks.
+    pub fn push_grains(&self, words: &[u64; GRAIN_WORDS]) {
+        for (slot, word) in self.grains.iter().zip(words) {
+            slot.store(*word, Ordering::Relaxed);
+        }
+    }
+
+    /// The grains that sound, for the grains page. A grain read while the audio side
+    /// writes may be of two moments: it is a picture.
+    pub fn grains(&self) -> [u64; GRAIN_WORDS] {
+        std::array::from_fn(|index| self.grains[index].load(Ordering::Relaxed))
     }
 
     /// A count that moves while the audio side runs.

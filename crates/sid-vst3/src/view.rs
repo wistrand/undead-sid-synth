@@ -20,6 +20,13 @@ const PUMP_INTERVAL: u64 = 16;
 /// Hands queued gestures to the host. Runs on the host's main thread only.
 fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>, program: &Option<Arc<Slot>>) {
     shared.drain_gestures(|gesture| {
+        if let Gesture::Capture = gesture {
+            // To the processor's maker of the grains' note, through the slot the two share.
+            if let Some(slot) = program {
+                slot.ask_grains();
+            }
+            return;
+        }
         if let Gesture::Program(bytes) = gesture {
             // Not the host's business except that the project has changed. Without the
             // slot (processor in another process) the patch plays as its knobs.
@@ -42,6 +49,7 @@ fn drain(shared: &Shared, handler: &Option<ComPtr<IComponentHandler>>, program: 
                 Gesture::GroupBegin => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |group| group.startGroupEdit()),
                 Gesture::GroupEnd => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |group| group.finishGroupEdit()),
                 Gesture::Program(_) => handler.cast::<IComponentHandler2>().map_or(kResultFalse, |host| host.setDirty(1)),
+                Gesture::Capture => kResultOk,
             };
         }
     });

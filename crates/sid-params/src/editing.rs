@@ -50,6 +50,17 @@ pub fn editor_params() -> EditorParams {
         tight: index(params::TIGHT),
         chips: index(params::CHIPS),
         spread: index(params::SPREAD),
+        grains: sid_editor::GrainMap {
+            on: index(params::GRAINS),
+            length: index(params::GRAIN_LENGTH),
+            density: index(params::GRAIN_DENSITY),
+            scatter: index(params::GRAIN_SCATTER),
+            place: index(params::GRAIN_PLACE),
+            scan: index(params::GRAIN_SCAN),
+            attack: index(params::GRAIN_ATTACK),
+            detune: index(params::GRAIN_DETUNE),
+            once: index(params::GRAIN_ONCE),
+        },
         voices: [voice(0), voice(1), voice(2)],
     };
     let patches = crate::patches::FACTORY
@@ -60,10 +71,23 @@ pub fn editor_params() -> EditorParams {
             program: None,
         })
         .collect();
+    // The grains page's presets, as the values their knobs take.
+    let grain_presets = crate::grains::PRESETS
+        .iter()
+        .map(|(name, values, attack)| {
+            let ids = [params::GRAIN_LENGTH, params::GRAIN_DENSITY, params::GRAIN_SCATTER, params::GRAIN_SCAN, params::GRAIN_DETUNE];
+            // A preset is a stream: with ONCE left on from a stroke its density would be the
+            // grains of one key.
+            let pairs = ids.into_iter().zip(*values).chain(attack.map(|attack| (params::GRAIN_ATTACK, attack))).chain([(params::GRAIN_ONCE, 0)]);
+            let values = pairs.filter_map(|(id, plain)| params::index_of(id).and_then(|at| params::def(at).map(|def| (at, def.to_normalized(plain))))).collect();
+            PatchInfo { name: name.to_string(), values, program: None }
+        })
+        .collect();
     EditorParams {
         infos,
         map,
         patches,
+        grain_presets,
         #[cfg(feature = "tune")]
         load_tune: Some(load_tune),
         #[cfg(feature = "tune")]

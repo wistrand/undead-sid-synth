@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.5.8';
-import { edited } from './lab-edited.js?v=2026.12.5.8';   // shared with lab-worklet.js
+const VERSION = '2026.12.5.21';
+import { edited } from './lab-edited.js?v=2026.12.5.21';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -1540,7 +1540,11 @@ function grainSettings() {
   // The level follows the overlap, so that many grains are not louder than few.
   const length = grainLength();
   const overlap = Math.max(1, grainSet.density * length / 1000);
-  return { frozen: grainSet.frozen || grainStill(), scan: grainSet.scan / 100, length, attack: grainSet.attack / 100, density: grainSet.density, scatter: grainScatter(), pitch: grainSet.pitch * 100, detune: grainSet.detune, cutoff: grainSet.cutoff * 100, filter: grainSet.filter, kind: grainSet.kind, filterCutoff: grainFilterNow().cutoff, resonance: grainFilterNow().resonance, jitter: 0.35, level: 1 / Math.sqrt(overlap) };
+  // Over an instrument the scan goes round, and every grain starts, inside the part of the
+  // sound a grain still ends in ('bounds' in grains.rs): the recording runs on after the
+  // sound, and left to its end the grains were silent for most of every round of a short
+  // sound (the user, 2026-12-27). Place and the slide keep the scatter's width from its edges.
+  return { from: grainNote ? 0 : -1, to: grainNote ? Math.max(1, grainSpan()) : -1, frozen: grainSet.frozen || grainStill(), scan: grainSet.scan / 100, length, attack: grainSet.attack / 100, density: grainSet.density, scatter: grainScatter(), pitch: grainSet.pitch * 100, detune: grainSet.detune, cutoff: grainSet.cutoff * 100, filter: grainSet.filter, kind: grainSet.kind, filterCutoff: grainFilterNow().cutoff, resonance: grainFilterNow().resonance, jitter: 0.35, level: 1 / Math.sqrt(overlap) };
 }
 function showGrains(text) {
   const on = $('grainsOn');
@@ -1697,15 +1701,6 @@ function onGrains(m) {
   } else if (grains) {
     grainView = { views: m.views, rate: m.rate, at: performance.now(), cycle: m.cycle };
     if (!grainSet.frozen && !grainNote) { cursor = Math.max(0, Math.min(m.cycle, end)); reveal(cursor); }
-    // Over an instrument the scan goes round inside the sound: the recording runs on after
-    // it, and left to the end of that the grains were silent for most of every round of a
-    // short sound (the user, 2026-12-27). The same stretch as Place and the slide have. The
-    // turn is up to a report late, some 30 ms. A sound no longer than a grain has no
-    // stretch to go through: the position stands at its start.
-    if (!grainSet.frozen && grainNote) {
-      const from = grainAt(0), to = grainAt(1);
-      if (!grainStill() && (m.cycle > to || m.cycle < from - 1)) { node.port.postMessage({ type: 'grains-seek', at: from }); grainView.cycle = from; }
-    }
     dirty = true;
     $('grainsSay').textContent = m.sounding + ' grains of ' + (grainNote ? (score?.patches[grainsOf]?.name ?? 'an instrument') + (grainLength() < grainSet.length ? ' (' + Math.round(grainLength()) + ' ms long, as its note is)' : '') : 'the tune') + ', made in ' + (grainsMs / 1000).toFixed(1) + ' s' + (m.dropped ? ', ' + m.dropped + ' left out for want of a chip (at most 12 sound at once)' : '');
   }

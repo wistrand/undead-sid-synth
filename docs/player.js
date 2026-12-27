@@ -4,7 +4,7 @@
 // second instance of the same module is the instrument. The exports are documented in
 // crates/sid-web/src/lib.rs. Without wasm or with scripts off, the screenshot stays.
 (async () => {
-  const VERSION = '2026.12.5.8';
+  const VERSION = '2026.12.5.21';
   const PANEL_WIDTH = 480, PANEL_HEIGHT = 422;
   const FULLSCREEN_KEY = 'KeyF';  // not one of the panel's note keys
   // The demo's recordings: starting one stops the other, so they are heard in turn.
@@ -115,10 +115,12 @@
     // The register program of a tune patch, when the panel's PROGRAM switch is on.
     const program = new Uint8Array(x.memory.buffer, x.ui_program(), x.program_message_length()).slice();
     if (broken) return;
-    const now = values.join() + '|' + keys.join() + '|' + program.join();
+    // How often the grains page asked for its note again.
+    const captures = x.ui_captures();
+    const now = values.join() + '|' + keys.join() + '|' + program.join() + '|' + captures;
     if (now === sent) return;
     sent = now;
-    last = { type: 'state', values, keys, program };
+    last = { type: 'state', values, keys, program, captures };
     node.port.postMessage(last);
   };
   const start = async () => {

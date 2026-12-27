@@ -484,6 +484,15 @@ pub extern "C" fn grains_bus(on: i32, follow: i32, cutoff: u32, resonance: u32, 
     }
 }
 
+/// The stretch the scan and the grains' starts stay in, in cycles: see [grains::Grains::bounds].
+/// `to` not after `from`: the whole recording.
+#[no_mangle]
+pub extern "C" fn grains_bounds(from: f64, to: f64) {
+    if let Some(grains) = global!(GRAINS).as_mut() {
+        grains.bounds(if from.is_finite() { from } else { -1.0 }, if to.is_finite() { to } else { -1.0 });
+    }
+}
+
 /// With `on`, grains start for the notes held with [grains_note] only.
 #[no_mangle]
 pub extern "C" fn grains_gated(on: i32) {
