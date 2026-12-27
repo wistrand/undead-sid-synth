@@ -117,6 +117,15 @@ onmessage = (e) => {
     if (m.clock && x.lab_clock) x.lab_clock(m.clock);
     if (m.job === 'trace') trace(m);
     else if (m.job === 'notes') notes(m);
+    else if (m.job === 'grain') {
+      // One note of an instrument of the song this worker analyzed, for the page's grains.
+      // Its failure is its own answer: 'failed' means the notes or their replay to the page.
+      try {
+        if (!x.grains_instrument || !x.grains_instrument(m.patch, m.mos8580)) throw new Error(x.grains_instrument ? text() : 'this page\'s program has no grains');
+        const writes = words(x.grains_instrument_writes(), x.grains_instrument_writes_length());
+        postMessage({ type: 'grain', patch: m.patch, run: m.run, writes, ...JSON.parse(text()) }, [writes.buffer]);
+      } catch (err) { postMessage({ type: 'grain', patch: m.patch, run: m.run, error: String(err && err.message || err) }); }
+    }
     else if (m.original) replay(m);
     else if (m.job === 'export') exportTune(m);
     else if (m.job === 'states') {

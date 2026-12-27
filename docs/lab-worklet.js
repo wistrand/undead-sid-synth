@@ -5,7 +5,7 @@
 // each of the two: they start with the registers as they were, without a saved state, play
 // the same samples and are summed. Each chip has its own mutes, held registers and
 // transpositions; the pitch is one for all.
-import { edited } from './lab-edited.js?v=2026.12.5r';   // how held registers change a write
+import { edited } from './lab-edited.js?v=2026.12.5.8';   // how held registers change a write
 let CLOCK = 985248;   // of the machine the recording is of; the page says when it is the NTSC one
 const REPORT_SAMPLES = 1024;
 const PREPARE = 384;                   // samples a preparing chip plays per block, unheard
@@ -52,6 +52,61 @@ class LabProcessor extends AudioWorkletProcessor {
     this.next = null;         // the same, being prepared, with {to, swapAt}
     this.at = 0;              // where playback is, in cycles
     this.since = 0;
+    this.endGrains();
+  }
+
+  // ---- grains (crates/sid-lab/src/grains.rs): in place of the recording's own sound ----
+
+  // Makes the grains of one chip's writes of the take that plays. It runs the whole recording
+  // once, here on the audio thread, where the engine has to live: seconds without sound,
+  // which is why the tune is stopped first.
+  startGrains(m) {
+    const x = this.x, take = this.takes[this.take];
+    if (!x.grains_begin) throw new Error('this page\'s program has no grains');
+    this.playing = false;
+    this.next = null;
+    this.leaving = null;
+    this.heard = null;
+    this.endGrains();
+    const chip = m.chip || 0, began = Date.now();
+    // An instrument's one note, where the page sends it; else the tune:
+    // the first chip's writes as they are; another chip's picked out of the others', without the chip's number.
+    const parts = m.writes ? [m.writes] : chip === 0 ? take.parts : take.extra.map((writes) => {
+      const own = new Uint32Array(writes.length);
+      let count = 0;
+      for (let i = 0; i < writes.length; i += 2) if ((writes[i + 1] >> 16 & 3) === chip) { own[count++] = writes[i]; own[count++] = writes[i + 1] & 0xFFFF; }
+      return own.subarray(0, count);
+    });
+    const words = parts.reduce((sum, writes) => sum + writes.length, 0);
+    const at = x.lab_input(words * 4);
+    if (!at) throw new Error('the recording has too many writes for grains');
+    let to = at;
+    for (const writes of parts) {
+      new Uint8Array(x.memory.buffer, to, writes.byteLength).set(new Uint8Array(writes.buffer, writes.byteOffset, writes.byteLength));
+      to += writes.byteLength;
+    }
+    x.grains_begin(words / 2, m.writes ? m.end : take.end, this.mos8580, sampleRate);
+    // 'root': the note an instrument's recording is of; keys then play intervals from it.
+    this.grains = { since: 0, frozen: true, run: m.run, root: m.writes && m.root !== null && m.root !== undefined ? m.root : -1 };
+    this.setGrains(m.settings);
+    x.grains_gated(m.gated ? 1 : 0);
+    x.grains_seek(m.at);
+    this.port.postMessage({ type: 'grains', on: true, run: m.run, ms: Date.now() - began });
+  }
+
+  setGrains(s) {
+    this.grains.frozen = s.frozen;
+    // The shared filter first: grains_set keeps it.
+    if (this.x.grains_bus) this.x.grains_bus(s.filter !== 'own' ? 1 : 0, s.filter === 'tune' ? 1 : 0, s.filterCutoff, s.resonance, s.kind);
+    this.x.grains_set(s.frozen ? 1 : 0, s.scan, s.length, s.density, s.scatter, s.pitch, s.detune, s.cutoff, s.jitter, s.level, s.attack ?? 0.5);
+  }
+
+  endGrains() {
+    if (!this.grains) return;
+    const run = this.grains.run;
+    this.grains = null;
+    if (this.x) this.x.grains_end();
+    this.port.postMessage({ type: 'grains', on: false, run });
   }
 
   blank() { return { parts: [], extra: [], end: 0, complete: false, states: [[], []], others: [[[], []], [[], []]] }; }
@@ -75,6 +130,19 @@ class LabProcessor extends AudioWorkletProcessor {
       this.chips = Math.max(1, Math.min(3, m.chips || 1));
       this.x.lab_clock(m.clock);
       this.settle = Math.ceil(this.x.chip_settle() * CLOCK / sampleRate) + 2;
+    } else if (m.type === 'grains') {
+      if (m.on) this.startGrains(m); else this.endGrains();
+    } else if (m.type === 'grains-set') {
+      if (this.grains) this.setGrains(m.settings);
+    } else if (m.type === 'grains-gated') {
+      if (this.grains) this.x.grains_gated(m.on ? 1 : 0);
+    } else if (m.type === 'grains-note') {
+      // note -1: every note let go.
+      if (this.grains) { if (m.note < 0) for (let note = 0; note < 128; note++) this.x.grains_note(note, 0, -1, 0, 0); else this.x.grains_note(m.note, m.cents ?? m.note * 100, this.grains.root, m.level ?? 1, m.on ? 1 : 0); }
+    } else if (m.type === 'grains-place') {
+      if (this.grains && this.x.grains_note_position) this.x.grains_note_position(m.note, m.cycles);
+    } else if (m.type === 'grains-seek') {
+      if (this.grains) this.x.grains_seek(m.at);
     } else if (m.type === 'reset') {
       this.reset();
       this.mos8580 = m.mos8580;
@@ -86,6 +154,7 @@ class LabProcessor extends AudioWorkletProcessor {
       take.complete = m.complete;
       if (m.renew && m.take === this.take) this.renew();
     } else if (m.type === 'retake') {
+      if (m.take === this.take) this.endGrains();
       // Made again (the lab's edited instruments): the chips that play it start over there.
       this.takes[m.take] = this.blank();
     } else if (m.type === 'states') {
@@ -95,6 +164,7 @@ class LabProcessor extends AudioWorkletProcessor {
       this.loop = m.loop;
       if (this.next && this.next.swapAt !== null) this.next = null;
     } else if (m.type === 'play') {
+      this.endGrains();
       this.playing = true;
       this.jump(m.at);
     } else if (m.type === 'jump') {
@@ -106,11 +176,13 @@ class LabProcessor extends AudioWorkletProcessor {
       this.leaving = this.heard;
       this.heard = null;
     } else if (m.type === 'model') {
+      this.endGrains();
       this.mos8580 = m.mos8580;
       this.renew();
     } else if (m.type === 'mutes') {
       this.mutesOf[m.chip || 0] = m.mutes;
       this.mutes = this.mutesOf[0];
+      if (m.take !== this.take) this.endGrains();
       this.take = m.take;
       this.renew();
     } else if (m.type === 'edits') {
@@ -420,6 +492,20 @@ class LabProcessor extends AudioWorkletProcessor {
     if (this.leaving) {
       add(this.leaving, -1);
       this.leaving = null;
+    }
+    if (this.grains) {
+      const left = x.grains_render(n), right = x.grains_right();
+      out[0].set(new Float32Array(x.memory.buffer, left, n));
+      if (out[1]) out[1].set(new Float32Array(x.memory.buffer, right, n));
+      this.grains.since += n;
+      // Some thirty times a second, for the card's picture: the page runs it on by the clock between two.
+      if (this.grains.since >= 1536) {
+        this.grains.since = 0;
+        const sounding = x.grains_view();
+        const views = new Uint32Array(x.memory.buffer, x.grains_views(), sounding * 4).slice();
+        this.port.postMessage({ type: 'grains-at', cycle: x.grains_cursor(), sounding, views, dropped: x.grains_dropped(), rate: sampleRate }, [views.buffer]);
+      }
+      return;
     }
     if (!this.playing) return;
 

@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.5r';
-import { edited } from './lab-edited.js?v=2026.12.5r';   // shared with lab-worklet.js
+const VERSION = '2026.12.5.8';
+import { edited } from './lab-edited.js?v=2026.12.5.8';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -94,7 +94,10 @@ let workers = [];
 let mos8580 = 0;
 let progress = {};
 
+// Set where the grains are (below): this runs once before they exist.
+let grainsClear = () => {};
 function clearRecording() {
+  grainsClear();
   keyboard?.instruments(null);
   instrumentsMade = null;
   soundsMade = null; edits = {}; editKey = null;
@@ -186,6 +189,7 @@ function scoreOf(song, chip) {
 // mutes, the held registers, the transpositions and the extracted notes are the first chip's.
 function setShown(which) {
   if (which === shown || which >= (about?.chips || 1)) return;
+  if (grains || grainsMaking) grainsStop();   // they are of the chip that was shown
   voicesBy[shown] = mutedVoices;
   for (const it of rows) it.leave?.(shown);
   shown = which;
@@ -913,6 +917,7 @@ function showMatch() {
 }
 
 function onNotes(m, it) {
+  if (m.type === 'grain') return onGrainNote(m);
   if (m.type !== 'progress') it.busy = false;
   if (m.type === 'failed' && replaying) {
     replaying = false;
@@ -1240,14 +1245,17 @@ function noEdits() {
 }
 
 function onSound(m) {
-  if (m.type === 'at') heard = { cycle: m.cycle, time: m.time };
+  if (m.type === 'grains' || m.type === 'grains-at') onGrains(m);
+  else if (m.type === 'at') heard = { cycle: m.cycle, time: m.time };
   else if (m.type === 'started') { progress.approximate = !m.exact; tell(); }
   else if (m.type === 'ended') { pause(); cursor = end; dirty = true; }
-  else if (m.type === 'stopped') { pause(); say('The sound stopped: ' + m.text + '. Reload the page to start it again.', true); }
+  else if (m.type === 'stopped') { grainsStop(); pause(); say('The sound stopped: ' + m.text + '. Reload the page to start it again.', true); }
 }
 
 async function play() {
   if (playing || !end) return;
+  // The grains play in place of the tune: one or the other.
+  if (grains || grainsMaking) grainsStop();
   if (cursor >= end - CLOCK / 50 && complete) cursor = loop ? loop[0] : 0;
   const fresh = !node;
   playing = true;
@@ -1272,6 +1280,461 @@ function pause() {
   if (node) node.port.postMessage({ type: 'pause' });
   updateButtons();
   dirty = true;
+}
+
+// ---- grains: the tune as grains at the position (crates/sid-lab/src/grains.rs, over
+// `undead-sid`'s granular engine). The worklet plays them in place of the tune. ----
+// The presets are that engine's plan's: starting points, not measured choices.
+const GRAIN_ROWS = [
+  // key, label, lowest, highest, step, what a value reads as, a title
+  ['length', 'Length', 20, 800, 5, (v) => v + ' ms', 'How long a grain sounds'],
+  ['density', 'Density', 1, 48, 1, (v) => v + ' /s', 'Grains started a second'],
+  ['scatter', 'Scatter', 0, 1000, 5, (v) => v + ' ms', 'A grain starts within this much either side of the position'],
+  ['attack', 'Attack', 1, 99, 1, (v) => v + ' %, ' + Math.round(v / 100 * grainLength()) + ' ms', 'The share of a grain its window rises for; the rest it falls. 50: even. Low: each grain cuts in, and a short sound is heard from its start'],
+  ['pitch', 'Pitch', -24, 24, 1, (v) => (v > 0 ? '+' : '') + v + ' st', 'Every grain\'s pitch, in semitones'],
+  ['detune', 'Detune', 0, 700, 1, (v) => v + ' ct', 'Each grain\'s own pitch, within this many cents either way'],
+  ['filter', 'Filter', [['set', 'Shared, set here'], ['tune', 'Shared, as the tune\'s'], ['own', 'Each grain\'s own']], 0, 0, null, 'Shared: the grains\' voices go past their own filters and meet in one filter of the chip\'s kind, so that they distort against each other as the voices of one chip do. As the tune\'s: its cutoff, resonance and kind are the tune\'s at the position; where the tune uses no filter, nothing is filtered. Each grain\'s own: every grain filters as the tune did where it was cut.'],
+  ['cutoff', 'Cutoff shift', -24, 24, 1, (v) => (v > 0 ? '+' : '') + v + ' st', 'The filter\'s cutoff, moved in semitones'],
+  ['scan', 'Scan', 0, 100, 1, (v) => v + ' %', 'How fast the position moves through the tune when not frozen, against the tune\'s own speed'],
+  ['pressTo', 'Pressure', [['level', 'Level of the note'], ['cutoff', 'Opens the filter'], ['off', 'Nothing']], 0, 0, null, 'What a MIDI key\'s pressure does. Level: each note louder under its finger. Opens the filter: the hardest pressed finger opens the shared filter from the cutoff set above towards fully open; with the filter "Shared, set here".'],
+  ['slideTo', 'Slide', [['place', 'Place of the grains'], ['cutoff', 'Filter cutoff'], ['resonance', 'Filter resonance'], ['off', 'Nothing']], 0, 0, null, 'What a finger\'s slide along its key does on an MPE keyboard. Place: that note\'s grains are taken from elsewhere. Filter cutoff or resonance: the shared filter\'s, set by the finger that is furthest along, in place of the one set above while a finger is down; with the filter "Shared, set here".'],
+  ['reach', 'Slide reach', 0, 10, 0.1, (v) => v.toFixed(1) + ' s', 'On an MPE keyboard, how far a finger\'s slide along its key moves that note\'s grains from the position, either way'],
+  ['place', 'Place', 0, 100, 1, (v) => v + ' %', 'With an instrument chosen: where in its note the grains are taken from when frozen, from its start to its end'],
+];
+const GRAIN_PRESETS = {
+  'Amber haze': { frozen: false, length: 360, density: 24, scatter: 240, pitch: 0, detune: 24, cutoff: 0 },
+  'Frozen glass': { frozen: true, length: 520, density: 26, scatter: 65, pitch: 12, detune: 9, cutoff: 7 },
+  'Bit rain': { frozen: false, length: 65, density: 38, scatter: 1000, pitch: 7, detune: 700, cutoff: 10 },
+  'Low orbit': { frozen: false, length: 590, density: 18, scatter: 400, pitch: -12, detune: 14, cutoff: -9 },
+  'Single grain': { frozen: true, length: 240, density: 2, scatter: 0, pitch: 0, detune: 0, cutoff: 0 },
+};
+const grainSet = { frozen: true, attack: 30, length: 360, density: 24, scatter: 120, pitch: 0, detune: 12, cutoff: 0, scan: 25, place: 15, reach: 2, pressTo: 'cutoff', slideTo: 'place', filter: 'set', kind: 0x10, filterCutoff: 1024, resonance: 8 };
+// What the grains are of, or would be if they were started now: an instrument's number, or -1.
+const grainsWould = () => (songWorker && workers.includes(songWorker) ? instrument : -1);
+const grainSource = () => (grains || grainsMaking ? grainsOf : grainsWould());
+// Why a row has no effect as things stand, for the rows that can be so: such a row is shown
+// off, with the reason, so that no slider moves without being heard.
+const GRAIN_OFF = {
+  shared: () => (grainSet.filter !== 'set' ? 'Used with the filter "Shared, set here"' : ''),
+  cutoff: () => (grainSet.filter === 'set' ? 'The shared filter is set here: its cutoff is the one above' : ''),
+  scan: () => (grainSet.frozen ? 'Frozen: the position stands still' : ''),
+  reach: () => (grainSet.slideTo !== 'place' ? 'Used when the slide moves the place of the grains' : grainSource() >= 0 ? 'Over an instrument a finger\'s slide covers its whole note, from its start to its end' : ''),
+  place: () => (grainSource() < 0 ? 'For an instrument chosen in the list; the grains of the tune are taken at the timeline\'s position' : ''),
+};
+// What the grains that sound are of: an instrument's number (its one note alone, { end } in
+// cycles), or -1 for the tune. They are of the instrument chosen in the list, as the Keyboard
+// card plays that one; with none chosen, of the tune at the position.
+let grainsOf = -1, grainNote = null;
+// Place is a share of the note's sound, not of its recording, which runs on while it dies away.
+// And of the part of it a grain can start in and still end inside the sound: placed at the
+// sound's end, a grain played what comes after it, which is nothing (the user, 2026-12-27:
+// on a 1080 ms bass the far end of a pad's slide was near silent). The scatter either side
+// is kept inside too, and is no wider than fits.
+const grainSpan = () => Math.max(0, grainNote.sound - grainLength() * CLOCK / 1000);
+const grainScatter = () => (grainNote ? Math.min(grainSet.scatter, grainSpan() / CLOCK * 1000 / 2) : grainSet.scatter);
+const grainAt = (share) => { const edge = grainScatter() * CLOCK / 1000; return edge + (grainSpan() - 2 * edge) * share; };
+const grainPlace = () => grainAt(grainSet.place / 100);
+// An instrument's sound with no stretch to scan (no longer than a grain): the position stands
+// at Place whatever Frozen says.
+const grainStill = () => Boolean(grainNote) && grainAt(1) - grainAt(0) <= CLOCK / 100;
+// Where a held note's grains are taken from, in cycles from the position, by its finger's slide.
+const grainSlideCycles = (value) => (grainNote ? grainAt(value) - (grainSet.frozen ? grainPlace() : 0) : (value - 0.5) * 2 * grainSet.reach * CLOCK);
+// A grain's length as it is played. Over an instrument no longer than the note's sound: a
+// drum of 40 ms under a 360 ms grain is all under the rise of the grain's window, and was
+// not heard at all (the user, 2026-12-27; measured after, 0.017 against 0.31 at 40 ms).
+const grainLength = () => (grainNote ? Math.min(grainSet.length, Math.max(20, grainNote.sound / CLOCK * 1000)) : grainSet.length);
+let grains = false, grainsMaking = false, grainsMs = 0, grainsKeys = true;
+// Each start has a number, and the player's answers carry it: a start, a stop and another
+// start can follow each other faster than the player answers, and an answer to an earlier
+// start is not about the grains asked for now.
+let grainsRun = 0;
+grainsClear = () => { if (grains || grainsMaking) grainsStop(); };
+// The Keyboard card's notes, when the grains take them (lab-keys.js, 'grab').
+// 'level' and 'cents' are the note's own touch from a MIDI keyboard: how hard it was struck and
+// is pressed, and its pitch with its bend.
+function grainKey(note, on, level = 1, cents = note * 100, pressure = -1) {
+  if (note < 0) { grainSlides.clear(); grainPresses.clear(); grainTouches.clear(); } else if (!on) { grainSlides.delete(note); grainPresses.delete(note); grainTouches.delete(note); }
+  if (!grains || !grainsKeys) return false;
+  if (on) grainTouch(note, level, cents, pressure, true);
+  node.port.postMessage({ type: 'grains-note', note, on, level: grainLevel(level, on && pressure >= 0 ? 0 : -1), cents });
+  grainFilterSend();
+  return on;
+}
+// Where each held note's finger is along its key (MPE's slide), 0 to 1: that note's grains
+// are taken from a place of their own. Over an instrument the finger is a place in its note,
+// from start to end whatever Place says; over the tune a stretch round the position.
+const grainSlides = new Map();
+// Each held MIDI note's pressure, 0 to 1 (not there: none heard).
+const grainPresses = new Map();
+// The pressure as it is used is not the pressure as it comes. A pad's strike is itself a
+// burst of pressure, near full for a moment: taken as it comes it opened the filter, or
+// raised the level, at the very start of every note, and a pad cut in far harder than a key
+// (the user, 2026-12-27). So a note's pressure counts from PRESS_AFTER ms after its start,
+// and is followed at a pace (about PRESS_GLIDE ms to get most of the way). 'grainPresses'
+// has the pressure in use; 'grainTouches' what came, and the note's level and pitch to send
+// it again with.
+// It rises slower than it falls, and the filter opens by its square (grainFilterNow): a pad
+// held with any weight sends most of its range at once, and the filter still cut in hard
+// after the wait (the user, 2026-12-27).
+const PRESS_AFTER = 140, PRESS_RISE = 320, PRESS_GLIDE = 90, PRESS_TICK = 20;
+const grainTouches = new Map();
+let grainPressTimer = 0;
+function grainTouch(note, level, cents, pressure, first) {
+  const it = grainTouches.get(note);
+  if (first || !it) grainTouches.set(note, { level, cents, target: Math.max(0, pressure), born: performance.now(), heard: pressure >= 0 });
+  else { it.level = level; it.cents = cents; if (pressure >= 0) { it.target = pressure; it.heard = true; } }
+  if (pressure >= 0 && !grainPresses.has(note)) grainPresses.set(note, 0);
+  if (!grainPressTimer) grainPressTimer = setInterval(grainPressTick, PRESS_TICK);
+}
+function grainPressTick() {
+  if (!grainTouches.size || !grains || !node) { clearInterval(grainPressTimer); grainPressTimer = 0; return; }
+  const now = performance.now(), pace = (ms) => 1 - Math.exp(-PRESS_TICK / (ms / 2)), rise = pace(PRESS_RISE), fall = pace(PRESS_GLIDE);
+  let moved = false;
+  for (const [note, it] of grainTouches) {
+    if (!it.heard) continue;
+    const at = grainPresses.get(note) ?? 0, goal = now - it.born < PRESS_AFTER ? 0 : it.target, next = Math.abs(goal - at) < 0.004 ? goal : at + (goal - at) * (goal > at ? rise : fall);
+    if (next === at) continue;
+    grainPresses.set(note, next);
+    moved = true;
+    if (grainSet.pressTo === 'level') node.port.postMessage({ type: 'grains-note', note, on: true, level: grainLevel(it.level, next), cents: it.cents });
+  }
+  if (moved) grainFilterSend();
+}
+// The shared filter as the fingers have it now: the one set in the card, the cutoff or the
+// resonance the slide's in its place while a finger says one, the cutoff opened by the
+// pressure on top. One filter for all grains, so the finger furthest along has it. The
+// sliders stay where they were set; the curve shows this.
+function grainFilterNow() {
+  let cutoff = grainSet.filterCutoff, resonance = grainSet.resonance;
+  if (grains && grainsKeys && grainSet.filter === 'set') {
+    const slide = grainSlides.size ? Math.max(...grainSlides.values()) : -1, press = grainPresses.size ? Math.max(...grainPresses.values()) : 0;
+    if (slide >= 0 && grainSet.slideTo === 'cutoff') cutoff = Math.round(slide * 2047);
+    if (slide >= 0 && grainSet.slideTo === 'resonance') resonance = Math.round(slide * 15);
+    if (grainSet.pressTo === 'cutoff') cutoff = Math.round(cutoff + press * press * (2047 - cutoff));
+  }
+  return { cutoff, resonance };
+}
+let grainFilterSent = '';
+function grainFilterSend() {
+  const now = grainFilterNow(), key = now.cutoff + ',' + now.resonance;
+  if (key === grainFilterSent || !grains || !node) return;
+  node.port.postMessage({ type: 'grains-set', settings: grainSettings() });
+  dirty = true;
+}
+const grainLevel = (level, pressure) => level * (grainSet.pressTo === 'level' && pressure >= 0 ? 0.7 + 0.6 * pressure : 1);
+function grainSlideSend(note) {
+  const value = grainSet.slideTo === 'place' ? grainSlides.get(note) : -1;
+  if (value < 0) return node.port.postMessage({ type: 'grains-place', note, cycles: 0 });
+  node.port.postMessage({ type: 'grains-place', note, cycles: grainSlideCycles(value) });
+}
+function grainSlide(note, value) {
+  if (!grains || !grainsKeys) return;
+  grainSlides.set(note, value);
+  grainSlideSend(note);
+  grainFilterSend();
+}
+// What the keyboard sends and what the grains make of it, while the card's "MIDI received" is
+// open: for when a finger seems to do nothing.
+{
+  const box = $('grainsMidi'), pre = box.querySelector('pre');
+  let timer = 0;
+  const show = () => {
+    const lines = keyboard?.midiInfo?.() ?? ['The keyboard is not there yet.'];
+    const now = grainFilterNow();
+    const why = !grains ? 'Grains are off: MIDI plays the keyboard\'s own chip.' : !grainsKeys ? '"From keys" is off: notes do nothing to the grains.' : '';
+    const filter = grainSet.filter !== 'set' ? 'the filter is not "Shared, set here", so pressure and slide cannot reach it' : 'cutoff ' + now.cutoff + ' (set ' + grainSet.filterCutoff + '), resonance ' + now.resonance + ' (set ' + grainSet.resonance + ')';
+    pre.textContent = [why || 'Grains take the notes.', 'The output graphs show ' + (live ? 'the keyboard\'s own chip.' : 'the lab\'s player (the tune, or the grains).'), 'Pressure: ' + { level: 'level of the note', cutoff: 'opens the filter', off: 'nothing' }[grainSet.pressTo] + '. Slide: ' + { place: 'place of the grains', cutoff: 'filter cutoff', resonance: 'filter resonance', off: 'nothing' }[grainSet.slideTo] + '.',
+      'Source: ' + (grainNote ? 'instrument, sound ' + Math.round(grainNote.sound / CLOCK * 1000) + ' ms, grains ' + Math.round(grainLength()) + ' ms, Place at ' + Math.round(grainPlace() / CLOCK * 1000) + ' ms' : 'the tune at ' + (cursor / CLOCK).toFixed(2) + ' s') + '. Filter: ' + grainSet.filter + '.',
+      ...[...grainTouches].map(([note, it]) => 'Sent for note ' + note + ': level ' + grainLevel(it.level, grainPresses.has(note) ? grainPresses.get(note) : -1).toFixed(2) + ', pitch ' + it.cents + ' cents, pressure in use ' + (grainPresses.has(note) ? grainPresses.get(note).toFixed(2) : 'none') + ', grains taken ' + (grainSet.slideTo === 'place' && grainSlides.has(note) ? Math.round(grainSlideCycles(grainSlides.get(note)) / CLOCK * 1000) + ' ms from the position (slide)' : 'at the position')), 'Shared filter now: ' + filter, 'Grain notes: ' + ([...new Set([...grainPresses.keys(), ...grainSlides.keys()])].map((note) => note + ' pressure ' + (grainPresses.has(note) ? grainPresses.get(note).toFixed(2) : 'none') + ' slide ' + (grainSlides.has(note) ? grainSlides.get(note).toFixed(2) : 'none')).join('; ') || 'none with pressure or slide'), '', ...lines].join('\n');
+  };
+  // Still while held, while the pointer is on it and while some of it is selected, so that it can be read and copied.
+  let held = false, over = false;
+  const tick = () => { if (!held && !over && !(getSelection()?.toString() && pre.contains(getSelection().anchorNode))) show(); };
+  pre.addEventListener('pointerenter', () => { over = true; });
+  pre.addEventListener('pointerleave', () => { over = false; });
+  $('grainsMidiHold').addEventListener('click', (event) => { held = !held; event.currentTarget.setAttribute('aria-pressed', String(held)); });
+  $('grainsMidiCopy').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    try { await navigator.clipboard.writeText(pre.textContent); button.textContent = 'Copied'; } catch { getSelection().selectAllChildren(pre); button.textContent = 'Selected: copy with Ctrl+C'; }
+    setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+  });
+  box.addEventListener('toggle', () => { clearInterval(timer); if (box.open) { show(); timer = setInterval(tick, 150); } });
+}
+// A held note's level or pitch changed under the finger: the note is changed in place.
+function grainShape(note, level, cents, pressure = -1) {
+  if (!grains || !grainsKeys) return;
+  grainTouch(note, level, cents, pressure, false);
+  node.port.postMessage({ type: 'grains-note', note, on: true, level: grainLevel(level, grainPresses.has(note) ? grainPresses.get(note) : -1), cents });
+}
+// A MIDI keyboard's modulation wheel: where the grains are taken from. Over an instrument
+// the Place slider; over the tune the timeline's position.
+// A MIDI keyboard's volume (lab-keys.js, 'loud'): the page's own volume slider, where it
+// stands or by steps of 2.
+function midiVolume(value, steps) {
+  el.volume.value = steps ? Number(el.volume.value) + value * 2 : Math.round(value * 100);
+  el.volume.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function grainWheel(value) {
+  if (!grains) return;
+  if (grainNote) { grainSet.place = Math.round(value * 100); grainsChanged(); } else jump(value * end);
+}
+const grainInputs = {};
+// The shared filter's curve, cutoff, resonance and outputs: the Filter card's rows and
+// switches again, so that the two filters read the same way.
+const grainFilter = (() => {
+  const curve = make('canvas', { className: 'curve' });
+  curve.setAttribute('role', 'img');
+  const slider = (max, key, label) => {
+    const input = make('input', { type: 'range', min: '0', max: String(max), step: '1' });
+    input.setAttribute('aria-label', label);
+    input.addEventListener('input', () => { grainSet[key] = Number(input.value); grainsChanged(); });
+    return input;
+  };
+  const cutoff = slider(2047, 'filterCutoff', 'Shared filter cutoff'), resonance = slider(15, 'resonance', 'Shared filter resonance');
+  const cutoffHex = make('span', { className: 'hex' }), resonanceHex = make('span', { className: 'hex' }), kindHex = make('span', { className: 'hex' });
+  const cells = [[0x10, 'low-pass', 'Low-pass output'], [0x20, 'band-pass', 'Band-pass output'], [0x40, 'high-pass', 'High-pass output']].map(([bit, name, says]) => {
+    const cell = make('button', { type: 'button' }, icon(name, name));
+    cell.bit = bit; cell.says = says;
+    cell.addEventListener('click', () => {
+      // Outputs add up, as on the chip. The last one stays on: none would be silence.
+      if (grainSet.kind !== bit) grainSet.kind ^= bit;
+      grainsChanged();
+    });
+    return cell;
+  });
+  const row = (name, hexCell, what) => make('div', { className: 'row' }, make('span', { className: 'where', textContent: name }), hexCell, what);
+  const node = make('div', { className: 'regs shared' }, curve,
+    row('cutoff', cutoffHex, make('span', { className: 'editor' }, cutoff)),
+    row('resonance', resonanceHex, make('span', { className: 'editor' }, resonance)),
+    row('outputs', kindHex, make('span', { className: 'bits' }, ...cells)));
+  let last = 0;
+  const drag = (event) => {
+    const box = curve.getBoundingClientRect();
+    last = cutoffAt(Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)), last, 1.5 / box.width);
+    grainSet.filterCutoff = last;
+    grainSet.resonance = Math.round(15 * Math.max(0, Math.min(1, 1 - (event.clientY - box.top) / box.height)));
+    grainsChanged();
+  };
+  curve.addEventListener('pointerdown', (event) => {
+    if (event.button || !scope || GRAIN_OFF.shared()) return;
+    curve.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    last = grainSet.filterCutoff;
+    drag(event);
+  });
+  curve.addEventListener('pointermove', (event) => { if (curve.hasPointerCapture(event.pointerId)) drag(event); });
+  return { node, curve, cutoff, resonance, cutoffHex, resonanceHex, kindHex, cells, shows: '' };
+})();
+function drawGrainCurve() {
+  const f = grainFilter;
+  if (!inView.has(f.curve)) return;
+  const now = grainFilterNow();
+  const shows = [now.cutoff, now.resonance, grainSet.kind, grainSet.filter, mos8580, Boolean(scope), devicePixelRatio, sizes.get(f.curve)].join();
+  if (shows === f.shows) return;
+  f.shows = shows;
+  const words = paintCurve(f.curve, now.cutoff, now.resonance, grainSet.kind, false, grainSet.filter === 'tune' ? 'as the tune\'s at the position' : grainSet.filter === 'own' ? 'each grain\'s own' : '');
+  f.curve.setAttribute('aria-label', "The grains' shared filter: " + words);
+}
+function grainSettings() {
+  { const now = grainFilterNow(); grainFilterSent = now.cutoff + ',' + now.resonance; }
+  // The level follows the overlap, so that many grains are not louder than few.
+  const length = grainLength();
+  const overlap = Math.max(1, grainSet.density * length / 1000);
+  return { frozen: grainSet.frozen || grainStill(), scan: grainSet.scan / 100, length, attack: grainSet.attack / 100, density: grainSet.density, scatter: grainScatter(), pitch: grainSet.pitch * 100, detune: grainSet.detune, cutoff: grainSet.cutoff * 100, filter: grainSet.filter, kind: grainSet.kind, filterCutoff: grainFilterNow().cutoff, resonance: grainFilterNow().resonance, jitter: 0.35, level: 1 / Math.sqrt(overlap) };
+}
+function showGrains(text) {
+  const on = $('grainsOn');
+  // While they are made the button stays in reach and reads as on: a click takes it back.
+  on.disabled = !(end > 0 && complete) && !grains && !grainsMaking;
+  on.setAttribute('aria-pressed', String(grains || grainsMaking));
+  $('grainsFrozen').setAttribute('aria-pressed', String(grainSet.frozen));
+  $('grainsKeys').setAttribute('aria-pressed', String(grainsKeys));
+  for (const [key, , , , , reads, title] of GRAIN_ROWS) {
+    const { input, output, label } = grainInputs[key], off = GRAIN_OFF[key]?.() || '';
+    input.value = grainSet[key];
+    if (output) output.textContent = reads(grainSet[key]);
+    input.disabled = Boolean(off);
+    label.classList.toggle('off', Boolean(off));
+    if (output) output.classList.toggle('off', Boolean(off));
+    input.title = label.title = off || title;
+  }
+  // The shared filter's own three, laid out as the Filter card has the tune's.
+  const f = grainFilter, off = GRAIN_OFF.shared();
+  f.node.classList.toggle('off', Boolean(off));
+  f.cutoff.value = grainSet.filterCutoff; f.resonance.value = grainSet.resonance;
+  f.cutoffHex.textContent = hex(grainSet.filterCutoff, 3).slice(1);
+  f.resonanceHex.textContent = grainSet.resonance.toString(16).toUpperCase();
+  f.kindHex.textContent = (grainSet.kind >> 4).toString(16).toUpperCase();
+  f.cutoff.disabled = f.resonance.disabled = Boolean(off);
+  f.cutoff.title = off || 'Cutoff, 11 bits, as the chip\'s registers have it: ' + grainSet.filterCutoff + ' of 2047';
+  f.resonance.title = off || 'Resonance: ' + grainSet.resonance + ' of 15';
+  for (const cell of f.cells) {
+    cell.classList.toggle('on', Boolean(grainSet.kind & cell.bit));
+    cell.setAttribute('aria-pressed', String(Boolean(grainSet.kind & cell.bit)));
+    cell.disabled = Boolean(off);
+    cell.title = off || cell.says + (grainSet.kind === cell.bit ? '. The last output stays on: with none, the grains would not be heard.' : '');
+  }
+  f.curve.title = off || 'Drag to set the shared filter: left and right for the cutoff, up and down for the resonance. The curve is for a quiet signal: on the 6581 a loud one moves the cutoff.';
+  if (text !== undefined) $('grainsSay').textContent = text;
+}
+function grainsChanged() {
+  if (grains && node) node.port.postMessage({ type: 'grains-set', settings: grainSettings() });
+  // The place is sent when it changes, and with every change while frozen; a slider moved
+  // while the position scans does not send the scan back to its start.
+  if (grains && node && grainNote && (grainSet.frozen || grainStill() || grainNote.place !== grainSet.place)) node.port.postMessage({ type: 'grains-seek', at: grainPlace() });
+  if (grainNote) grainNote.place = grainSet.place;
+  // The fingers' places hang on Place, Frozen and the reach.
+  if (grains && node) for (const note of grainSlides.keys()) grainSlideSend(note);
+  dirty = true;
+  showGrains();
+}
+async function grainsStart() {
+  if (grains || grainsMaking || !(end > 0 && complete)) return;
+  pause();
+  grainsMaking = true;
+  const run = ++grainsRun;
+  live = null;
+  showGrains(grainsWould() >= 0 ? 'Making the grains of the instrument.' : 'Making the grains: the whole tune is run once.');
+  try { await audio(); await context.resume(); } catch (err) {
+    if (run === grainsRun) { grainsMaking = false; showGrains('The sound could not start: ' + err.message); }
+    return;
+  }
+  // Stopped, or started anew, while the sound was being opened.
+  if (run !== grainsRun || !grainsMaking) return;
+  if (node.recording !== opening) sendRecording();
+  node.recording = opening;
+  grainsOf = instrument;
+  grainNote = null;
+  // An instrument's note is played by the worker that has the song; with no such worker
+  // (a tune too long to compare), the grains are of the tune.
+  if (instrument >= 0 && songWorker && workers.includes(songWorker)) return songWorker.postMessage({ job: 'grain', patch: instrument, mos8580, run });
+  grainsOf = -1;
+  // The player takes the writes in one piece, 8 bytes a write (INPUT_MAX in
+  // crates/sid-lab/src/lib.rs); past that it would stop for good. Such a tune plays samples.
+  const it = takes[take] || takes[0];
+  if ((it.writeCount + (it.extra || []).reduce((sum, part) => sum + part.length / 2, 0)) * 8 > 1 << 24) {
+    grainsMaking = false;
+    return showGrains('This tune has too many register writes to make grains of the whole of it. Choose an instrument in the list for grains of that.');
+  }
+  node.port.postMessage({ type: 'grains', on: true, run, chip: shown, at: cursor, settings: grainSettings(), gated: grainsKeys });
+}
+// The worker's answer: the instrument's note as a recording.
+function onGrainNote(m) {
+  if (!grainsMaking || m.run !== grainsRun) return;
+  if (m.error) { grainsMaking = false; grainsOf = -1; return showGrains('The instrument could not be played alone: ' + m.error); }
+  grainNote = { end: m.end, sound: m.sound || m.end, place: grainSet.place };
+  node.port.postMessage({ type: 'grains', on: true, run: m.run, writes: m.writes, end: m.end, root: m.root, at: grainPlace(), settings: grainSettings(), gated: grainsKeys }, [m.writes.buffer]);
+}
+// Another instrument chosen, or none: the grains are made again, of that.
+function grainsFollow() {
+  if (!grains || grainsMaking || grainsOf === (songWorker && workers.includes(songWorker) ? instrument : -1)) return;
+  grainsStop();
+  grainsStart();
+}
+// The grains that sound, as `undead-sid`'s grain page draws them: the stretch round the
+// position that grains can cover, the position in the middle, the scatter shaded. A bar for
+// each grain: where in the tune it started and how long it is, the part it has played
+// brighter with its window, a mark where it is now. Its height is from its number alone.
+let grainView = null;
+function drawGrains() {
+  const canvas = $('grainsMap');
+  if (!inView.has(canvas)) return;
+  const [g, w, h] = surface(canvas);
+  const scatter = (grainNote ? grainScatter() : grainSet.scatter) / 1000, length = grainLength() / 1000;
+  const view = grains ? grainView : null, at = (view ? view.cycle : grainNote ? grainPlace() : cursor) / CLOCK;
+  // What is drawn: the stretch round the position that grains can start in. Over the tune that
+  // is the scatter, and a finger's slide on top where it moves the place; over an instrument
+  // the whole note, since Place and the fingers move all over it. A grain outside the
+  // picture was heard and not seen (the user, 2026-12-27).
+  const sliding = grainsKeys && grainSet.slideTo === 'place' ? grainSet.reach : 0;
+  const reach = Math.max(0.5, (scatter + sliding + length) * 1.15);
+  const [lo, hi] = grainNote ? [0, Math.max(grainNote.end / CLOCK, length)] : [at - reach, at + reach];
+  const x = (seconds) => (seconds - lo) / (hi - lo) * w;
+  g.fillStyle = style['--accent-2'];
+  g.globalAlpha = 0.12;
+  g.fillRect(x(at - scatter), 0, x(at + scatter) - x(at - scatter), h);
+  g.globalAlpha = 1;
+  g.fillStyle = style['--text'];
+  g.fillRect(Math.round(x(at)), 0, 1, h);
+  if (!view) return;
+  // The reports come some thirty times a second: between two the grains run on by the clock.
+  const lead = Math.min(0.1, (performance.now() - view.at) / 1000) * view.rate;
+  for (let i = 0; i * 4 < view.views.length; i++) {
+    const start = view.views[i * 4], length = Math.max(1, view.views[i * 4 + 2]), age = Math.min(length, view.views[i * 4 + 1] + lead), serial = view.views[i * 4 + 3];
+    const x0 = x(start / view.rate), x1 = x((start + length) / view.rate), xa = x((start + age) / view.rate);
+    const y = 8 + ((serial * 0.618033989) % 1) * (h - 16), t = age / length;
+    g.fillStyle = style['--accent-2'];
+    g.globalAlpha = 0.25;
+    g.fillRect(x0, y, Math.max(1, x1 - x0), 2);
+    g.globalAlpha = 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(2 * Math.PI * t));
+    g.fillRect(x0, y - 1, Math.max(1, xa - x0), 4);
+    g.globalAlpha = 1;
+    g.fillStyle = style['--text'];
+    g.fillRect(xa - 1, y - 3, 2, 8);
+  }
+}
+function grainsStop() {
+  if (node && (grains || grainsMaking)) node.port.postMessage({ type: 'grains', on: false });
+  grains = grainsMaking = false;
+  grainsRun++;   // answers still on their way are about grains that are gone
+  grainView = null; grainNote = null; grainsOf = -1; grainSlides.clear(); grainPresses.clear(); grainTouches.clear();
+  dirty = true;
+  showGrains('');
+}
+function onGrains(m) {
+  if (m.type === 'grains') {
+    // Only what is about the grains asked for last: see grainsRun.
+    if (m.run !== grainsRun) return;
+    grainsMaking = false;
+    grains = m.on;
+    grainsMs = m.ms;
+    grainView = null;
+    dirty = true;
+    if (!m.on) { grainNote = null; grainsOf = -1; }
+    showGrains(m.on ? 'Made in ' + (m.ms / 1000).toFixed(1) + ' s.' : '');
+    // Another instrument may have been chosen while these were made.
+    if (m.on) grainsFollow();
+  } else if (grains) {
+    grainView = { views: m.views, rate: m.rate, at: performance.now(), cycle: m.cycle };
+    if (!grainSet.frozen && !grainNote) { cursor = Math.max(0, Math.min(m.cycle, end)); reveal(cursor); }
+    // Over an instrument the scan goes round inside the sound: the recording runs on after
+    // it, and left to the end of that the grains were silent for most of every round of a
+    // short sound (the user, 2026-12-27). The same stretch as Place and the slide have. The
+    // turn is up to a report late, some 30 ms. A sound no longer than a grain has no
+    // stretch to go through: the position stands at its start.
+    if (!grainSet.frozen && grainNote) {
+      const from = grainAt(0), to = grainAt(1);
+      if (!grainStill() && (m.cycle > to || m.cycle < from - 1)) { node.port.postMessage({ type: 'grains-seek', at: from }); grainView.cycle = from; }
+    }
+    dirty = true;
+    $('grainsSay').textContent = m.sounding + ' grains of ' + (grainNote ? (score?.patches[grainsOf]?.name ?? 'an instrument') + (grainLength() < grainSet.length ? ' (' + Math.round(grainLength()) + ' ms long, as its note is)' : '') : 'the tune') + ', made in ' + (grainsMs / 1000).toFixed(1) + ' s' + (m.dropped ? ', ' + m.dropped + ' left out for want of a chip (at most 12 sound at once)' : '');
+  }
+}
+{
+  for (const [key, label, min, max, step, reads, title] of GRAIN_ROWS) {
+    // A list where the row has choices, a slider else.
+    const list = Array.isArray(min);
+    const input = list ? make('select', { title }, ...min.map(([value, textContent]) => make('option', { value, textContent }))) : make('input', { type: 'range', min: String(min), max: String(max), step: String(step), title });
+    const output = list ? null : make('output'), name = make('span', { textContent: label, title });
+    input.setAttribute('aria-label', label);
+    input.addEventListener(list ? 'change' : 'input', () => { grainSet[key] = list ? input.value : Number(input.value); grainsChanged(); });
+    grainInputs[key] = { input, output, label: name };
+    $('grainsRows').append(...[name, input, output].filter(Boolean));
+    if (key === 'filter') $('grainsRows').append(grainFilter.node);
+  }
+  const preset = $('grainsPreset');
+  preset.append(make('option', { value: '', textContent: 'Preset' }), ...Object.keys(GRAIN_PRESETS).map((name) => make('option', { value: name, textContent: name })));
+  preset.addEventListener('change', () => { if (GRAIN_PRESETS[preset.value]) Object.assign(grainSet, GRAIN_PRESETS[preset.value]); preset.value = ''; grainsChanged(); });
+  $('grainsOn').addEventListener('click', () => (grains || grainsMaking ? grainsStop() : grainsStart()));
+  $('grainsFrozen').addEventListener('click', () => { grainSet.frozen = !grainSet.frozen; grainsChanged(); });
+  $('grainsKeys').addEventListener('click', () => {
+    grainsKeys = !grainsKeys;
+    // Notes held on the keyboard's own chip, or as grains, are let go with the change.
+    grainSlides.clear(); grainPresses.clear(); grainTouches.clear();
+    if (node && grains) { node.port.postMessage({ type: 'grains-note', note: -1, on: false }); node.port.postMessage({ type: 'grains-gated', on: grainsKeys }); }
+    grainsChanged();
+  });
+  showGrains();
 }
 
 // How long the sound takes from the worklet to the speakers, in seconds. Firefox is never
@@ -1313,6 +1776,7 @@ function jump(cycle, keepView) {
   cursor = Math.max(0, Math.min(cycle, end));
   heard = { cycle: cursor, time: context ? context.currentTime : 0 };
   if (node && playing) node.port.postMessage({ type: 'jump', at: cursor });
+  if (node && grains && !grainNote) node.port.postMessage({ type: 'grains-seek', at: cursor });
   if (!keepView) reveal(cursor);
   dirty = true;
 }
@@ -1375,6 +1839,8 @@ function updateButtons() {
   el.take0.setAttribute('aria-pressed', String(!take));
   el.take1.setAttribute('aria-pressed', String(Boolean(take)));
   el.take1.disabled = !takes[1];
+  grainsFollow();
+  showGrains();
   el.sids.hidden = !about || about.chips < 2;
   [...el.sids.children].forEach((button, chip) => { button.hidden = chip >= (about?.chips || 1); button.setAttribute('aria-pressed', String(chip === shown)); });
   el.byInstrument.setAttribute('aria-pressed', String(!byVoice));
@@ -2319,6 +2785,8 @@ const watch = new IntersectionObserver((entries) => {
   dirty = true;
 });
 watch.observe(el.waveforms);
+watch.observe($('grainsMap'));
+watch.observe(grainFilter.curve);
 watch.observe(el.registers);
 watch.observe(el.filterRows);
 watch.observe(curve);
@@ -2342,7 +2810,7 @@ const peaks = new Float32Array(SPECTRUM_BARS);
 function drawSpectrum() {
   const canvas = $('spectrum');
   // The keyboard's sound while it sounds, else the tune's.
-  const keys = live ? keyboard?.sound() : null, on = playing || Boolean(keys), measure = keys ? keys.spectrum : spectrum;
+  const keys = live ? keyboard?.sound() : null, on = playing || grains || Boolean(keys), measure = keys ? keys.spectrum : spectrum;
   if ($('scopeCard').hidden || (!on && spectrumFlat)) return;
   if (on && performance.now() - spectrumDrawn < 30) return;
   spectrumDrawn = performance.now();
@@ -2468,7 +2936,7 @@ const MIX_SECONDS = 0.025;
 let mixDrawn = 0, mixPeak = 0, mixFlat = false, samples = null;
 function drawMix() {
   // The keyboard's sound while it sounds, else the tune's.
-  const keys = live ? keyboard?.sound() : null, on = playing || Boolean(keys), measure = keys ? keys.wave : analyser;
+  const keys = live ? keyboard?.sound() : null, on = playing || grains || Boolean(keys), measure = keys ? keys.wave : analyser;
   if (!inView.has(el.mix) || (!on && mixFlat)) return;
   if (on && performance.now() - mixDrawn < 30) return;
   mixDrawn = performance.now();
@@ -2502,7 +2970,14 @@ function drawCurve(registers) {
   curveShows = shows;
   curveDrawn = performance.now();
   const cutoff = registers[22] << 3 | registers[21] & 7, resonance = registers[23] >> 4, mode = registers[24] & 0x70;
-  const [g, w, h] = surface(curve);
+  const routed = [1, 2, 3].some((voice) => registers[23] & 1 << voice - 1);
+  curve.setAttribute('aria-label', "The filter's curve: " + paintCurve(curve, cutoff, resonance, mode, !routed, routed ? '' : 'no voice goes through'));
+}
+// A filter's curve on the chip chosen, for a quiet signal, with what it is in words at the
+// top; 'other' in their place when it says something (the curve is then not what is heard
+// and is drawn faint, as with 'faint'). Returns the words.
+function paintCurve(canvas, cutoff, resonance, mode, faint, other) {
+  const [g, w, h] = surface(canvas);
   const TOP = 24, BOTTOM = -48, LOW = 20, HIGH = 20000;
   const x = (hz) => Math.log(hz / LOW) / Math.log(HIGH / LOW) * w, y = (db) => (TOP - db) / (TOP - BOTTOM) * h;
   g.fillStyle = style['--grid'];
@@ -2512,12 +2987,11 @@ function drawCurve(registers) {
   g.fillStyle = style['--muted'];
   for (const [hz, name] of [[100, '100'], [1000, '1k'], [10000, '10k']]) g.fillText(name, x(hz) + 3, h - 7);
   g.fillText('0 dB', 3, y(0) - 7);
-  if (!scope) return;
+  if (!scope) return '';
   const hz = scope.filter_cutoff(mos8580, cutoff);
-  const routed = [1, 2, 3].filter((voice) => registers[23] & 1 << voice - 1);
-  const words = !mode ? 'no output chosen' : modeText(mode) + ', ' + (hz < 1000 ? hz.toFixed(0) + ' Hz' : (hz / 1000).toFixed(1) + ' kHz') + (routed.length ? '' : ', no voice goes through');
-  curve.setAttribute('aria-label', "The filter's curve: " + words);
-  g.globalAlpha = mode && routed.length ? 1 : 0.4;
+  const set = !mode ? 'no output chosen' : modeText(mode) + ', ' + (hz < 1000 ? hz.toFixed(0) + ' Hz' : (hz / 1000).toFixed(1) + ' kHz');
+  const words = canvas === curve ? set + (other ? ', ' + other : '') : other || set;
+  g.globalAlpha = mode && !faint && (canvas === curve || !other) ? 1 : 0.4;
   if (mode) {
     const count = Math.max(2, Math.min(Math.round(w), 1000));
     const at = scope.filter_curve(mos8580, cutoff, resonance, mode, count);   // first: it may grow the memory
@@ -2534,6 +3008,7 @@ function drawCurve(registers) {
   g.globalAlpha = 1;
   g.fillStyle = style['--text'];
   g.fillText(words, 4, 9);
+  return words;
 }
 // ---- the timeline ----
 
@@ -2638,6 +3113,15 @@ for (const tab of $('tabs').children) tab.addEventListener('click', () => {
 const FOLD_KEY = 'undead-sid.lab.folded';
 let folded = new Set();
 try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch (err) { /* none kept */ }
+// A card that starts folded, until the visitor has unfolded it once: the column has no room
+// for it beside the others. Asked once for each such card, so that a kept choice stays.
+const FOLDED_FIRST = ['Grains'];
+try {
+  const met = new Set(JSON.parse(localStorage.getItem(FOLD_KEY + '.met') || '[]'));
+  for (const name of FOLDED_FIRST) if (!met.has(name)) { folded.add(name); met.add(name); }
+  localStorage.setItem(FOLD_KEY + '.met', JSON.stringify([...met]));
+  localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]));
+} catch (err) { for (const name of FOLDED_FIRST) folded.add(name); }
 for (const card of document.querySelectorAll('.bench .side > .card')) {
   const title = card.querySelector('h2'), name = card.getAttribute('aria-label');
   const fold = make('button', { type: 'button', className: 'fold' }, icon('down'));
@@ -3052,7 +3536,7 @@ function setFollow(on) {
 let restUntil = 0;
 function frame() {
   requestAnimationFrame(frame);
-  if (el.bench.hidden || (!playing && !dirty)) return;
+  if (el.bench.hidden || (!playing && !grains && !dirty)) return;
   const began = performance.now();
   if (began < restUntil) return;
   draw();
@@ -3071,7 +3555,7 @@ function draw() {
   }
   dirty = false;
   // Text that changes has the page laid out again: while it plays, as often as one can read.
-  const words = !playing || performance.now() - wordsDrawn > 60;
+  const words = !(playing || grains) || performance.now() - wordsDrawn > 60;
   // The canvases first and the page's own text and classes after them: see drawRegisters.
   drawTimeline(now);
   drawOverview(now);
@@ -3079,6 +3563,8 @@ function draw() {
   drawScopes(now);
   drawSpectrum();
   drawMix();
+  drawGrains();
+  drawGrainCurve();
   drawInstruments(now);
   if (words && (inView.has(el.registers) || inView.has(el.filterRows))) drawRegisters(now, live);
   if (words) { wordsDrawn = performance.now(); el.time.textContent = clock(now); }
@@ -3501,6 +3987,7 @@ import('./lab-keys.js?v=' + VERSION)
   .then((made) => {
     keyboard = made.start({
       els: { card: $('keysCard'), on: $('keysOn'), midi: $('keysMidi'), push: $('keysPush'), scale: $('keysScale'), root: $('keysRoot'), mode: $('keysMode'), down: $('keysDown'), up: $('keysUp'), base: $('keysBase'), what: $('keysWhat'), piano: $('piano') },
+      grab: grainKey, shape: grainShape, wheel: grainWheel, slide: grainSlide, loud: midiVolume,
       model: () => mos8580,
       volume: () => el.volume.value / 100,
       // As a click on it in the list does.
@@ -3520,7 +4007,9 @@ import('./lab-keys.js?v=' + VERSION)
         showInstruments(); showNote(); updateButtons(); dirty = true;
         el.instruments.querySelector('button.name[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
       },
-      chip: (registers, envelopes) => { live = registers ? { registers: Uint8Array.from(registers), envelopes: Uint8Array.from(envelopes) } : null; dirty = true; },
+      // Not while the grains sound: what is heard then is theirs, and the graphs are of that,
+      // also when the keyboard's chip still has an envelope up from a note before.
+      chip: (registers, envelopes) => { live = registers && !grains && !grainsMaking ? { registers: Uint8Array.from(registers), envelopes: Uint8Array.from(envelopes) } : null; dirty = true; },
     });
     keyboard.edit(edit);
     if (instrumentsMade) keyboard.instruments(instrumentsMade);

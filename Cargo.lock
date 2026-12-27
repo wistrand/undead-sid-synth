@@ -592,6 +592,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sid-grains"
+version = "0.0.0"
+dependencies = [
+ "sid-core",
+]
+
+[[package]]
 name = "sid-instrument"
 version = "0.0.0"
 dependencies = [
@@ -603,6 +610,7 @@ name = "sid-lab"
 version = "2026.12.5"
 dependencies = [
  "sid-core",
+ "sid-grains",
  "sid-params",
  "sid-player",
 ]

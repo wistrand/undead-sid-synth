@@ -22,7 +22,16 @@ const BLACK = [1, 3, 6, 8, 10];
 // chip(registers, envelopes) gets the keyboard's chip while it sounds, chip(null) after.
 // first() has the page choose its first instrument, for keys played with none chosen.
 // step(by) has it choose the instrument by places after (or before) the one chosen.
-export function start({ els, model, volume, chip, first, step }) {
+// grab(note, on), if given, is asked first with every note pressed and told of every note let go
+// (note -1: all of them): where it answers true the page plays the note itself (its grains)
+// and the keyboard's own chip does not.
+// For the notes the page plays itself, a MIDI key's touch is the note's own: grab's third and
+// fourth arguments are its level (from the velocity, 1 without one) and its pitch in cents from
+// MIDI note 0, its fifth the pressure on it (0 to 1, -1 none heard); shape(note, level, cents,
+// pressure), if given, is told when a bend or a pressure changes them while the note is held. wheel(0 to 1), if given, is the modulation wheel (CC 1).
+// slide(note, 0 to 1), if given, is where a finger is along its key (CC 74, MPE's third way
+// to shape a note), told for a grabbed note when it is known and when it moves.
+export function start({ els, model, volume, chip, first, step, grab, shape, wheel, slide, loud }) {
   let data = null;            // the instruments: { count, model, filter, patches }
   let chosen = -1, name = '', shift = 0;
   let edit = null;            // the page's held register bits: { keep, set }
@@ -32,6 +41,7 @@ export function start({ els, model, volume, chip, first, step }) {
   let last = null;            // the state sent last, to let its keys go when no instrument is left
   let sounding = false;
   const held = new Map();     // note played -> how many hold it (a key and a pointer may both)
+  const taken = new Set();    // those of them the page plays itself (grab)
   const byKey = new Map();    // computer key -> note it played
   const byPointer = new Map();
   const byMidi = new Map();   // a MIDI channel and note -> note played
@@ -39,6 +49,42 @@ export function start({ els, model, volume, chip, first, step }) {
   // 1: the pressure opens the filter from the instrument's cutoff. All voices alike: the synth
   // has one bend, and the chip one filter.
   let bendAt = 0, pressure = 0;
+  // A grabbed note's own touch. MIDI gives each channel a bend and a pressure, and each key a
+  // pressure; an MPE instrument (a Push 3 with MPE on) plays every finger on a channel of its
+  // own, so that these are the finger's. 'touch': a note played from MIDI -> its channel and
+  // velocity. A bend's range in semitones is what the instrument says (RPN 0); unsaid, 2, and
+  // 48 on an MPE instrument's note channels, as MPE has it. MPE is known from its own
+  // message (RPN 6) or from notes held on two channels at once; until then a first finger's
+  // bend is read with the range of 2.
+  const touch = new Map(), keyPress = new Map();
+  const bends = new Float32Array(16), presses = new Float32Array(16).fill(-1), ranges = new Float32Array(16).fill(-1), rpn = new Int16Array(16).fill(-1);
+  let mpe = false;
+  const noteChannels = new Set();   // channels other than the first that played a note
+  // Whether the keyboard's own chip plays a held note, or none is held at all.
+  const mine = () => !taken.size || held.size > taken.size;
+  // CC 74 for each channel, -1 not heard.
+  const slides = new Float32Array(16).fill(-1);
+  const slid = (note) => { const it = touch.get(note); if (slide && it && taken.has(note) && slides[it.channel] >= 0) slide(note, slides[it.channel]); };
+  const range = (channel) => (ranges[channel] >= 0 ? ranges[channel] : mpe && channel > 0 ? 48 : 2);
+  // The level from 0.25 for the softest key to 1; no MIDI, 1. The pressure apart, 0 to 1, -1
+  // while none was heard for the note: what it does is the page's to say.
+  function levelOf(note) {
+    const it = touch.get(note);
+    return it ? 0.25 + 0.75 * it.velocity / 127 : 1;
+  }
+  function pressOf(note) {
+    const it = touch.get(note);
+    return !it ? -1 : keyPress.has(note) ? keyPress.get(note) : presses[it.channel];
+  }
+  function centsOf(note) {
+    const it = touch.get(note);
+    if (!it) return note * 100;
+    // On an MPE instrument channel 1 is the whole instrument's: its bend moves every note.
+    const all = mpe && it.channel > 0 ? bends[0] / 8192 * range(0) : 0;
+    return Math.round((note + bends[it.channel] / 8192 * range(it.channel) + all) * 100);
+  }
+  const reshape = (channel) => { if (shape) for (const note of taken) { const it = touch.get(note); if (it && (channel < 0 || it.channel === channel || (mpe && channel === 0))) shape(note, levelOf(note), centsOf(note), pressOf(note)); } };
+  const untouch = () => { touch.clear(); keyPress.clear(); bends.fill(0); presses.fill(-1); slides.fill(-1); mpe = false; noteChannels.clear(); };
   // An Ableton Push's output, for its pads' lights, and what each pad shows (-1 not known).
   // Palette indices of the Push's own colors: 17 a dark cyan (picked on the user's Push 3,
   // 2026-12-20) for the key's notes, 122 white for the scale's others, 125 blue, 126 green.
@@ -70,10 +116,15 @@ export function start({ els, model, volume, chip, first, step }) {
   // playing every lit pad and lighting it again without end) has its lights left off.
   const sent = new Map();     // note << 8 | color -> time sent
   let echoes = false, echoTimes = [];
+  const ECHO_MS = 2000;   // how long after a light was sent the same bytes coming in are taken for it
+  const deaf = new Set();   // inputs that gave the lights back, by id: not heard again
 
   function words() {
     const words = new Uint32Array(4);
-    for (const note of held.keys()) if (note >= 0 && note < 128) words[note >> 5] |= 1 << (note & 31);
+    // Not the notes the page plays itself (grab): any later message, a pad's pressure or
+    // bend among them, sends the keys again, and this chip then played those notes too,
+    // under the grains (the user's Push 3, 2026-12-27).
+    for (const note of held.keys()) if (note >= 0 && note < 128 && !taken.has(note)) words[note >> 5] |= 1 << (note & 31);
     return [...words];
   }
   // The instrument's values, with the page's chip and its held filter bits.
@@ -143,7 +194,8 @@ export function start({ els, model, volume, chip, first, step }) {
     if (m.type === 'stopped') { say('The keyboard stopped: ' + m.text + '.'); return; }
     if (m.type !== 'monitor') return;
     const registers = m.chips.subarray(0, 25), envelopes = m.chips.subarray(25, 28);
-    const now = held.size > 0 || envelopes.some((level) => level > 0);
+    // A note the page took is not this chip's: its sound is the page's then.
+    const now = held.size > taken.size || envelopes.some((level) => level > 0);
     if (now) chip(registers, envelopes);
     else if (sounding) chip(null);
     sounding = now;
@@ -155,6 +207,7 @@ export function start({ els, model, volume, chip, first, step }) {
     return chosen >= 0;
   }
   function press(note) {
+    if (grab?.(note, true, levelOf(note), centsOf(note), pressOf(note))) { taken.add(note); held.set(note, (held.get(note) || 0) + 1); slid(note); paint(); return; }
     if (!usable()) return;
     held.set(note, (held.get(note) || 0) + 1);
     paint();
@@ -164,11 +217,13 @@ export function start({ els, model, volume, chip, first, step }) {
   function release(note) {
     const count = held.get(note);
     if (!count) return;
-    if (count > 1) held.set(note, count - 1); else held.delete(note);
+    if (count > 1) held.set(note, count - 1); else { held.delete(note); taken.delete(note); touch.delete(note); keyPress.delete(note); grab?.(note, false); }
     paint();
     send();
   }
   function releaseAll() {
+    grab?.(-1, false);
+    taken.clear(); touch.clear(); keyPress.clear();
     held.clear(); byKey.clear(); byPointer.clear(); byMidi.clear();
     paint();
     send();
@@ -275,9 +330,21 @@ export function start({ els, model, volume, chip, first, step }) {
   // not used, as the chip has none. Every input is heard, also one connected later, but the
   // browser's own ports and a Push's other ports than its Live Port (heardInputs, below).
   let midi = null, midiOn = false;
+  // What came in, for the page to show (midiInfo): counts by kind, the controllers seen, and
+  // the last messages as they were, with their port.
+  const seen = { counts: {}, controllers: new Set(), last: [], ports: new Set() };
+  const KINDS = { 0x80: 'note off', 0x90: 'note on', 0xA0: 'key pressure', 0xB0: 'controller', 0xC0: 'program', 0xD0: 'channel pressure', 0xE0: 'bend' };
   function midiMessage(event) {
     if (!midiOn) return;
     const [status, note, velocity] = event.data;
+    if (status < 0xF0) {
+      const name = KINDS[status & 0xF0], port = (event.currentTarget ?? event.target)?.name || '?';
+      seen.counts[name] = (seen.counts[name] || 0) + 1;
+      if ((status & 0xF0) === 0xB0) seen.controllers.add(note);
+      seen.ports.add(port);
+      seen.last.push(port + ': ' + [...event.data].map((byte) => byte.toString(16).toUpperCase().padStart(2, '0')).join(' ') + '  ' + name + ', channel ' + ((status & 0x0F) + 1));
+      if (seen.last.length > 8) seen.last.shift();
+    }
     const kind = status & 0xF0, push = isPush(event.currentTarget ?? event.target);
     // A Push's pads are notes 36 to 99 whatever they show; its other notes are touches of its
     // encoders, which play nothing here.
@@ -286,33 +353,71 @@ export function start({ els, model, volume, chip, first, step }) {
     // port the browser mixed up, gives everything back (the Push itself echoes nothing). Three
     // within a second are a loop, and the lights stop; one alone may be a real pad or key that
     // happened to match, and is played.
-    if (kind === 0x90 && !echoes && performance.now() - (sent.get(note << 8 | velocity) ?? -1e9) < 250) {
-      const now = performance.now();
+    // A light that is off is sent as velocity 0, and so is a pad let go: never an echo, and
+    // harmless if it were one.
+    // Such a note is never played, also the first: played, it lights its pad, the light comes
+    // back, and a held pad sounds again and again (the user's Push 3, 2026-12-27). The cost is
+    // a real pad struck within two seconds of its light changing, with the light's number as
+    // its velocity: one hit in a hundred or so of those.
+    if (kind === 0x90 && velocity > 0 && performance.now() - (sent.get(note << 8 | velocity) ?? -1e9) < ECHO_MS) {
+      if (echoes) return;
+      const now = performance.now(), port = event.currentTarget ?? event.target;
       echoTimes = echoTimes.filter((t) => now - t < 1000).concat(now);
-      if (echoTimes.length >= 3) {
+      if (echoTimes.length < 3) return;
+      {
+        echoTimes = [];
+        // Back on another port than the Push's own: that port is the mirror, and it is no
+        // longer heard; the lights stay. Back on the Push's port, the lights go.
+        if (port && !push) {
+          deaf.add(port.id);
+          listen();
+          say('"' + (port.name || 'A MIDI port') + '" gives back what is sent to the Push, so it is no longer heard.');
+          return;
+        }
         echoes = true;
         booting = 0;
         if (pushOut) lights(true);
         pushOut = null;
-        say('The lights sent to the Push came back as notes, so they are left off. Reloading the page with the Push connected may help.');
+        say('The lights sent to the Push came back as notes on "' + (port?.name || '?') + '" (note ' + note + ', ' + velocity + '), so they are left off. Reloading the page with the Push connected may help.');
         return;
       }
     }
     const key = (push ? 16 : status & 0x0F) << 7 | note;
     if (kind === 0x90 && velocity > 0) {
       if (byMidi.has(key)) release(byMidi.get(key));
-      const sound = played(push ? padNote(note - 36) : note);
+      const sound = played(push ? padNote(note - 36) : note), channel = status & 0x0F;
       byMidi.set(key, sound);
+      // Notes held on two channels at once: an MPE instrument that did not say so.
+      // So are notes on three channels over time, and a Push's pad on another channel than
+      // the first: it plays one finger at a time on a channel of its own too (the user's
+      // Push 3 sent a lone pad on channel 16, 2026-12-27), and without this its bend was read
+      // with a keyboard's range.
+      if (channel > 0) noteChannels.add(channel);
+      if (!mpe && channel > 0 && (push || noteChannels.size >= 3 || [...touch.values()].some((it) => it.channel > 0 && it.channel !== channel))) mpe = true;
+      // The channel's bend, pressure and slide are kept as they are: an MPE instrument sends a
+      // finger's first values before its note, and they are this note's.
+      touch.set(sound, { channel, velocity });
       press(sound);
     } else if (kind === 0x80 || kind === 0x90) {
       if (byMidi.has(key)) { release(byMidi.get(key)); byMidi.delete(key); }
     } else if (kind === 0xE0) {
-      bendAt = (velocity << 7 | note) - 8192;
+      // The keyboard's own chip has the bend and the pressure only while it plays a note
+      // itself: with every held note the page's (grains), they are those notes' alone, and
+      // the chip's filter, which the Filter card then shows, stays where it was.
+      bendAt = mine() ? (velocity << 7 | note) - 8192 : 0;
+      bends[status & 0x0F] = (velocity << 7 | note) - 8192;
+      reshape(status & 0x0F);
       send();
     } else if (kind === 0xD0 || kind === 0xA0) {
       // Channel pressure, or a key's: the last one heard.
-      pressure = (kind === 0xD0 ? note : velocity) / 127;
+      const pressed = (kind === 0xD0 ? note : velocity) / 127;
+      pressure = mine() ? pressed : 0;
+      if (kind === 0xD0) { presses[status & 0x0F] = pressed; reshape(status & 0x0F); }
+      else if (byMidi.has(key)) { const sound = byMidi.get(key); keyPress.set(sound, pressed); if (shape && taken.has(sound)) shape(sound, levelOf(sound), centsOf(sound), pressOf(sound)); }
       send();
+    } else if (kind === 0xB0 && performance.now() - (sent.get(0x10000 | note << 8 | velocity) ?? -1e9) < ECHO_MS) {
+      // A button's light back as the button: a lit one has the value of a press, and would
+      // step the instrument or the octave.
     } else if (push && kind === 0xB0 && PUSH_BUTTONS[note]) {
       // A Push's buttons (CC, 127 pressed, 0 let go) and its large wheel (CC 70: 127 a step
       // counterclockwise, 1 a step clockwise: tried on the user's Push 3, 2026-12-20, the other way
@@ -322,6 +427,29 @@ export function start({ els, model, volume, chip, first, step }) {
       if (!ticks) return;
       if (what === 'instrument') step?.(note === 70 ? ticks : by);
       else octave(by);
+    } else if (kind === 0xB0 && (push ? note === 79 : note === 7)) {
+      // The volume: a keyboard's CC 7 says where it stands; a Push's volume knob (CC 79) says
+      // steps, 1 up clockwise and 127 down, as its large wheel does (inferred from that one,
+      // which was tried; chromavox's notes have it the other way round).
+      if (push) loud?.(velocity < 64 ? velocity : velocity - 128, true); else loud?.(velocity / 127, false);
+    } else if (kind === 0xB0 && note === 74 && (!push || (status & 0x0F) > 0)) {
+      // A Push's CC 74 on channel 1 is one of its encoders (inferred; not tried).
+      const channel = status & 0x0F;
+      slides[channel] = velocity / 127;
+      for (const sound of taken) if (touch.get(sound)?.channel === channel) slid(sound);
+    } else if (kind === 0xB0 && note === 1) {
+      wheel?.(velocity / 127);
+    } else if (kind === 0xB0 && !push && (note === 101 || note === 100)) {
+      // A registered parameter is chosen: both numbers zero is the bend's range, 0 and 6 MPE itself.
+      const channel = status & 0x0F;
+      if (note === 101) rpn[channel] = velocity ? -1 : 0; else if (rpn[channel] >= 0 || velocity === 127) rpn[channel] = velocity === 127 ? -1 : velocity;
+    } else if (kind === 0xB0 && !push && note === 6 && rpn[status & 0x0F] >= 0) {
+      const channel = status & 0x0F;
+      if (rpn[channel] === 0) {
+        // Said on one note channel of an MPE instrument, it is said for all of them.
+        if (mpe && channel > 0) ranges.fill(velocity, 1); else ranges[channel] = velocity;
+        reshape(-1);
+      } else if (rpn[channel] === 6 && channel === 0) { mpe = velocity > 0; reshape(-1); }
     } else if (kind === 0xB0 && (note === 120 || note === 123)) {
       // All sound off, all notes off.
       for (const sound of byMidi.values()) release(sound);
@@ -415,6 +543,7 @@ export function start({ els, model, volume, chip, first, step }) {
       const value = off ? 0 : 127;
       if (buttonsShown[cc] === value) continue;
       buttonsShown[cc] = value;
+      sent.set(0x10000 | cc << 8 | value, performance.now());
       try { pushOut.send([0xB0, cc, value]); } catch { pushOut = null; return; }
     }
   }
@@ -424,7 +553,7 @@ export function start({ els, model, volume, chip, first, step }) {
   // User Port as well, which would play each note twice.
   const OWN = /^(webmidi|input connection|output connection)/i;
   function heardInputs() {
-    const all = [...midi.inputs.values()].filter((input) => !OWN.test(input.name || '') && input.state !== 'disconnected');
+    const all = [...midi.inputs.values()].filter((input) => !OWN.test(input.name || '') && input.state !== 'disconnected' && !deaf.has(input.id));
     const live = all.some((input) => isPush(input) && /live port/i.test(input.name));
     return all.filter((input) => !live || !isPush(input) || /live port/i.test(input.name));
   }
@@ -462,10 +591,23 @@ export function start({ els, model, volume, chip, first, step }) {
   function releasePads() {
     for (const [key, note] of [...byMidi]) if (key >> 7 === 16) { release(note); byMidi.delete(key); }
   }
-  function setMidi(on) {
+  // One page at a time plays from MIDI: every open page hears the same keyboard, and two of
+  // them play each note twice, a moment apart, which sounds like voices beating against each
+  // other while each page shows one clean note. The page switched on last has it.
+  let others = null;
+  try {
+    others = new BroadcastChannel('undead-sid-lab-midi');
+    others.onmessage = () => {
+      if (!midiOn) return;
+      setMidi(false, true);
+      say('MIDI is now played by another open page of the lab, so it is off here.');
+    };
+  } catch { /* no such channel: nothing to tell */ }
+  function setMidi(on, quiet) {
+    if (on && !quiet) others?.postMessage('on');
     midiOn = on;
     els.midi.setAttribute('aria-pressed', String(on));
-    if (!on) { for (const sound of byMidi.values()) release(sound); byMidi.clear(); bendAt = 0; pressure = 0; send(); }
+    if (!on) { for (const sound of byMidi.values()) release(sound); byMidi.clear(); bendAt = 0; pressure = 0; untouch(); ranges.fill(-1); rpn.fill(-1); send(); }
     if (midi) listen();
     if (!on) forget();
   }
@@ -545,6 +687,18 @@ export function start({ els, model, volume, chip, first, step }) {
   build();
   tell();
   return {
+    // What MIDI came in and what was made of it, as lines of text.
+    midiInfo() {
+      const lines = [];
+      lines.push(!midi ? 'MIDI is off (the MIDI button in the Keyboard card).' : 'Heard: ' + (heardInputs().map((input) => input.name).join(', ') || 'no input') + (deaf.size ? '; muted: ' + deaf.size : '') + (echoes ? '; lights off (echo)' : ''));
+      lines.push('MPE: ' + (mpe ? 'yes' : 'not seen (its own message, a Push\'s pad off channel 1, or notes on several channels)'));
+      lines.push('Received: ' + (Object.entries(seen.counts).map(([name, count]) => name + ' ' + count).join(', ') || 'nothing yet'));
+      if (seen.controllers.size) lines.push('Controllers: ' + [...seen.controllers].sort((a, b) => a - b).join(', ') + '  (1 wheel, 74 slide)');
+      for (const [note, it] of touch) lines.push('Note ' + note + (taken.has(note) ? ' (grains)' : ' (keyboard)') + ': channel ' + (it.channel + 1) + ', velocity ' + it.velocity + ', bend ' + (centsOf(note) - note * 100) + ' cents (range ' + range(it.channel) + '), pressure ' + (pressOf(note) < 0 ? 'none' : pressOf(note).toFixed(2)) + ', slide ' + (slides[it.channel] < 0 ? 'none' : slides[it.channel].toFixed(2)));
+      if (!touch.size) lines.push('No MIDI note is held.');
+      lines.push('', ...seen.last);
+      return lines;
+    },
     // The analyzer's instruments, or null when there are none (another tune).
     instruments(made) {
       data = made;

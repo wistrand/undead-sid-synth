@@ -20,6 +20,7 @@
 use core::ptr::addr_of_mut;
 
 pub mod findings;
+pub mod grains;
 pub mod activity;
 pub mod keys;
 pub mod moves;
@@ -40,6 +41,8 @@ static mut REPLAY: Option<replay::Replay> = None;
 static mut STATES: Option<state::States> = None;
 static mut CHIPS: Option<[play::Chip; 6]> = None;
 static mut SCOPE: Option<scope::Scope> = None;
+static mut GRAINS: Option<grains::Grains> = None;
+static mut GRAIN_WRITES: Vec<u32> = Vec::new();
 /// The clock of the machine the recording at hand was made on.
 static mut CLOCK: u32 = sid_core::PAL_CLOCK_HZ;
 
@@ -444,6 +447,142 @@ pub extern "C" fn chip_cycle(index: u32) -> f64 {
 #[no_mangle]
 pub extern "C" fn chip_render(index: u32, count: u32, fade: i32) -> *const f32 {
     chip(index).map_or(core::ptr::null(), |chip| chip.render(count as usize, fade).as_ptr())
+}
+
+// ---- grains of the recording ---------------------------------------------------
+
+/// Makes the grains of the recording whose writes are in the input: `count` pairs of words
+/// (the cycle, then the register in the low byte and the value in the next), in order, of
+/// one chip, up to the cycle `end`. Runs the whole recording once, which takes seconds and
+/// allocates: on the audio thread only while nothing plays. No other `grains_*` call
+/// allocates but [grains_end].
+#[no_mangle]
+pub extern "C" fn grains_begin(count: u32, end: f64, mos8580: i32, rate: f64) -> i32 {
+    let bytes = input(count.saturating_mul(8));
+    *global!(GRAINS) = Some(grains::Grains::new(bytes, end.max(1.0) as u64, mos8580, rate as u32, *global!(CLOCK)));
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn grains_end() {
+    *global!(GRAINS) = None;
+}
+
+/// See [grains::Grains::set].
+#[no_mangle]
+pub extern "C" fn grains_set(frozen: i32, scan: f64, length_ms: f64, density: f64, scatter_ms: f64, pitch_cents: f64, detune_cents: f64, cutoff_cents: f64, jitter: f64, level: f64, attack: f64) {
+    if let Some(grains) = global!(GRAINS).as_mut() {
+        grains.set(frozen != 0, scan, length_ms, density, scatter_ms, pitch_cents, detune_cents, cutoff_cents, jitter, level, attack);
+    }
+}
+
+/// The filter all grains share: see [grains::Grains::bus].
+#[no_mangle]
+pub extern "C" fn grains_bus(on: i32, follow: i32, cutoff: u32, resonance: u32, mode: u32) {
+    if let Some(grains) = global!(GRAINS).as_mut() {
+        grains.bus(on != 0, follow != 0, cutoff, resonance, mode);
+    }
+}
+
+/// With `on`, grains start for the notes held with [grains_note] only.
+#[no_mangle]
+pub extern "C" fn grains_gated(on: i32) {
+    if let Some(grains) = global!(GRAINS).as_mut() {
+        grains.gated(on != 0);
+    }
+}
+
+/// A note held (`on`) or let go: `note` names it, `cents` is its pitch from MIDI note 0 (a key
+/// with its bend), `level` how loud its grains are, 1 a key without a velocity. Held again
+/// while held, it is changed in place: a bend or a pressure under the finger. `root` is the MIDI note the
+/// recording is of, for one of an instrument's note: the grains are then moved by the
+/// interval from it. Negative for a tune: the note is played by its pitch. See [grains::Grains::note].
+#[no_mangle]
+pub extern "C" fn grains_note(note: u32, cents: i32, root: i32, level: f64, on: i32) {
+    if let Some(grains) = global!(GRAINS).as_mut() {
+        let cents = cents.clamp(0, 12_700);
+        let (cents, absolute) = if root < 0 { (cents, true) } else { (cents - root * 100, false) };
+        grains.note(note.min(127), cents, absolute, level.clamp(0.0, 2.0) as f32, on != 0);
+    }
+}
+
+/// Where the grains of a note held with [grains_note] start, in cycles from the position:
+/// see [grains::Grains::note_position].
+#[no_mangle]
+pub extern "C" fn grains_note_position(note: u32, cycles: f64) {
+    if let Some(grains) = global!(GRAINS).as_mut() {
+        grains.note_position(note.min(127), if cycles.is_finite() { cycles } else { 0.0 });
+    }
+}
+
+/// One note of instrument `patch` of the song [notes_finish] found, as a recording to make
+/// grains of ([grains::instrument]): returns 1 with `{"root": the note or null, "end": cycles, "sound": cycles}` (where the recording ends and how long its sound is)
+/// in the text and the writes at [grains_instrument_writes], or 0 with the reason.
+#[no_mangle]
+pub extern "C" fn grains_instrument(patch: u32, mos8580: i32) -> i32 {
+    let Some(song) = global!(SONG) else { return answer(Err("nothing was analyzed".to_string())) };
+    answer(grains::instrument(song, patch as usize, mos8580).map(|(words, end, sound, root)| {
+        *global!(GRAIN_WRITES) = words;
+        format!("{{\"root\":{},\"end\":{end},\"sound\":{sound}}}", root.map_or("null".to_string(), |note| note.to_string()))
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn grains_instrument_writes() -> *const u32 {
+    global!(GRAIN_WRITES).as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn grains_instrument_writes_length() -> u32 {
+    global!(GRAIN_WRITES).len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn grains_seek(cycle: f64) {
+    if let Some(grains) = global!(GRAINS).as_mut() {
+        grains.seek(cycle);
+    }
+}
+
+/// The cursor, as a cycle of the recording.
+#[no_mangle]
+pub extern "C" fn grains_cursor() -> f64 {
+    global!(GRAINS).as_ref().map_or(0.0, |grains| grains.cursor())
+}
+
+/// Grains that sound now, and those left out so far for want of a chip.
+#[no_mangle]
+pub extern "C" fn grains_sounding() -> u32 {
+    global!(GRAINS).as_ref().map_or(0, |grains| grains.sounding())
+}
+
+/// Fills the words of the grains that sound, [grains::VIEW] each (see there), and returns
+/// how many grains; the words are at [grains_views].
+#[no_mangle]
+pub extern "C" fn grains_view() -> u32 {
+    global!(GRAINS).as_mut().map_or(0, |grains| grains.view())
+}
+
+#[no_mangle]
+pub extern "C" fn grains_views() -> *const u32 {
+    global!(GRAINS).as_ref().map_or(core::ptr::null(), |grains| grains.views().as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn grains_dropped() -> f64 {
+    global!(GRAINS).as_ref().map_or(0.0, |grains| grains.dropped())
+}
+
+/// Renders `count` samples, at most [grains::BLOCK], and returns where the left side is;
+/// the right side is at [grains_right]. Null with no grains made.
+#[no_mangle]
+pub extern "C" fn grains_render(count: u32) -> *const f32 {
+    global!(GRAINS).as_mut().map_or(core::ptr::null(), |grains| grains.render(count as usize).as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn grains_right() -> *const f32 {
+    global!(GRAINS).as_ref().map_or(core::ptr::null(), |grains| grains.right().as_ptr())
 }
 
 // ---- the chip's inside, for display --------------------------------------------

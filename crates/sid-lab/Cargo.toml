@@ -18,4 +18,5 @@ crate-type = ["cdylib", "rlib"]   # rlib: for the activity program (src/bin/acti
 [dependencies]
 sid-core = { path = "../../../undead-sid/crates/sid-core" }
 sid-player = { path = "../../../undead-sid/crates/sid-player" }
+sid-grains = { path = "../../../undead-sid/crates/sid-grains" }
 sid-params = { path = "../sid-params", features = ["tune"] }

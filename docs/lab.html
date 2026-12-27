@@ -9,9 +9,9 @@
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://undead-sid.org/lab.html">
 <link rel="icon" href="logo.svg">
-<script src="theme.js?v=2026.12.5r"></script>
-<link rel="stylesheet" href="style.css?v=2026.12.5r">
-<link rel="stylesheet" href="lab.css?v=2026.12.5r">
+<script src="theme.js?v=2026.12.5.8"></script>
+<link rel="stylesheet" href="style.css?v=2026.12.5.8">
+<link rel="stylesheet" href="lab.css?v=2026.12.5.8">
 </head>
 <body class="lab">
 
@@ -120,7 +120,7 @@
     </div>
     <div id="settings">
     <label class="group" title="Volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span class="sr-only">Volume</span><input type="range" id="volume" min="0" max="100" value="70"></label>
-    <label class="group" title="Wide: spreads the chip's one output to the left and the right for listening. The waveforms, the spectrum and an export are not changed, and both sides together are still the chip's own sound.">Wide<input type="range" id="wide" min="0" max="100" step="5" value="0"></label>
+    <label class="group" title="Wide: spreads the chip's one output to the left and the right for listening. The waveforms, the spectrum and an export are not changed, and both sides together are still the chip's own sound.">Wide<input type="range" id="wide" min="0" max="100" step="5" value="20"></label>
     <label class="group" title="How fast the tune's writes reach the chip. The pitch stays.">Speed
       <select id="speed"></select>
     </label>
@@ -193,7 +193,7 @@
     </section>
 
     <div class="tabs phone" id="tabs" role="tablist" aria-label="What is shown below the timeline">
-      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="keys" aria-selected="false">Keys</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="findings" aria-selected="false">Findings</button><button type="button" role="tab" data-tab="activity" hidden aria-selected="false">Chip activity</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
+      <button type="button" role="tab" data-tab="instruments" aria-selected="true">Instruments</button><button type="button" role="tab" data-tab="filter" aria-selected="false">Filter</button><button type="button" role="tab" data-tab="note" aria-selected="false">Note</button><button type="button" role="tab" data-tab="keys" aria-selected="false">Keys</button><button type="button" role="tab" data-tab="grains" aria-selected="false">Grains</button><button type="button" role="tab" data-tab="registers" aria-selected="false">Registers</button><button type="button" role="tab" data-tab="findings" aria-selected="false">Findings</button><button type="button" role="tab" data-tab="activity" hidden aria-selected="false">Chip activity</button><button type="button" role="tab" data-tab="match" aria-selected="false">Match</button>
     </div>
 
     <div class="side">
@@ -219,6 +219,20 @@
         <select id="keysRoot" aria-label="Key of the Push's pads" title="The key: the bottom left pad"></select>
       </div>
       <div class="piano" id="piano" role="group" aria-label="Keys"></div>
+    </section>
+
+    <section class="card grains" id="grainsCard" aria-label="Grains">
+      <h2 title="Plays the tune, or the instrument chosen in the list, as grains: each grain is a whole chip that starts from a point of the tune and follows the tune's own writes for a moment. Many of them overlap around the position. Experimental.">Grains</h2>
+      <div class="bar small">
+        <button type="button" id="grainsOn" aria-pressed="false" disabled title="Plays grains in place of the tune itself: of the instrument chosen in the list, one note of it alone, or with none chosen of the tune at the position. Making them of the tune runs the whole tune once, which takes a few seconds. Play turns it off.">Grains</button>
+        <button type="button" id="grainsFrozen" aria-pressed="true" title="Frozen: the grains stay at the position, and a click on the timeline moves them. Not frozen: the position moves through the tune at the scan speed, or round and round an instrument's sound.">Frozen</button>
+        <button type="button" id="grainsKeys" aria-pressed="true" title="From keys: grains start only for the notes you hold on the Keyboard card (its keys, the computer keys or MIDI), each at the note's pitch; with none held nothing sounds. Over the tune each such grain has one of the chip's three voices, moved to the note; over an instrument the whole grain is moved. Off: the grains run on their own.">From keys</button>
+        <select id="grainsPreset" aria-label="Preset" title="Settings to start from"></select>
+      </div>
+      <canvas id="grainsMap" role="img" aria-label="The grains that sound: where each started and how far it has played, around the position in the tune, or along the instrument's note"></canvas>
+      <div class="rows" id="grainsRows"></div>
+      <p class="muted fine" id="grainsSay"></p>
+      <details id="grainsMidi"><summary title="What the MIDI keyboard sends and what the grains make of it, while this is open">MIDI received</summary><div class="bar small"><button type="button" id="grainsMidiCopy" title="Copy the text below">Copy</button><button type="button" id="grainsMidiHold" aria-pressed="false" title="Keep the text as it is now">Hold</button></div><pre></pre></details>
     </section>
 
     <section class="card note" aria-label="Selected note">
@@ -261,6 +275,6 @@
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2026.12.5r" type="module"></script>
+<script src="lab.js?v=2026.12.5.8" type="module"></script>
 </body>
 </html>

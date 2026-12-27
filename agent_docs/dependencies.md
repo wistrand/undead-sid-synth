@@ -110,7 +110,7 @@ No new crate. `sid-web` depends on `sid-params` and on `sid-editor` with `defaul
 
 ## Lab page (`sid-lab`), 2026-12-16
 
-No external crate: `sid-lab` links `sid-core`, `sid-player` (with its `mos6502`) and, for the keyboard (2026-12-20), `sid-params` with its `tune` feature (and so `sid-instrument`), all own code. `docs/sid_lab.wasm` carries nothing else, and the plugin does not link it.
+No external crate: `sid-lab` links `sid-core`, `sid-player` (with its `mos6502`), `sid-grains` (the granular engine, for the Grains card, 2026-12-27; it depends on `sid-core` alone) and, for the keyboard (2026-12-20), `sid-params` with its `tune` feature (and so `sid-instrument`), all own code. `docs/sid_lab.wasm` carries nothing else, and the plugin does not link it.
 
 ## Tune loading (`sid-params` feature `tune`), 2026-12-13
 
