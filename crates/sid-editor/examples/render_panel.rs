@@ -29,7 +29,7 @@ fn params() -> EditorParams {
     infos.push(ParamInfo { id: 0, title: "Pitch Sweep Time", default: 0.5, steps: 15 });
     infos.push(ParamInfo { id: 0, title: "Tight Timing", default: 1.0, steps: 1 });
     // The grains page: 51 to 58.
-    for (title, steps) in [("Grains", 1), ("Grain Length", 780), ("Grain Density", 47), ("Grain Scatter", 1000), ("Grain Place", 100), ("Grain Scan", 100), ("Grain Attack", 98), ("Grain Detune", 100), ("Grain Once", 1), ("Stack", 1), ("V1 Fine", 200), ("V2 Fine", 200), ("V3 Fine", 200)] {
+    for (title, steps) in [("Grains", 1), ("Grain Length", 780), ("Grain Density", 47), ("Grain Scatter", 1000), ("Grain Place", 100), ("Grain Scan", 100), ("Grain Attack", 98), ("Grain Detune", 100), ("Grain One Shot", 1), ("Stack Voices", 1), ("V1 Fine Tune", 200), ("V2 Fine Tune", 200), ("V3 Fine Tune", 200)] {
         infos.push(ParamInfo { id: 0, title, default: 0.3, steps });
     }
     let row = |base: usize| VoiceMap { wave: base, tune: base + 1, fine: 61 + (base - 15) / 8, width: base + 2, attack: base + 3, decay: base + 4, sustain: base + 5, release: base + 6, filter: base + 7, ring: 42 + (base - 15) / 8, sync: 45 + (base - 15) / 8 };

@@ -45,8 +45,9 @@ pub const ARP_SPEED: u32 = 36;
 pub const PITCH_SWEEP: u32 = 37;
 pub const PITCH_SWEEP_TIME: u32 = 38;
 /// The instrument as grains ([crate::grains]): notes play grains of one captured note of
-/// the patch in place of the chip's voices. How the sound is played, so a patch leaves all
-/// of these alone. `GRAIN_SCAN` 0 stands still at `GRAIN_PLACE`.
+/// the patch in place of the chip's voices. How the sound is played: a tune's patch leaves
+/// all of these alone, a factory patch sets the switch, and the factory sounds written for
+/// grains set the rest too. `GRAIN_SCAN` 0 stands still at `GRAIN_PLACE`.
 pub const GRAINS: u32 = 40;
 pub const GRAIN_LENGTH: u32 = 41;
 pub const GRAIN_DENSITY: u32 = 42;
@@ -56,7 +57,9 @@ pub const GRAIN_SCAN: u32 = 45;
 pub const GRAIN_ATTACK: u32 = 46;
 pub const GRAIN_DETUNE: u32 = 47;
 /// A note's grains go through the sound once from where the key went down, and stop
-/// at its end (`grains::Source`): for sounds that are struck or plucked.
+/// at its end (`grains::Source`): for sounds that are struck or plucked. With
+/// `GRAIN_SCAN` 0 a key is one stroke of `GRAIN_DENSITY` grains, each the sound from
+/// `GRAIN_PLACE` to its end.
 pub const GRAIN_ONCE: u32 = 48;
 /// A key plays the three voice rows together, in one chip, where it plays one of them
 /// otherwise (`sid_instrument::Patch::stack`). Part of the sound: a patch sets it.
@@ -159,7 +162,7 @@ macro_rules! voice {
             },
             toggle(VOICE_BASE * ($voice + 1) + V_RING, concat!("V", $n, " Ring Mod"), concat!("V", $n, " Ring")),
             toggle(VOICE_BASE * ($voice + 1) + V_SYNC, concat!("V", $n, " Hard Sync"), concat!("V", $n, " Sync")),
-            number(VOICE_BASE * ($voice + 1) + V_FINE, concat!("V", $n, " Fine"), concat!("V", $n, " Fine"), "ct", -100, 100, 0),
+            number(VOICE_BASE * ($voice + 1) + V_FINE, concat!("V", $n, " Fine Tune"), concat!("V", $n, " Fine"), "ct", -100, 100, 0),
         ]
     };
 }
@@ -193,14 +196,15 @@ const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     number(SPREAD, "Chip Spread", "Spread", "%", 0, 100, 0),
     toggle(GRAINS, "Grains", "Grains"),
     number(GRAIN_LENGTH, "Grain Length", "Gr Length", "ms", 20, 800, 360),
-    number(GRAIN_DENSITY, "Grain Density", "Gr Dens", "/s", 1, 48, 24),
+    // No unit: grains a second for each held note, and grains a key where a key is a stroke.
+    number(GRAIN_DENSITY, "Grain Density", "Gr Dens", "", 1, 48, 24),
     number(GRAIN_SCATTER, "Grain Scatter", "Gr Scat", "ms", 0, 1000, 120),
     number(GRAIN_PLACE, "Grain Place", "Gr Place", "%", 0, 100, 15),
     number(GRAIN_SCAN, "Grain Scan", "Gr Scan", "%", 0, 100, 0),
     number(GRAIN_ATTACK, "Grain Attack", "Gr Attack", "%", 1, 99, 30),
     number(GRAIN_DETUNE, "Grain Detune", "Gr Detune", "ct", 0, 100, 12),
-    toggle(GRAIN_ONCE, "Grain Once", "Gr Once"),
-    toggle(STACK, "Stack", "Stack"),
+    toggle(GRAIN_ONCE, "Grain One Shot", "Gr Once"),
+    toggle(STACK, "Stack Voices", "Stack"),
 ];
 const VOICE_1: [ParamDef; VOICE_COUNT] = voice!("1", 0);
 const VOICE_2: [ParamDef; VOICE_COUNT] = voice!("2", 1);

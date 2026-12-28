@@ -19,8 +19,8 @@
 <meta property="og:image:height" content="844">
 <meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
 <meta name="twitter:card" content="summary_large_image">
-<script src="theme.js?v=2026.12.5.34"></script>
-<link rel="stylesheet" href="style.css?v=2026.12.5.34">
+<script src="theme.js?v=2026.12.5.35"></script>
+<link rel="stylesheet" href="style.css?v=2026.12.5.35">
 </head>
 <body>
 
@@ -133,7 +133,7 @@
         <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
         <tr><td>The four shapes</td><td>V1 Waveform</td><td>Triangle, Saw, Pulse, Noise</td><td>Pulse</td><td>Waveform of the voice.</td></tr>
         <tr><td>TUNE</td><td>V1 Tune</td><td>-24 to 24 st</td><td>0 st</td><td>Transposes the voice in semitones.</td></tr>
-        <tr><td>FINE</td><td>V1 Fine</td><td>-100 to 100 ct</td><td>0 ct</td><td>Moves the voice in cents on top of TUNE. Two voices a few cents apart beat slowly against each other; heard when they sound together, as with STACK. The chip's pitch has steps: from C4 up every cent is a change, at C2 a step is 1.5 cents and at C1 three.</td></tr>
+        <tr><td>FINE</td><td>V1 Fine Tune</td><td>-100 to 100 ct</td><td>0 ct</td><td>Moves the voice in cents on top of TUNE. Two voices a few cents apart beat slowly against each other; heard when they sound together, as with STACK. The chip's pitch has steps: from C4 up every cent is a change, at C2 a step is 1.5 cents and at C1 three.</td></tr>
         <tr><td>WIDTH</td><td>V1 Pulse Width</td><td>0 to 4095</td><td>2048</td><td>Pulse width. Only used with the pulse waveform.</td></tr>
         <tr><td>ATK</td><td>V1 Attack</td><td>2 ms to 8 s</td><td>8 ms</td><td>Time to reach full volume.</td></tr>
         <tr><td>DEC</td><td>V1 Decay</td><td>6 ms to 24 s</td><td>204 ms</td><td>Time for a fall from full volume to silence. The fall stops at the sustain level, so it is usually shorter.</td></tr>
@@ -287,7 +287,7 @@
         <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
         <tr><td>LEGATO</td><td>Legato</td><td>Off, On</td><td>Off</td><td>Plays overlapping notes without a new attack.</td></tr>
         <tr><td>TIGHT</td><td>Tight Timing</td><td>Off, On</td><td>On</td><td>Evens out the timing of fast notes.</td></tr>
-        <tr><td>STACK</td><td>Stack</td><td>Off, On</td><td>Off</td><td>In the header, under the name. A key plays the three voice rows together in one chip, where it otherwise plays one of them. Part of the patch. One key for each chip, so CHIPS is how many keys sound at once; as grains, chords are not limited by it.</td></tr>
+        <tr><td>STACK</td><td>Stack Voices</td><td>Off, On</td><td>Off</td><td>In the header, under the name. A key plays the three voice rows together in one chip, where it otherwise plays one of them. Part of the patch. One key for each chip, so CHIPS is how many keys sound at once; as grains, chords are not limited by it.</td></tr>
         <tr><td>BEND</td><td>Pitch Bend Range</td><td>0 to 24 st</td><td>2 st</td><td>Range of the pitch wheel.</td></tr>
         <tr><td>The pitch wheel</td><td>Pitch Bend</td><td>-8192 to 8191</td><td>0</td><td>Position of the wheel. It is reset to the middle when a project is opened.</td></tr>
       </table>
@@ -324,13 +324,13 @@
         <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
         <tr><td>GRAINS</td><td>Grains</td><td>Off, On</td><td>Off</td><td>Notes play grains of the sound.</td></tr>
         <tr><td>LENGTH</td><td>Grain Length</td><td>20 to 800 ms</td><td>360 ms</td><td>How long a grain sounds. Never longer than the note itself.</td></tr>
-        <tr><td>DENSITY</td><td>Grain Density</td><td>1 to 48 /s</td><td>24 /s</td><td>Grains started a second for each held note.</td></tr>
+        <tr><td>DENSITY</td><td>Grain Density</td><td>1 to 48</td><td>24</td><td>Grains started a second for each held note. With ONCE on and SCAN at 0, the grains a key starts, 24 at most.</td></tr>
         <tr><td>SCATTER</td><td>Grain Scatter</td><td>0 to 1000 ms</td><td>120 ms</td><td>A grain starts within this much either side of the place.</td></tr>
         <tr><td>PLACE</td><td>Grain Place</td><td>0 to 100 %</td><td>15 %</td><td>Where in the note the grains are taken from, from its start to its end.</td></tr>
         <tr><td>SCAN</td><td>Grain Scan</td><td>0 to 100 %</td><td>0 %</td><td>How fast the place moves round the note. At 0 it stands still.</td></tr>
         <tr><td>ATTACK</td><td>Grain Attack</td><td>1 to 99 %</td><td>30 %</td><td>The share of a grain that fades in. Low values cut in.</td></tr>
         <tr><td>DETUNE</td><td>Grain Detune</td><td>0 to 100 ct</td><td>12 ct</td><td>Each grain's own pitch, within this many cents either way.</td></tr>
-        <tr><td>ONCE</td><td>Grain Once</td><td>Off, On</td><td>Off</td><td>A key goes through the note once, from PLACE at the speed of SCAN, and then falls silent. With SCAN at 0 a key is a stroke: DENSITY grains, laid over SCATTER, each the note from PLACE to its end; voice 1's R is how fast a released key is damped.</td></tr>
+        <tr><td>ONCE</td><td>Grain One Shot</td><td>Off, On</td><td>Off</td><td>A key goes through the note once, from PLACE at the speed of SCAN, and then falls silent. With SCAN at 0 a key is a stroke: DENSITY grains, laid over SCATTER, each the note from PLACE to its end; voice 1's R is how fast a released key is damped.</td></tr>
       </table>
     </div>
     <h3 id="keys">Computer keyboard</h3>
