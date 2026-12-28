@@ -16,7 +16,7 @@ Early test build.
 - The grains' note is captured again by itself after a voice knob was turned, once no key is held.
 - ONCE on the grains page: a key goes through the sound once and dies away, for struck and plucked sounds; with SCAN at 0 a key is one stroke of a few whole grains. A key's velocity sets how loud its grains are.
 - A dropped `.sid` file opens at the subsong the file names as its start, not always the first; the standalone's `--sid` and `--export` too.
-- A page that explains the grains, with the instrument and a melody to try each control on (`grains.html`).
+- A page on granular SID that explains the grains, with the instrument and a melody to try each control on (`grains.html`).
 - ON beside the GRAINS button switches grains on and off from the first page.
 - Choosing a factory patch switches GRAINS on or off as the patch was written.
 - Fourteen factory patches written for grains: strings, two cellos, brass and voices, and as strokes a felt and a bright piano, a nylon and a twelve-string guitar, a marimba, a clavinet, an upright bass, a sitar and a music box.

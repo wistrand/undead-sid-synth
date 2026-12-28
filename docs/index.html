@@ -31,6 +31,7 @@
       <a class="standout" href="lab.html" title="Look inside a .sid tune: its notes, instruments and register writes on a timeline.">SID Lab</a>
       <a class="standout" href="#releases" title="Where to download the plugin, and which systems it runs on.">Releases</a>
       <a href="reference.html" title="Every control of the synth explained.">Reference</a>
+      <a href="grains.html" title="Granular SID: how a patch is played as grains, with a melody to try it on.">Grains</a>
       <a href="#build" title="How to build the plugin from source.">Build</a>
       <a href="https://chip.undead-sid.org/" title="The SID chip model that the synth plays, on its own site.">Chip model</a>
       <a href="https://github.com/wistrand/undead-sid-synth" title="The source code of the synth.">GitHub</a>
@@ -230,6 +231,21 @@
       href="reference.html">reference page</a> describes each of them, and also how to play from
       the <a href="reference.html#keys">computer keyboard</a>.
     </p>
+    <h3 id="grains">Granular SID</h3>
+    <p>
+      A patch can also be played as grains, as in granular synthesis. The plugin captures one note of the patch, and each
+      key then plays many short, overlapping pieces of that note. A piece is a whole SID chip
+      that plays that part of the note, so a high key keeps the attack and the sweeps of a low
+      one. Strings, pianos and plucked sounds come within reach that three voices alone do not
+      give. The <a href="grains.html">grains page</a> explains it, with a melody to try each
+      control on.
+    </p>
+<!-- unreleased -->
+    <p>Grains are experimental and not in a released build yet. They work on this page.</p>
+<!-- /unreleased -->
+    <div class="figs">
+      <figure class="fig wide"><svg viewBox="0 0 360 100" role="img" aria-label="The outline of one captured note with five short bars near its start, each bar a grain"><path class="chip" d="M10 46L30 18L60 24L250 24L275 38L350 45L350 47L275 54L250 68L60 68L30 74Z"/><path class="l1" d="M112 10L112 80"/><path class="a" d="M92 30L150 30M106 38L170 38M84 46L142 46M114 54L178 54M98 62L158 62"/><text class="c1" x="112" y="8" text-anchor="middle">PLACE</text><text class="t" x="196" y="43">each bar a grain,</text><text class="t" x="196" y="54">a chip of its own</text><text x="10" y="94">one note of the patch, from its start to its end</text></svg><figcaption><b>A key as grains.</b> The grains are taken from one place in the note, and the knobs set how long, how many and how far apart.</figcaption></figure>
+    </div>
     <h3>Instruments from a tune</h3>
     <p>
       If you drop a <code>.sid</code> file on the panel, the plugin runs the first minute of the
