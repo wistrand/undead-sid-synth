@@ -2,7 +2,7 @@
 // what the grains do. The instrument is docs/undead_sid.wasm (crates/sid-web), once on the
 // audio thread (grains-worklet.js) and once here, for the tables and the note's outline.
 (() => {
-  const VERSION = '2026.12.6.1';
+  const VERSION = '2026.12.6';
   const ID = { CUTOFF: 10, LOW_PASS: 12, HIGH_PASS: 14, LEVEL: 1, CHIPS: 23, GRAINS: 40, LENGTH: 41, PLACE: 44, ONCE: 48, STACK: 49 };
   // Where the steps start from: a held sound and middling grains.
   const START = '40:1,41:300,42:24,43:60,44:15,45:0,46:30,47:8,48:0';
