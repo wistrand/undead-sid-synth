@@ -139,7 +139,8 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, capt
 /// Spike, see tune.rs:
 ///   --sid FILE       list this tune's instruments in the patch selector, each played by
 ///                    its register program on top of its knob values; --patch N picks one
-///   --subsong N      which subsong to extract from (1 is the first, as the lab and the panel count)
+///   --subsong N      which subsong to extract from (1 is the first, as the lab and the panel count);
+///                    without it, the one the file names as its start, as the panel opens it
 ///   --model 8580     the chip for tune mode (6581 if not given)
 ///   --list           print the extracted instruments and stop
 ///   --knobs          give the instruments no register programs: knob values alone
@@ -153,7 +154,8 @@ struct Options {
     silent: bool,
     drop: Vec<std::path::PathBuf>,
     sid: Option<String>,
-    subsong: u32,
+    /// None: the one the file names.
+    subsong: Option<u32>,
     model_8580: bool,
     list: bool,
     knobs: bool,
@@ -168,7 +170,7 @@ struct Options {
 }
 
 fn options() -> Options {
-    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: 0, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, replay: false, reaper: false, samples: false, ableton: false };
+    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: None, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, replay: false, reaper: false, samples: false, ableton: false };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -178,7 +180,7 @@ fn options() -> Options {
             "--title" => options.title = arguments.next().unwrap_or(options.title),
             "--drop" => options.drop.extend(arguments.next().map(std::path::PathBuf::from)),
             "--sid" => options.sid = arguments.next(),
-            "--subsong" => options.subsong = arguments.next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(1).saturating_sub(1),
+            "--subsong" => options.subsong = Some(arguments.next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(1).saturating_sub(1)),
             "--model" => options.model_8580 = arguments.next().as_deref() == Some("8580"),
             "--list" => options.list = true,
             "--knobs" => options.knobs = true,
@@ -294,7 +296,7 @@ fn export(options: &Options, out: &str) -> ! {
     };
     let Some(path) = &options.sid else { fail("--export needs --sid FILE".to_string()) };
     let bytes = sid_player::read_tune(path).unwrap_or_else(|error| fail(format!("{path}: {error}")));
-    let package = sid_params::export::export(&bytes, options.subsong, options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples, ableton: options.ableton, replay: options.replay }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
+    let package = sid_params::export::export(&bytes, options.subsong.unwrap_or_else(|| sid_params::tune::start_song(&bytes)), options.seconds, sid_params::export::Extras { reference: options.reference, reaper: options.reaper, samples: options.samples, ableton: options.ableton, replay: options.replay }).unwrap_or_else(|error| fail(format!("{path}: {error}")));
     let archive = package.zip().unwrap_or_else(|error| fail(format!("could not pack the files: {error:?}")));
     // create_new: an existing file is left as it is, whatever it is.
     let written = std::fs::OpenOptions::new().write(true).create_new(true).open(out).and_then(|mut file| file.write_all(&archive));

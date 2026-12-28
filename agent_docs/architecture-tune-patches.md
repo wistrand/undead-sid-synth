@@ -63,7 +63,7 @@ Not measured: the envelopes of a PAL chip against an NTSC tune's steps (3.8 % sl
 `TuneJob::step` once per frame (the window adds a second slice, since its frames are 33 ms
 apart) until it returns 1, then `finish`. A slice plays 30 tune frames: 10 to 15 ms
 native, at most 27 ms measured in wasm. A minute of tune is 100 slices. The first 60 s of
-the first subsong are read, or of the one the panel's stepper is moved to. A file over 1 MiB or without the `PSID` or `RSID` magic is
+the file's start song are read, or of the one the panel's stepper is moved to. A file over 1 MiB or without the `PSID` or `RSID` magic is
 refused with a footer message.
 
 A file that is not a tune is tried as a `.sidpatch` bank (`sid_params::tune::bank`): text
@@ -287,8 +287,14 @@ plays with all of them, each of the model chosen (2026-12-21, user); see
   and chip count come from `sid_player::psid::Psid` (`model`, `sids`); every plugin of
   an export is set to the first chip's model, whatever the header names for the others.
 - The host's undo of a patch change restores the parameters, not the program.
-- A stepped-to subsong is not remembered: a new drop, a reloaded page and a reloaded
-  project start at the first subsong (the header's start song is not used either).
+- A dropped file opens at the subsong its header names as the start (`sid_editor::START_SONG`,
+  user, 2026-12-28): a game's file is often many subsongs, most of them one sound effect
+  each, and at the first the panel played one sound and stopped (a file of 23 whose music
+  is the 16th). A header that names none or one past the end gives the first
+  (`tune::start_song`). The standalone's `--sid` and `--export` do the same without
+  `--subsong`; the lab always did.
+- A stepped-to subsong is not remembered: a reloaded page and a reloaded project start
+  where the file was first opened.
 - The subsong stepper and the panel's EXPORT button are there only for a `.sid` file
   dropped in this session (the button only if it came from a disk): the file is not saved, so a reloaded project has no button until the tune is
   dropped again.

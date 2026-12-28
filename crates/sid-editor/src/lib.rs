@@ -235,11 +235,18 @@ pub struct ParamInfo {
     pub steps: u32,
 }
 
+/// For [EditorParams::load_tune]: the subsong the file itself names as the one to start
+/// with. A file of many subsongs is often a game's, most of them sound effects, and the
+/// music is where its header says.
+pub const START_SONG: u32 = u32::MAX;
+
 /// Which parameter index each control of a voice row edits.
 #[derive(Clone, Copy)]
 pub struct VoiceMap {
     pub wave: usize,
     pub tune: usize,
+    /// Cents on top of the tune.
+    pub fine: usize,
     pub width: usize,
     pub attack: usize,
     pub decay: usize,
@@ -292,6 +299,8 @@ pub struct ParamMap {
     pub legato: usize,
     /// Whether a note on a voice that still sounds starts on time.
     pub tight: usize,
+    /// Whether a key plays the three voice rows together.
+    pub stack: usize,
     /// How many chips play, and how far they are spread over left and right.
     pub chips: usize,
     pub spread: usize,
@@ -322,7 +331,7 @@ pub struct EditorParams {
     /// Starts reading the bytes of a file dropped on the panel as a tune, whose instruments
     /// the selector then lists after the factory patches. None where there is nothing to
     /// read them with.
-    /// The number is the subsong, 0 the first.
+    /// The number is the subsong, 0 the first, or [START_SONG].
     pub load_tune: Option<fn(&[u8], u32) -> Result<Box<dyn TuneJob>, String>>,
     /// A Sidplayer `.mus` file and the `.str` file beside it as one tune of six voices, or
     /// None if either is not one. None where tunes cannot be loaded.

@@ -18,6 +18,7 @@ pub fn editor_params() -> EditorParams {
         VoiceMap {
             wave: index(base + params::V_WAVE),
             tune: index(base + params::V_TUNE),
+            fine: index(base + params::V_FINE),
             width: index(base + params::V_WIDTH),
             attack: index(base + params::V_ATTACK),
             decay: index(base + params::V_DECAY),
@@ -48,6 +49,7 @@ pub fn editor_params() -> EditorParams {
         pitch_sweep_time: index(params::PITCH_SWEEP_TIME),
         legato: index(params::LEGATO),
         tight: index(params::TIGHT),
+        stack: index(params::STACK),
         chips: index(params::CHIPS),
         spread: index(params::SPREAD),
         grains: sid_editor::GrainMap {
@@ -113,13 +115,13 @@ pub fn editor_params() -> EditorParams {
 }
 
 /// Starts reading a dropped file for instruments, each a register program on top of knob
-/// values that come as near as knobs can. A `.sid` file gives those of its first subsong;
+/// values that come as near as knobs can. A `.sid` file gives those of the subsong asked for;
 /// a `.sidpatch` bank gives the patches it lists. Chosen by content, not by file name.
 #[cfg(feature = "tune")]
 fn load_tune(bytes: &[u8], subsong: u32) -> Result<Box<dyn sid_editor::TuneJob>, String> {
     if bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") {
         let songs = crate::tune::songs(bytes);
-        let song = subsong.min(songs - 1);
+        let song = if subsong == sid_editor::START_SONG { crate::tune::start_song(bytes) } else { subsong.min(songs - 1) };
         return Ok(Box::new(TuneReading { extraction: crate::tune::Extraction::new(bytes, song)?, title: crate::tune::title(bytes), songs, song, chip: chip_of(bytes), ntsc: sid_player::psid::Psid::parse_any(bytes).is_ok_and(|head| head.video == sid_player::Video::Ntsc), six: false }));
     }
     if let Some(found) = crate::tune::bank(bytes) {

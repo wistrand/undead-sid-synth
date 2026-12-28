@@ -117,6 +117,8 @@ fn black_x(index: i32) -> i32 {
 }
 /// Knob columns shared by the voice rows and the filter row.
 const KNOB_X: [i32; 6] = [176, 228, 280, 332, 384, 436];
+/// A voice row has seven knobs between the same ends.
+const VOICE_KNOB_X: [i32; 7] = [176, 219, 263, 306, 349, 393, 436];
 const BUTTON_X: i32 = 44;
 /// RING and SYNC, beside a voice's FILTER switch.
 const CROSS_X: i32 = BUTTON_X + 48;
@@ -271,6 +273,9 @@ impl Panel {
         let map = params.map;
         let mut controls = Vec::new();
 
+        // Beside the button to the grains page, and read with it, "GRAINS ON": the Grains
+        // switch, so that it does not take a change of page (user, 2026-12-28).
+        controls.push(Control { h: PAGE_BUTTON[3], ..button(map.grains.on, Kind::Toggle, PAGE_BUTTON[0] + PAGE_BUTTON[2] + 3, PAGE_BUTTON[1], 20, Face::Text("ON"), ACCENT_2) });
         // Header: chip model and master level.
         controls.push(button(map.model, Kind::Radio(0), 352, HEADER_Y + 6, 30, Face::Text("6581"), TEXT));
         controls.push(button(map.model, Kind::Radio(1), 384, HEADER_Y + 6, 30, Face::Text("8580"), TEXT));
@@ -289,14 +294,14 @@ impl Panel {
             // area reaches over the end of SYNC.
             controls.push(Control { idle: Idle::UnlessWave(voice.wave, 0), ..button(voice.ring, Kind::Toggle, CROSS_X, y + 34, CROSS_W, Face::Text("RING"), color) });
             controls.push(button(voice.sync, Kind::Toggle, CROSS_X + CROSS_W + 2, y + 34, CROSS_W, Face::Text("SYNC"), color));
-            let knobs = [(voice.tune, "TUNE"), (voice.width, "WIDTH"), (voice.attack, "ATK"), (voice.decay, "DEC"), (voice.sustain, "SUS"), (voice.release, "REL")];
+            let knobs = [(voice.tune, "TUNE"), (voice.fine, "FINE"), (voice.width, "WIDTH"), (voice.attack, "ATK"), (voice.decay, "DEC"), (voice.sustain, "SUS"), (voice.release, "REL")];
             for (column, (param, label)) in knobs.into_iter().enumerate() {
-                let mut control = knob(param, KNOB_X[column], y + 20, label, color);
-                if column == 1 {
+                let mut control = knob(param, VOICE_KNOB_X[column], y + 20, label, color);
+                if column == 2 {
                     control.idle = Idle::UnlessWave(voice.wave, 2);
                 }
                 // A source's tune still counts: it sets the interval.
-                control.sound_of = (column > 0).then_some(row);
+                control.sound_of = (column > 1).then_some(row);
                 controls.push(control);
             }
             // Whether this voice goes through the shared filter.
@@ -307,6 +312,10 @@ impl Panel {
         for (i, (param, label)) in filters.into_iter().enumerate() {
             controls.push(button(param, Kind::Toggle, BUTTON_X + i as i32 * 32, FILTER_Y + 14, 30, Face::Text(label), TEXT));
         }
+        // Under the filter's outputs, at the foot of the voice rows' buttons: a key plays
+        // the three rows together. On both pages, as the filter is: it is part of the
+        // sound with or without grains (user, 2026-12-28).
+        controls.push(button(map.stack, Kind::Toggle, BUTTON_X, FILTER_Y + 34, 46, Face::Text("STACK"), TEXT));
         controls.push(knob(map.cutoff, KNOB_X[0], FILTER_Y + 20, "CUTOFF", TEXT));
         controls.push(knob(map.resonance, KNOB_X[1], FILTER_Y + 20, "RES", TEXT));
 
@@ -355,7 +364,7 @@ impl Panel {
         }
 
         // On both pages: the header's, the filter's and the footer's.
-        let every = [map.model, map.chips, map.level, map.low_pass, map.band_pass, map.high_pass, map.cutoff, map.resonance, map.legato, map.tight, map.spread];
+        let every = [map.model, map.chips, map.level, map.low_pass, map.band_pass, map.high_pass, map.cutoff, map.resonance, map.legato, map.tight, map.spread, map.stack];
         for control in &mut controls {
             if matches!(control.kind, Kind::Patch(_)) || every.contains(&control.param) {
                 control.page = EVERY;
@@ -673,7 +682,7 @@ impl Panel {
         canvas.text_scaled(52, HEADER_Y + 6, "UNDEAD", TEXT, 2);
         canvas.text_scaled(52 + 7 * 12, HEADER_Y + 6, "SID", ACCENT_2, 2);
         // Beside the page's button.
-        canvas.text(PAGE_BUTTON[0] + PAGE_BUTTON[2] + 6, HEADER_Y + 26, "PAL", MUTED);
+        canvas.text(PAGE_BUTTON[0] + PAGE_BUTTON[2] + 3 + 20 + 6, HEADER_Y + 26, "PAL", MUTED);
 
         let [mx, my, mw, mh] = MONITOR;
         canvas.fill_rect(mx, my, mw, mh, BG);

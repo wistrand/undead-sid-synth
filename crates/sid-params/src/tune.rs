@@ -624,6 +624,15 @@ pub fn songs(bytes: &[u8]) -> u32 {
     count.clamp(1, 256)
 }
 
+/// The subsong a `.sid` file names as the one to start with, 0 the first. A header that
+/// names none, or one past the end, gives the first. A file of many subsongs is often a
+/// game's, most of them one sound effect each, and the music is where the header says.
+pub fn start_song(bytes: &[u8]) -> u32 {
+    // Counted from 1, at 0x10.
+    let named = bytes.get(0x10..0x12).map_or(0, |field| u16::from_be_bytes([field[0], field[1]]) as u32);
+    if (1..=songs(bytes)).contains(&named) && (bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID")) { named - 1 } else { 0 }
+}
+
 /// How long Sidplayer music plays, in seconds: to the call where every voice has halted, as
 /// the piece itself says (`undead-sid`'s [sid_player::mus_host::length_cycles], which owns
 /// how it is worked out). None for a file that is none, for one that meets a command with

@@ -1,11 +1,12 @@
 //! Factory patches, written for this project. Never add a patch taken from a tune.
 //!
-//! A patch sets the three voice rows, the filter and the modulation. It leaves the chip
-//! model, the output level and the pitch-bend range alone, so stepping through patches
-//! never changes revision, loudness or how the wheel feels. The exception is the last nine,
-//! the sounds for the grains ([GRAIN_SOUNDS]): they switch to the 8580 and set the grain
-//! knobs, and both stay as they are when the next patch is chosen. Selecting one is nothing but
-//! 44 ordinary parameter edits: the host records and saves them like any others, and no
+//! A patch sets the three voice rows with their fine tunes, the filter, the modulation,
+//! the stack and whether grains play. It leaves the chip model, the output level and the
+//! pitch-bend range alone, so stepping through patches never changes revision, loudness
+//! or how the wheel feels. The exception is the last fourteen, the sounds for the grains
+//! ([GRAIN_SOUNDS]): they set the chip and the grain knobs, and both stay as they are
+//! when the next patch is chosen; grains go off with it. Selecting one is nothing but
+//! ordinary parameter edits: the host records and saves them like any others, and no
 //! patch number is stored anywhere.
 //!
 //! Never reorder or rename the entries of a published build without telling the user.
@@ -138,13 +139,27 @@ pub const FACTORY: &[Factory] = &[
     even("GRAIN NYLON", [PULSE, 0, 1500, 0, 10, 0, 8], [330, 2, 1, 0, 0]),
     even("GRAIN STEEL 12", [PULSE, 0, 600, 0, 10, 0, 9], [700, 4, 1, 0, 0]),
     even("GRAIN MARIMBA", [TRI, 0, 2048, 0, 9, 0, 5], [700, 0, 1, 0, 0]),
-    even("GRAIN CLAV", [PULSE, 0, 400, 0, 9, 0, 2], [800, 6, 0, 1, 0]),
+    // Low-pass with the band-pass: the band alone was a fifth as loud as the others
+    // (0.022 against 0.085 to 0.155 over a note's first tenth of a second; user, 2026-12-27).
+    even("GRAIN CLAV", [PULSE, 0, 400, 0, 9, 0, 2], [800, 6, 1, 1, 0]),
+    // Stacks ([STACKED]): a key is the three rows together, some a few cents apart
+    // ([FINES]). Chosen by ear by the user from forty-two over three rounds (2026-12-27),
+    // the last made to differ: a formant, the 6581, noise, sync with a sweep, high octaves.
+    Factory { name: "GRAIN VOICES", voices: [[PULSE, 0, 600, 7, 9, 13, 9], [PULSE, 0, 2048, 7, 9, 13, 9], [TRI, -12, 2048, 7, 9, 13, 9]], filter: [180, 13, 1, 1, 0], modulation: [6, 4, 5, 4, 6, 0, 2], carriers: ALONE, sweep: NO_SWEEP },
+    // The one sound for grains on the 6581 ([ON_6581]): its cutoff is that chip's.
+    Factory { name: "GRAIN CELLO II", voices: [[SAW, -12, 2048, 8, 9, 13, 9], [PULSE, -12, 1300, 8, 9, 13, 9], [TRI, -24, 2048, 8, 9, 13, 9]], filter: [900, 6, 1, 0, 0], modulation: [7, 3, 6, 3, 5, 0, 2], carriers: ALONE, sweep: NO_SWEEP },
+    Factory { name: "GRAIN UPRIGHT", voices: [[TRI, -24, 2048, 0, 10, 0, 5], [PULSE, -12, 1000, 0, 7, 0, 4], [NOISE, 0, 2048, 0, 0, 0, 0]], filter: [300, 3, 1, 0, 0], modulation: STILL, carriers: ALONE, sweep: NO_SWEEP },
+    // Row 1 is synced to row 3, the drone, and falls two octaves into the note.
+    Factory { name: "GRAIN SITAR", voices: [[SAW, 0, 2048, 0, 10, 0, 8], [PULSE, 0, 300, 0, 10, 0, 8], [TRI, -12, 2048, 0, 11, 0, 8]], filter: [500, 9, 1, 1, 0], modulation: STILL, carriers: [[0, 1], [0, 0], [0, 0]], sweep: [24, 12] },
+    // As the user heard it row 2 was three octaves up, which the tune knob does not
+    // reach: it is two here, with the others.
+    Factory { name: "GRAIN MUSICBOX", voices: [[TRI, 24, 2048, 0, 10, 0, 10], [TRI, 24, 2048, 0, 7, 0, 7], [TRI, 24, 2048, 0, 10, 0, 10]], filter: [1024, 0, 0, 0, 0], modulation: STILL, carriers: ALONE, sweep: NO_SWEEP },
 ];
 
 /// The patches that are sounds for the grains: beside the 44, each sets the seven grain
 /// knobs (length in ms, grains a second, scatter in ms, place, scan, attack, detune), the
-/// ONCE switch and the 8580. The only patches that touch the chip model or the grain
-/// settings; none switches grains on. A struck sound (no sustain) has ONCE on: without
+/// ONCE switch and the chip, the 8580 but for [ON_6581]. The only patches that touch the chip model or the grain
+/// settings. Each switches grains on, as every other patch switches them off. A struck sound (no sustain) has ONCE on: without
 /// it a held key is a roll of strokes.
 pub const GRAIN_SOUNDS: &[(&str, [i32; 8])] = &[
     ("GRAIN STRINGS", [750, 10, 400, 40, 10, 45, 14, 0]),
@@ -158,14 +173,31 @@ pub const GRAIN_SOUNDS: &[(&str, [i32; 8])] = &[
     ("GRAIN STEEL 12", [800, 2, 15, 0, 0, 1, 8, 1]),
     ("GRAIN MARIMBA", [800, 1, 0, 0, 0, 1, 0, 1]),
     ("GRAIN CLAV", [800, 2, 0, 0, 0, 1, 3, 1]),
+    ("GRAIN VOICES", [700, 9, 300, 45, 8, 45, 8, 0]),
+    ("GRAIN CELLO II", [650, 10, 250, 45, 8, 40, 4, 0]),
+    ("GRAIN UPRIGHT", [800, 1, 0, 0, 0, 1, 0, 1]),
+    ("GRAIN SITAR", [800, 1, 0, 0, 0, 1, 0, 1]),
+    ("GRAIN MUSICBOX", [800, 2, 25, 0, 0, 1, 3, 1]),
 ];
+
+/// The patches where a key plays the three voice rows together ([params::STACK]). Every
+/// patch sets the switch, so stepping on from one of these takes it off again.
+pub const STACKED: &[&str] = &["GRAIN VOICES", "GRAIN CELLO II", "GRAIN UPRIGHT", "GRAIN SITAR", "GRAIN MUSICBOX"];
+
+/// The sounds for grains that are written for the 6581; the others switch to the 8580.
+pub const ON_6581: &[&str] = &["GRAIN CELLO II"];
+
+/// The patches with a voice row off pitch, in cents for each row ([params::V_FINE]).
+/// Every patch sets the three, so stepping on puts them back.
+pub const FINES: &[(&str, [i32; 3])] = &[("GRAIN VOICES", [0, 6, 0]), ("GRAIN CELLO II", [0, 5, 0]), ("GRAIN MUSICBOX", [0, 0, 9])];
 
 impl Factory {
     /// What a patch of [GRAIN_SOUNDS] sets beside the 44; nothing for the others.
     fn grain_sound(&self) -> impl Iterator<Item = (u32, i32)> {
         let grains = [params::GRAIN_LENGTH, params::GRAIN_DENSITY, params::GRAIN_SCATTER, params::GRAIN_PLACE, params::GRAIN_SCAN, params::GRAIN_ATTACK, params::GRAIN_DETUNE, params::GRAIN_ONCE];
         let sound = GRAIN_SOUNDS.iter().find(|(name, _)| *name == self.name).map(|(_, values)| *values);
-        sound.into_iter().flat_map(move |values| grains.into_iter().zip(values).chain([(params::MODEL, 1)]))
+        let model = !ON_6581.contains(&self.name) as i32;
+        sound.into_iter().flat_map(move |values| grains.into_iter().zip(values).chain([(params::MODEL, model)]))
     }
 
     /// The patch as (parameter index, plain value) pairs.
@@ -193,6 +225,10 @@ impl Factory {
             .chain(modulation.into_iter().zip(self.modulation))
             .chain([(params::PITCH_SWEEP, self.sweep[0]), (params::PITCH_SWEEP_TIME, self.sweep[1])])
             .chain(voices)
+            .chain([(params::STACK, STACKED.contains(&self.name) as i32)])
+            // A sound for the grains switches them on, and any other patch off (user, 2026-12-28).
+            .chain([(params::GRAINS, GRAIN_SOUNDS.iter().any(|(name, _)| *name == self.name) as i32)])
+            .chain((0..3u32).map(|voice| (VOICE_BASE * (voice + 1) + params::V_FINE, FINES.iter().find(|(name, _)| *name == self.name).map_or(0, |(_, cents)| cents[voice as usize]))))
             .chain(self.grain_sound())
             .filter_map(|(id, value)| Some((params::index_of(id)?, value)))
     }
@@ -203,11 +239,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_patch_sets_44_parameters_within_range() {
+    fn every_patch_sets_49_parameters_within_range() {
         for patch in FACTORY {
             let values: Vec<_> = patch.plain().collect();
             let grains = GRAIN_SOUNDS.iter().any(|(name, _)| *name == patch.name);
-            assert_eq!(values.len(), if grains { 53 } else { 44 }, "{}", patch.name);
+            assert_eq!(values.len(), if grains { 58 } else { 49 }, "{}", patch.name);
             for (index, value) in values {
                 let def = params::def(index).unwrap();
                 assert!(value >= def.min && value <= def.max, "{} {}", patch.name, def.title);

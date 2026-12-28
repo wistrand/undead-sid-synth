@@ -108,7 +108,9 @@ impl Chips {
             leaving: None,
             outputs: None,
             model: Some(model),
-            mend: 0,
+            // The first samples come in from silence: a fresh 6581 with a filter output on
+            // starts with a spike (0.92 at its first sample, measured 2026-12-27).
+            mend: ((MEND_SECONDS * sample_rate as f32) as u32).max(1),
             mend_samples: ((MEND_SECONDS * sample_rate as f32) as u32).max(1),
             held: [0.0; 2],
             last: [0.0; 2],
@@ -132,6 +134,13 @@ impl Chips {
             chip.reset();
         }
         self.count = count;
+        // Before anything was heard there is no sound to come back from, and the count an
+        // instrument is set up with is not a change of it. Only here: a filter output
+        // set at the start is blended in, since a fresh 6581 answers it with a spike
+        // (0.92 at the first sample, measured 2026-12-27).
+        if !self.heard {
+            return;
+        }
         // A chip that joins is written all its registers at once, and one that leaves
         // stops mid-wave: both a click, the first far louder than a note (measured 1.77
         // for three joining with a filter output on; user's report, 2026-12-27).
@@ -145,11 +154,6 @@ impl Chips {
 
     /// From now the chips' sound comes back from where it stands over [MEND_SECONDS].
     fn blend(&mut self) {
-        // Before anything was heard there is nothing to come back from: setting an
-        // instrument up is not a change of its sound.
-        if !self.heard {
-            return;
-        }
         self.mend = self.mend_samples;
         self.held = self.last;
     }
@@ -213,8 +217,9 @@ impl Chips {
             for note in (0..128u8).filter(|note| held[*note as usize / 64] >> (note % 64) & 1 == 1) {
                 new.note_on(note, old.level_of(note));
             }
-            if held == [0; 2] {
-                // Nothing held: what still sounds plays to its end under the new one.
+            if held == [0; 2] || old.strikes() {
+                // Nothing held, or strokes, which are not started again on the new one:
+                // what still sounds plays to its end under it.
                 old.ring_out();
             } else {
                 new.fade(false);
@@ -327,7 +332,9 @@ impl Chips {
             return;
         }
         if legato {
-            let mut others = self.active().iter().enumerate().flat_map(|(chip, instrument)| (0..sid_instrument::VOICES).filter_map(move |voice| Some((chip, instrument.held_note(voice)?))));
+            // A stacked note is on all three voices of its chip: counted once.
+            let voices = if self.patch_now.is_some_and(|patch| patch.stack) { 1 } else { sid_instrument::VOICES };
+            let mut others = self.active().iter().enumerate().flat_map(|(chip, instrument)| (0..voices).filter_map(move |voice| Some((chip, instrument.held_note(voice)?))));
             if let (Some((chip, from)), None) = (others.next(), others.next()) {
                 self.chips[chip].note_on_tied(note, from);
                 return;

@@ -38,7 +38,7 @@ the MIDI layout or the `Song` fields here; link to them.
 |----------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
 | One instance plays one patch on one chip. Notes of every MIDI channel play it.                                             | `processor.rs`, `Engine::apply_event`                      |
 | There is no program change and no program list.                                                                            | `controller.rs`; open item in [plan.md](plan.md)           |
-| A dropped `.sid` gives at most nine instruments from the first 60 s of the first subsong.                                  | `sid_params::tune`                                         |
+| A dropped `.sid` gives at most nine instruments from the first 60 s of its start song.                                     | `sid_params::tune`                                         |
 | Each instrument is knob values plus a `Program` (304 bytes stored), which holds 8 waveform steps and 64 pitch steps.       | `sid_params::tune::to_program`                             |
 | The project saves the patch in use (parameters and the `PROG` section), not the patch list.                                | `state.rs`, `sid_editor::Kept`                             |
 | The editor takes dropped files in the plugin, the standalone and the web page.                                             | `Ui::drop_files`, `Ui::drop_tune`                          |
@@ -451,7 +451,7 @@ edits a note, and finds everything again after reopening the project.
   ("Pitch tables", above).
 - No export from inside the plugin's editor in the first version: there is no file dialog
   (see "Open questions").
-- PAL only, the first subsong unless asked, one chip.
+- PAL only, the file's start song unless asked (the first until 2026-12-28), one chip.
 
 ## Open questions
 

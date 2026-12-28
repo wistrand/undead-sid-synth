@@ -1118,7 +1118,9 @@ impl Ui {
         // Sidplayer music has no signature in the file: its name says it.
         let is_tune = bytes.starts_with(b"PSID") || bytes.starts_with(b"RSID") || name.to_ascii_lowercase().ends_with(".mus");
         let source = is_tune.then(|| Arc::new(crate::TuneFile { path: path.map(std::path::Path::to_path_buf), bytes: bytes.to_vec() }));
-        let job = attempt(|| load(bytes, 0)).and_then(|started| started)?;
+        // The subsong the file names, not the first: a game's first is often a sound effect
+        // (user, 2026-12-28, a file of 23 whose music is the 16th).
+        let job = attempt(|| load(bytes, crate::START_SONG)).and_then(|started| started)?;
         self.job = Some((name.clone(), job, source));
         self.reading_song = None;
         self.song_wait = 0;

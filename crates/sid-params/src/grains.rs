@@ -223,8 +223,21 @@ impl Source {
         }
         self.sent = Some(now);
         let samples = |ms: f64| (ms.max(0.0) * self.rate as f64 / 1000.0) as u64;
+        let was = self.strike;
         self.strike = params.once && params.scan == 0;
         if self.strike {
+            // A stroke is started by a key and by nothing else. A note that is held when
+            // strokes begin (the patch was chosen under it, or this source took it over
+            // from the one before) would go on as a stream of whole notes, one a second
+            // (found 2026-12-28): it is let go in the engine and stays held here.
+            if !was {
+                for note in 0..128u8 {
+                    if self.holds(note) {
+                        self.engine.note_off(note as u32);
+                        self.ended[note as usize / 64] |= 1 << (note % 64);
+                    }
+                }
+            }
             // A stroke: a key is Density grains, laid over Scatter, each the sound from
             // Place to its end under a window with a flat top, so that the note's own
             // decay is the only one. Attack is a share of a tenth of a second here, 1 ms
@@ -414,6 +427,11 @@ impl Source {
         self.made != *now
     }
 
+    /// Whether a key is a stroke ([GrainParams::once] with no scan), as last set.
+    pub fn strikes(&self) -> bool {
+        self.strike
+    }
+
     /// Whether nothing of it sounds and nothing will: no key held and no grain.
     pub fn idle(&self) -> bool {
         self.held == [0; 2] && self.engine.grains().next().is_none()
@@ -492,7 +510,8 @@ impl Source {
             self.paths[0].process_buf(&mut l[..n]);
             self.paths[1].process_buf(&mut r[..n]);
             for i in 0..n {
-                let gain = self.level * self.heard;
+                // A stacked note is three voices where another is one: as loud as that one.
+                let gain = self.level * self.heard * if self.made.1.stack { 0.5 } else { 1.0 };
                 let mut now = [l[i] * gain, r[i] * gain];
                 if self.mend > 0 {
                     let gone = 1.0 - self.mend as f32 / self.mend_samples() as f32;

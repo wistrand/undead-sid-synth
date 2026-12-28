@@ -58,6 +58,9 @@ pub const GRAIN_DETUNE: u32 = 47;
 /// A note's grains go through the sound once from where the key went down, and stop
 /// at its end (`grains::Source`): for sounds that are struck or plucked.
 pub const GRAIN_ONCE: u32 = 48;
+/// A key plays the three voice rows together, in one chip, where it plays one of them
+/// otherwise (`sid_instrument::Patch::stack`). Part of the sound: a patch sets it.
+pub const STACK: u32 = 49;
 /// Voice parameters are `VOICE_BASE * (voice + 1) + offset`.
 pub const VOICE_BASE: u32 = 100;
 pub const V_WAVE: u32 = 0;
@@ -72,6 +75,9 @@ pub const V_FILTER: u32 = 7;
 /// ([sid_instrument::Patch::is_source]).
 pub const V_RING: u32 = 8;
 pub const V_SYNC: u32 = 9;
+/// The row's pitch in cents on top of its tune (`sid_instrument::VoicePatch::fine`): two
+/// rows a few cents apart beat. Part of the sound.
+pub const V_FINE: u32 = 10;
 
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -153,12 +159,13 @@ macro_rules! voice {
             },
             toggle(VOICE_BASE * ($voice + 1) + V_RING, concat!("V", $n, " Ring Mod"), concat!("V", $n, " Ring")),
             toggle(VOICE_BASE * ($voice + 1) + V_SYNC, concat!("V", $n, " Hard Sync"), concat!("V", $n, " Sync")),
+            number(VOICE_BASE * ($voice + 1) + V_FINE, concat!("V", $n, " Fine"), concat!("V", $n, " Fine"), "ct", -100, 100, 0),
         ]
     };
 }
 
-const GLOBAL_COUNT: usize = 31;
-const VOICE_COUNT: usize = 10;
+const GLOBAL_COUNT: usize = 32;
+const VOICE_COUNT: usize = 11;
 
 const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     ParamDef { id: MODEL, title: "Chip Model", short: "Model", units: "", min: 0, max: 1, default: 0, kind: Kind::Choice(MODELS) },
@@ -193,6 +200,7 @@ const GLOBALS: [ParamDef; GLOBAL_COUNT] = [
     number(GRAIN_ATTACK, "Grain Attack", "Gr Attack", "%", 1, 99, 30),
     number(GRAIN_DETUNE, "Grain Detune", "Gr Detune", "ct", 0, 100, 12),
     toggle(GRAIN_ONCE, "Grain Once", "Gr Once"),
+    toggle(STACK, "Stack", "Stack"),
 ];
 const VOICE_1: [ParamDef; VOICE_COUNT] = voice!("1", 0);
 const VOICE_2: [ParamDef; VOICE_COUNT] = voice!("2", 1);
@@ -344,6 +352,7 @@ impl Settings {
             GRAIN_ATTACK => self.grains.attack = plain as u32,
             GRAIN_DETUNE => self.grains.detune = plain as u32,
             GRAIN_ONCE => self.grains.once = plain != 0,
+            STACK => self.patch.stack = plain != 0,
             VIBRATO_RATE => self.patch.modulation.vibrato_rate = plain as u8,
             VIBRATO_DEPTH => self.patch.modulation.vibrato_depth = plain as u8,
             VIBRATO_DELAY => self.patch.modulation.vibrato_delay = plain as u8,
@@ -388,6 +397,7 @@ impl Settings {
                     V_FILTER => voice.filtered = plain != 0,
                     V_RING => voice.ring = plain != 0,
                     V_SYNC => voice.sync = plain != 0,
+                    V_FINE => voice.fine = plain as i8,
                     _ => {}
                 }
             }
