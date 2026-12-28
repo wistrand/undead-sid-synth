@@ -20,8 +20,10 @@ use crate::util::copy_wstring;
 
 /// Samples rendered per instrument call, on the stack.
 const CHUNK: usize = 256;
-/// Parameter queues read per block. More than the parameter count, so none is dropped.
-const MAX_QUEUES: usize = 64;
+/// Parameter queues read per block: one for every parameter and a few to spare, so none
+/// is dropped. It was a plain 64, which the 65th parameter outgrew on 2026-12-27: a host
+/// that sent every parameter in one block had its last queue ignored.
+const MAX_QUEUES: usize = sid_params::params::COUNT + 8;
 
 struct Engine {
     settings: Settings,
