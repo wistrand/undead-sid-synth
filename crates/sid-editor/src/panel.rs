@@ -312,10 +312,11 @@ impl Panel {
         for (i, (param, label)) in filters.into_iter().enumerate() {
             controls.push(button(param, Kind::Toggle, BUTTON_X + i as i32 * 32, FILTER_Y + 14, 30, Face::Text(label), TEXT));
         }
-        // Under the filter's outputs, at the foot of the voice rows' buttons: a key plays
-        // the three rows together. On both pages, as the filter is: it is part of the
-        // sound with or without grains (user, 2026-12-28).
-        controls.push(button(map.stack, Kind::Toggle, BUTTON_X, FILTER_Y + 34, 46, Face::Text("STACK"), TEXT));
+        // In the header, after the grains' switch: a key plays the three rows together.
+        // On both pages: it is part of the sound with or without grains. First beside
+        // RECAPTURE, then under the filter's outputs, where it read as the filter's
+        // (user, 2026-12-28).
+        controls.push(Control { h: PAGE_BUTTON[3], ..button(map.stack, Kind::Toggle, PAGE_BUTTON[0] + PAGE_BUTTON[2] + 3 + 20 + 3, PAGE_BUTTON[1], 34, Face::Text("STACK"), TEXT) });
         controls.push(knob(map.cutoff, KNOB_X[0], FILTER_Y + 20, "CUTOFF", TEXT));
         controls.push(knob(map.resonance, KNOB_X[1], FILTER_Y + 20, "RES", TEXT));
 
@@ -682,7 +683,7 @@ impl Panel {
         canvas.text_scaled(52, HEADER_Y + 6, "UNDEAD", TEXT, 2);
         canvas.text_scaled(52 + 7 * 12, HEADER_Y + 6, "SID", ACCENT_2, 2);
         // Beside the page's button.
-        canvas.text(PAGE_BUTTON[0] + PAGE_BUTTON[2] + 3 + 20 + 6, HEADER_Y + 26, "PAL", MUTED);
+        canvas.text(PAGE_BUTTON[0] + PAGE_BUTTON[2] + 3 + 20 + 3 + 34 + 5, HEADER_Y + 26, "PAL", MUTED);
 
         let [mx, my, mw, mh] = MONITOR;
         canvas.fill_rect(mx, my, mw, mh, BG);
