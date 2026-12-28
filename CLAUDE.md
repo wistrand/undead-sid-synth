@@ -123,8 +123,8 @@ change to those contracts.
 - Never bundle tunes, recordings or tune-derived patches. Factory patches are written for
   this project. The one exception is the page's demo, `docs/demo/`, made by
   `scripts/build-demo.sh` from `clean_room.sid`, a tune written for `undead-sid` (user,
-  2026-12-14), and `kite_circuit.sid`, the other tune written for `undead-sid`, for the lab
-  page (user, 2026-12-16). Never add another tune to it without the user.
+  2026-12-14), and `kite_circuit.sid` (user, 2026-12-16) and `neon_drift.sid` (user, 2026-12-28), the
+  other tunes written for `undead-sid`, for the lab page. Never add another tune to it without the user.
 - Never change the meaning of a saved program format (`sid_params::program`) once a build
   has been published. Formats 1 to 4 are fixed.
 - Always version releases by calendar: `YYYY.M.N`, N counting the releases of that month from 1, without leading
