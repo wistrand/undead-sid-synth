@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UndeadSID Synth grains</title>
+<meta name="description" content="How UndeadSID plays a sound as grains, each grain a whole SID chip, with a melody to try it on.">
+<meta name="theme-color" content="#0e0d1a">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://undead-sid.org/grains.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Crect width='240' height='240' rx='52' fill='%23f0a04b'/%3E%3Cpath d='M40 120H82' fill='none' stroke='%239a5a14' stroke-width='14' stroke-linecap='square'/%3E%3Cpath d='M90 120V84H126V156H162V84H200' fill='none' stroke='%230e0d1a' stroke-width='14' stroke-linecap='square'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="UndeadSID Synth">
+<meta property="og:title" content="UndeadSID Synth grains">
+<meta property="og:description" content="How UndeadSID plays a sound as grains, each grain a whole SID chip, with a melody to try it on.">
+<meta property="og:url" content="https://undead-sid.org/grains.html">
+<meta property="og:image" content="https://undead-sid.org/screenshot.png">
+<meta property="og:image:width" content="960">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="The UndeadSID editor: three voice rows, filter, modulation and a keyboard with three notes held">
+<meta name="twitter:card" content="summary_large_image">
+<script src="theme.js?v=2026.12.5.33"></script>
+<link rel="stylesheet" href="style.css?v=2026.12.5.33">
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <a class="brand" href="index.html"><img src="logo.svg" alt="" width="24" height="24">UndeadSID Synth</a>
+    <div class="links">
+      <a href="index.html#editor">Try it</a>
+      <a href="index.html#demo">Demo</a>
+      <a href="index.html#releases">Releases</a>
+      <a href="reference.html">Reference</a>
+      <a href="https://github.com/wistrand/undead-sid-synth">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+
+<style>
+  .bench-wrap { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 0; border-bottom: 1px solid var(--border); }
+  @media (max-height: 640px) { .bench-wrap { position: static; } }
+  .bench { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  section.first#picture-key { padding-top: 18px; }
+  section.first:first-of-type { padding-bottom: 12px; }
+  .bench .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+  .bench canvas { display: block; width: 100%; height: 230px; background: var(--panel); border-radius: 6px; }
+  .bench select, .bench button, button.hear { font: inherit; font-family: var(--mono); font-size: 0.85rem; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .bench button:hover:not(:disabled), button.hear:hover { border-color: var(--accent); }
+  .bench button:disabled { color: var(--muted); cursor: default; }
+  .bench button[aria-pressed="true"], .bench button.on, button.hear.heard { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  .bench #play { min-width: calc(15ch + 26px); }
+  .bench #reset { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; color: var(--muted); }
+  .bench #reset:hover:not(:disabled) { color: var(--text); }
+  .bench label.switch { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 0.85rem; }
+  .bench #status { color: var(--warn); font-size: 0.85rem; }
+  .bench details { margin-top: 8px; }
+  .bench summary { cursor: pointer; font-family: var(--mono); font-size: 0.85rem; color: var(--accent-2); }
+  .bench .knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 18px; margin-top: 8px; max-height: 34vh; overflow: auto; }
+  .bench .knobs label { display: grid; grid-template-columns: 5.5em 1fr 5em; align-items: center; gap: 8px; font-family: var(--mono); font-size: 0.78rem; }
+  .bench .knobs output { text-align: right; color: var(--muted); }
+  .bench input[type="range"] { width: 100%; accent-color: var(--accent); }
+  p.hears { display: flex; flex-wrap: wrap; gap: 8px; }
+  .key { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 2px; vertical-align: baseline; }
+</style>
+
+<section class="first">
+  <div class="container">
+    <h1>Grains</h1>
+    <p>
+      UndeadSID can play a patch as grains. One note of the patch is captured, and each key
+      then plays short pieces of that note, many at a time and overlapping. A piece is not
+      cut from a recording. It is a whole SID chip that plays that part of the note. This
+      page shows how that works and what the controls do, with the instrument itself and a
+      melody to hear it on.
+    </p>
+<!-- unreleased -->
+    <p>
+      Grains are experimental and not in a released build yet. The page plays the build
+      that is being worked on.
+    </p>
+<!-- /unreleased -->
+    <p>
+      Press a button with a name in it anywhere on the page: it sets the controls and
+      starts the melody. The picture stays at the top while you read on.
+    </p>
+
+  </div>
+</section>
+
+<div class="bench-wrap">
+  <div class="container">
+    <div class="bench">
+      <div class="row">
+        <button type="button" id="play" aria-pressed="false" disabled>Play the melody</button>
+        <button type="button" id="hold" disabled>Hold one note</button>
+        <select id="patch" aria-label="Patch"></select>
+        <label class="switch"><input type="checkbox" data-id="40"> GRAINS</label>
+        <span id="status">Loading the instrument.</span>
+        <button type="button" id="reset" disabled aria-label="Reset" title="Back to the patch and controls the page starts with"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2.2-5.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M3.5 4.5v4.2h4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <canvas id="picture" role="img" aria-label="The captured note with a bar for each grain that sounds, and the melody under it"></canvas>
+      <details>
+        <summary>The controls</summary>
+        <div class="knobs">
+        <label><span>LENGTH</span><input type="range" data-id="41" data-unit="ms"><output></output></label>
+        <label><span>DENSITY</span><input type="range" data-id="42" data-unit=""><output></output></label>
+        <label><span>SCATTER</span><input type="range" data-id="43" data-unit="ms"><output></output></label>
+        <label><span>PLACE</span><input type="range" data-id="44" data-unit="%"><output></output></label>
+        <label><span>SCAN</span><input type="range" data-id="45" data-unit="%"><output></output></label>
+        <label><span>ATTACK</span><input type="range" data-id="46" data-unit="%"><output></output></label>
+        <label><span>DETUNE</span><input type="range" data-id="47" data-unit="ct"><output></output></label>
+        <label><span>CUTOFF</span><input type="range" data-id="10" data-unit=""><output></output></label>
+          <label><span>ONCE</span><input type="checkbox" data-id="48"><output></output></label>
+          <label><span>STACK</span><input type="checkbox" data-id="49"><output></output></label>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+
+<section class="first" id="picture-key">
+  <div class="container">
+    <p>
+      The upper half of the picture is the captured note from its start to four seconds
+      later. The upright orange line is the place grains are taken from. Each bar is a
+      grain that sounds now: where it lies is the part of the note it plays, and the thick
+      part is how much of it has played. The lower half is the melody, the tune in
+      <span class="key" style="background: var(--v1)"></span> and the bass in
+      <span class="key" style="background: var(--v3)"></span>: the opening of the Minuet in
+      G from the notebook for Anna Magdalena Bach, by Christian Petzold, about 1725.
+    </p>
+  </div>
+</section>
+
+<section id="note">
+  <div class="container">
+    <h2>One note is captured</h2>
+    <p>
+      Start with the patch as the chip plays it. A key takes one of the chip's three voices,
+      and the melody is two voices at most, so one chip is enough.
+    </p>
+    <p class="hears"><button type="button" class="hear" data-patch="GRAIN STRINGS" data-set="40:0">The chip itself</button></p>
+    <p>
+      When GRAINS is switched on, the instrument plays middle C on the patch by itself,
+      unheard: the key is held for three seconds and let go for one. What it keeps is not
+      the sound. It keeps every value the patch wrote to the chip during those four
+      seconds, and the state of the chip at many points on the way. The grey shape in the
+      picture is how loud that note is.
+    </p>
+    <p>
+      From then on a key starts grains instead of a voice. The same patch as grains:
+    </p>
+    <p class="hears"><button type="button" class="hear" data-patch="GRAIN STRINGS">As grains</button></p>
+  </div>
+</section>
+
+<section id="grain">
+  <div class="container">
+    <h2>A grain is a whole chip</h2>
+    <p>
+      A grain picks a point in the captured note. A chip of its own is put in the state the
+      note had at that point and plays on from there for the grain's length, fading in and
+      out. Up to 24 such chips sound at once, shared by all held keys.
+    </p>
+    <p>
+      The key decides the pitch. The grain's chip is given the note's frequency values
+      multiplied by the key's distance from middle C. Nothing is played faster or slower,
+      so a high key has the same attack time, the same pulse sweep and the same vibrato
+      speed as a low one. A sampler that plays a recording faster cannot do that.
+    </p>
+    <p>
+      LENGTH is how long a grain sounds and DENSITY how many are started each second for
+      each held key. Few and short, and you hear the grains one by one. Long and many, and
+      they run together into one sound.
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-set="@,41:50,42:6,43:0,47:0">50 ms, 6 a second</button>
+      <button type="button" class="hear" data-set="@,41:120,42:14,43:0,47:0">120 ms, 14 a second</button>
+      <button type="button" class="hear" data-set="@,41:500,42:30">500 ms, 30 a second</button>
+    </p>
+    <p>
+      Open "The controls" under the picture and move LENGTH and DENSITY while the melody
+      plays. "Hold one note" plays a single middle C for as long as you press it, which is
+      easier to listen to while turning one control.
+    </p>
+  </div>
+</section>
+
+<section id="place">
+  <div class="container">
+    <h2>Where in the note</h2>
+    <p>
+      PLACE is the point the grains are taken from, from the start of the note to the end
+      of its sound. A held key keeps playing that one moment for as long as it is down. At
+      the start that is the attack over and over. Late in the note it is the sound after
+      the key was let go, held still.
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-set="@,44:0,43:0">The very start</button>
+      <button type="button" class="hear" data-set="@,44:40,43:0">The middle</button>
+      <button type="button" class="hear" data-set="@,44:92,43:0">The release</button>
+    </p>
+    <p>
+      SCAN moves the place through the note by itself and starts again at the end. At 0 it
+      stands still. SCATTER lets each grain start a little before or after the place, so
+      that no two grains are the same piece.
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-set="@,44:0,45:70,43:0">Scanning</button>
+      <button type="button" class="hear" data-set="@,43:0,47:0">No scatter</button>
+      <button type="button" class="hear" data-set="@,43:700,47:0">Scatter 700 ms</button>
+    </p>
+  </div>
+</section>
+
+<section id="blur">
+  <div class="container">
+    <h2>Detune and attack</h2>
+    <p>
+      DETUNE gives each grain a pitch of its own, within so many cents either way. A few
+      cents make one key sound like several players. More than that and it goes out of tune.
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-set="@,47:0">No detune</button>
+      <button type="button" class="hear" data-set="@,47:10">10 cents</button>
+      <button type="button" class="hear" data-set="@,47:45">45 cents</button>
+    </p>
+    <p>
+      ATTACK is the share of a grain that fades in. The rest fades out. At 1 % every grain
+      cuts in, which is heard as a buzz at the rate of DENSITY. At a high value the grains
+      swell.
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-set="@,41:90,42:16,43:0,46:1">Attack 1 %</button>
+      <button type="button" class="hear" data-set="@,41:90,42:16,43:0,46:50">Attack 50 %</button>
+      <button type="button" class="hear" data-set="@,41:600,42:8,46:90">Slow swells</button>
+    </p>
+  </div>
+</section>
+
+<section id="once">
+  <div class="container">
+    <h2>Struck and plucked sounds: ONCE</h2>
+    <p>
+      A held key keeps starting grains, so a piano patch as grains is a roll of piano
+      attacks. With ONCE on and SCAN at 0, a key is one stroke: DENSITY is then the number
+      of grains the key starts, 1 to 24, each grain plays the note from PLACE to its end,
+      and nothing more is started. SCATTER spreads the grains of a stroke in time, like a
+      strum. When the key is let go the sound is damped as fast as voice 1's release says.
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-patch="GRAIN PIANO">A stroke a key</button>
+      <button type="button" class="hear" data-patch="GRAIN PIANO" data-set="48:0,41:800,42:8">The same with ONCE off</button>
+      <button type="button" class="hear" data-patch="GRAIN STEEL 12">Two grains, strummed</button>
+      <button type="button" class="hear" data-patch="GRAIN MARIMBA">One grain</button>
+    </p>
+    <p>
+      With ONCE on and SCAN above 0, a key walks through the note once, at the speed of
+      SCAN, and falls silent at the end. That keeps the grainy texture and still dies away.
+    </p>
+    <p class="hears"><button type="button" class="hear" data-patch="GRAIN PIANO" data-set="45:100,41:180,42:20,43:20">Walking through once</button></p>
+  </div>
+</section>
+
+<section id="stack">
+  <div class="container">
+    <h2>Three voices in a grain: STACK</h2>
+    <p>
+      With STACK on, a key plays the patch's three voice rows together. On the chip itself
+      that costs a whole chip for each key. As grains it costs nothing: the captured note
+      is then all three voices, and every grain plays all three. FINE in a voice row moves
+      that row by a few cents, so the rows of a stack beat against each other.
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-patch="GRAIN VOICES">Voices</button>
+      <button type="button" class="hear" data-patch="GRAIN VOICES" data-set="49:0">The same without STACK</button>
+      <button type="button" class="hear" data-patch="GRAIN MUSICBOX">Music box</button>
+      <button type="button" class="hear" data-patch="GRAIN SITAR">Sitar</button>
+    </p>
+  </div>
+</section>
+
+<section id="filter">
+  <div class="container">
+    <h2>The filter</h2>
+    <p>
+      With one of the patch's filter outputs on, all grains go through one filter, and its
+      cutoff and resonance are heard at once, without a new capture. Move CUTOFF in the
+      controls while this plays. On the 8580, which the grain patches use, the range from
+      about 150 to 650 is where bowed, blown and struck instruments sit.
+    </p>
+    <p class="hears"><button type="button" class="hear" data-patch="GRAIN CELLO">A cello to filter</button></p>
+    <p>
+      With no filter output on, each grain keeps the filter the note was captured with.
+    </p>
+  </div>
+</section>
+
+<section id="any">
+  <div class="container">
+    <h2>Any patch</h2>
+    <p>
+      Every patch can be played as grains: choose it in the list above and switch GRAINS
+      on. The fourteen patches whose names start with GRAIN were written for it and switch
+      it on themselves. Two that were not:
+    </p>
+    <p class="hears">
+      <button type="button" class="hear" data-patch="NIGHT DRIVE" data-set="@">NIGHT DRIVE as grains</button>
+      <button type="button" class="hear" data-patch="RING BELL" data-set="@,44:5,41:600,42:10">RING BELL as grains</button>
+    </p>
+  </div>
+</section>
+
+<section id="plugin">
+  <div class="container">
+    <h2>In the plugin</h2>
+    <ul>
+      <li>The GRAINS button under the name opens the grains page. ON beside it switches grains on and off without changing page.</li>
+      <li>The seven knobs are the ones on this page. Seven buttons beside the title set them to starting points. The picture above the keys is the one on this page.</li>
+      <li>The note is captured when GRAINS is switched on, when a patch is chosen and when a project opens. After you turn a voice or modulation knob it is captured again a moment after the last key is let go, so the next note has the new sound. RECAPTURE does it at once.</li>
+      <li>How hard a key is struck sets how loud its grains are. The chip's own notes do not have that.</li>
+      <li>A patch from a dropped <code>.sid</code> file can be played as grains too, with its PROGRAM on or off.</li>
+      <li>When a project is bounced, the plugin waits for the capture, so two renders come out the same.</li>
+      <li>The <a href="reference.html#grains">reference</a> has every control in a table.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="container">
+    <h2>What to expect</h2>
+    <ul>
+      <li>At most 24 grains sound at once. A chord with high DENSITY asks for more, and the grains that find no free chip are left out. The plugin's picture says how many.</li>
+      <li>The note is captured at middle C. A patch that sounds different high and low is heard as it sounds there.</li>
+      <li>A held sound wavers a little in loudness, since the grains start at random moments.</li>
+      <li>The one filter takes every voice, also a voice whose own FILTER switch is off.</li>
+      <li>Each grain is a chip to work out, so 24 grains cost about as much as 24 chips.</li>
+      <li>On this page a capture is made where the sound is made, so changing the patch while the melody plays is heard as a short gap. The plugin makes it on the side.</li>
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="container">
+    UndeadSID is free software under the Apache License 2.0. VST is a registered trademark
+    of Steinberg Media Technologies GmbH.
+  </div>
+</footer>
+
+<script src="grains.js?v=2026.12.5.33"></script>
+</body>
+</html>

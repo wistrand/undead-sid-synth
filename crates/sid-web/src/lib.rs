@@ -546,6 +546,70 @@ pub extern "C" fn export_message_length() -> u32 {
     exporting().message.len() as u32
 }
 
+// ------------------------------------------------ tables: for a page with controls of its own
+
+/// What [table_patch] gives: a value for each parameter.
+static mut TABLE: [f64; params::COUNT] = [0.0; params::COUNT];
+
+/// The index of the parameter with this ID in the values, or -1. For a page that sets
+/// values itself, without the panel (`docs/grains.js`).
+#[no_mangle]
+pub extern "C" fn table_index(id: u32) -> i32 {
+    params::index_of(id).map_or(-1, |index| index as i32)
+}
+
+/// A parameter's plain value as the normalized one the values hold.
+#[no_mangle]
+pub extern "C" fn table_normalized(index: u32, plain: i32) -> f64 {
+    params::def(index as usize).map_or(0.0, |def| def.to_normalized(plain))
+}
+
+/// A parameter's lowest plain value.
+#[no_mangle]
+pub extern "C" fn table_min(index: u32) -> i32 {
+    params::def(index as usize).map_or(0, |def| def.min)
+}
+
+/// A parameter's highest plain value.
+#[no_mangle]
+pub extern "C" fn table_max(index: u32) -> i32 {
+    params::def(index as usize).map_or(0, |def| def.max)
+}
+
+/// How many factory patches there are.
+#[no_mangle]
+pub extern "C" fn table_patches() -> u32 {
+    sid_params::patches::FACTORY.len() as u32
+}
+
+/// A factory patch's name: [table_name_length] bytes of ASCII.
+#[no_mangle]
+pub extern "C" fn table_name(patch: u32) -> *const u8 {
+    sid_params::patches::FACTORY.get(patch as usize).map_or(std::ptr::null(), |patch| patch.name.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn table_name_length(patch: u32) -> u32 {
+    sid_params::patches::FACTORY.get(patch as usize).map_or(0, |patch| patch.name.len() as u32)
+}
+
+/// A factory patch as normalized values, [ui_value_count] of them: NaN where the patch
+/// sets nothing, as choosing it on the panel leaves that value alone.
+#[no_mangle]
+pub extern "C" fn table_patch(patch: u32) -> *const f64 {
+    // SAFETY: as in `editor`: one thread, and the page reads it before the next call.
+    let table = unsafe { &mut *std::ptr::addr_of_mut!(TABLE) };
+    table.fill(f64::NAN);
+    if let Some(patch) = sid_params::patches::FACTORY.get(patch as usize) {
+        for (index, plain) in patch.plain() {
+            if let (Some(slot), Some(def)) = (table.get_mut(index), params::def(index)) {
+                *slot = def.to_normalized(plain);
+            }
+        }
+    }
+    table.as_ptr()
+}
+
 // --------------------------------------------------------- audio thread: the instrument
 
 /// Samples one [synth_render] call may ask for. A worklet block is 128.
