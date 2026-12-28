@@ -14,7 +14,7 @@ use sid_editor::{Kept, ProgramChoice, Shared, HEIGHT, WIDTH};
 /// Blocks of 256 samples into the tune the picture of the back is taken.
 const PLAYING_BLOCKS: u64 = 1180;
 
-fn shot(out: &std::path::Path, patch: &str, notes: &[u8], tune: Option<&std::path::Path>, back: bool) {
+fn shot(out: &std::path::Path, patch: &str, notes: &[u8], tune: Option<&std::path::Path>, back: bool, grains: bool) {
     let params = sid_params::editing::editor_params();
     let chosen = params.patches.iter().find(|one| one.name == patch).expect("a factory patch").clone();
     let values: Vec<f64> = params.infos.iter().enumerate().map(|(index, info)| chosen.values.iter().find(|(at, _)| *at == index).map_or(info.default, |(_, value)| *value)).collect();
@@ -35,6 +35,14 @@ fn shot(out: &std::path::Path, patch: &str, notes: &[u8], tune: Option<&std::pat
             ui.tick();
         });
     }
+    if grains {
+        // The note the grains are of, and the button to their page.
+        player.capture_grains(44_100);
+        ui.pointer_moved(74.0 * 2.0, 37.0 * 2.0, false);
+        ui.button(true, 0);
+        ui.button(false, 0);
+        ui.pointer_left();
+    }
     if back {
         // PLAY, then the logo.
         for (x, y) in [(286.0, 242.0), (27.0, 26.0)] {
@@ -52,6 +60,9 @@ fn shot(out: &std::path::Path, patch: &str, notes: &[u8], tune: Option<&std::pat
         let mut other = block;
         monitor.preview_mix(&mut block, &mut other);
         monitor.push(&block, player.envelopes(), player.notes());
+        if grains {
+            monitor.push_grains(&player.grain_view());
+        }
         monitor.push_chips(&player.registers().map(|(registers, envelopes)| sid_editor::monitor::Chip { registers, envelopes }));
         ui.tick_at(step * 256 * 1000 / 44_100);
     }
@@ -71,8 +82,9 @@ fn main() {
         eprintln!("usage: panel_shots OUT_DIR TUNE.sid");
         std::process::exit(2);
     };
-    shot(&dir.join("panel.ppm"), "NIGHT DRIVE", &[60, 63, 67], None, false);
-    shot(&dir.join("ring.ppm"), "SYNC LEAD", &[60], None, false);
-    shot(&dir.join("tune.ppm"), "INIT", &[], Some(&tune), false);
-    shot(&dir.join("back.ppm"), "INIT", &[], Some(&tune), true);
+    shot(&dir.join("panel.ppm"), "NIGHT DRIVE", &[60, 63, 67], None, false, false);
+    shot(&dir.join("ring.ppm"), "SYNC LEAD", &[60], None, false, false);
+    shot(&dir.join("tune.ppm"), "INIT", &[], Some(&tune), false, false);
+    shot(&dir.join("back.ppm"), "INIT", &[], Some(&tune), true, false);
+    shot(&dir.join("grains.ppm"), "GRAIN STRINGS", &[55, 62, 67], None, false, true);
 }
