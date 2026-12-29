@@ -86,10 +86,11 @@ impl Controller {
 
     pub fn new() -> Controller {
         Controller {
-            values: (0..params::COUNT).map(|index| AtomicU64::new(params::def(index).map_or(0.0, |d| d.default_normalized()).to_bits())).collect(),
+            // A new instance opens with the start patch; a project's state replaces it.
+            values: sid_params::patches::start_plain().iter().enumerate().map(|(index, plain)| AtomicU64::new(params::def(index).map_or(0.0, |d| d.to_normalized(*plain)).to_bits())).collect(),
             handler: RefCell::new(None),
             #[cfg(feature = "gui")]
-            patch: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            patch: Arc::new(std::sync::atomic::AtomicUsize::new(sid_params::patches::start())),
             #[cfg(feature = "gui")]
             monitor: RefCell::new(None),
             #[cfg(feature = "gui")]
@@ -122,6 +123,9 @@ impl IEditControllerTrait for Controller {
             let held = loaded.program.as_ref().map(sid_params::program::encode);
             self.kept.set_program(sid_editor::ProgramChoice { held, on: held.is_some() });
             self.kept.set_label(&loaded.label);
+            // A project's values are named by the patch they equal, and else by INIT with
+            // the edited mark, as before there was a start patch.
+            self.patch.store(0, Ordering::Relaxed);
         }
         for (index, value) in loaded.plain.iter().enumerate() {
             if let Some(def) = params::def(index) {

@@ -29,7 +29,7 @@
     <a class="brand" href="#top"><img src="logo.svg" alt="" width="24" height="24">UndeadSID Synth</a>
     <div class="links">
       <a class="standout" href="lab.html" title="Look inside a .sid tune: its notes, instruments and register writes on a timeline.">SID Lab</a>
-      <a class="standout" href="#releases" title="Where to download the plugin, and which systems it runs on.">Releases</a>
+      <a class="standout" href="#releases" title="Where to download the plugin, and which systems it runs on.">Download</a>
       <a href="reference.html" title="Every control of the synth explained.">Reference</a>
       <a href="grains.html" title="Granular SID: how a patch is played as grains, with a melody to try it on.">Grains</a>
       <a href="mcp.html" title="UndeadSID as tools for an AI assistant: ask for a SID song and get it as sound, as a piano roll and as a .sid file.">MCP server</a>
@@ -47,6 +47,7 @@
       A free, open source synth that plays the Commodore&nbsp;64's SID chip, as a VST3 plugin and in the
       browser. Drop a <code>.sid</code> tune on it to play the tune's
       <a href="#sound">instruments</a> yourself or export it as&nbsp;MIDI.
+      Play it below, or <a href="#releases">download the plugin</a>.
     </p>
   </div>
 </header>
@@ -121,7 +122,7 @@
     <figure class="labshot">
       <a href="lab.html#s=kite_circuit"><img src="lab.png" width="1440" height="900" loading="lazy" alt="The SID Lab with Kite Circuit open. On the left the tune's instruments, in the middle a timeline of its notes over the pitches with lanes for envelopes, pulse width and filter cutoff below, on the right the filter's response curve and registers, a keyboard and the chosen instrument's details."></a>
       <figcaption>
-        Kite Circuit, a tune written for this project, in the lab. Everything runs in your
+        Kite Circuit, a tune written for this project by Codex with GPT-6, in the lab. Everything runs in your
         browser; a tune you open is not uploaded.
       </figcaption>
     </figure>
@@ -152,7 +153,7 @@
   <div class="container">
     <h2>From a tune to a DAW project</h2>
     <p>
-      Clean Room is a tune written for this project. Here is its first minute in four
+      Clean Room is a tune written for this project by Claude Code with Claude Fable 5.2. Here is its first minute in four
       forms. Play the two recordings after each other to hear what an export keeps and
       what it loses.
     </p>
@@ -193,7 +194,7 @@
 
 <section id="releases">
   <div class="container">
-    <h2>Releases</h2>
+    <h2>Download</h2>
     <div class="status-note">
       <strong>Downloads</strong> are on the
       <a href="https://github.com/wistrand/undead-sid-synth/releases">releases page</a>.
@@ -203,9 +204,9 @@
       <table>
         <tr><th>Platform</th><th>State</th></tr>
         <tr><td>Linux x64</td><td>Works in REAPER 7.86. No other host has been tried.</td></tr>
-        <tr><td>Windows x64</td><td>Builds. Nobody has run it in a host yet.</td></tr>
+        <tr><td>Windows x64</td><td>Builds, and passes Steinberg's VST 3 validator on GitHub's Windows machines. Nobody has run it in a DAW yet.</td></tr>
         <tr><td>macOS</td><td>Works in Ableton Live 12 Beta on Apple Silicon. The build is not notarized by Apple, so it needs one extra step that INSTALL.md describes.</td></tr>
-        <tr><td>Web browser</td><td>Works on this page, with the panel, the sound and the tune export. Tried in Chrome on Linux. No MIDI input.</td></tr>
+        <tr><td>Web browser</td><td>Works on this page, with the panel, the sound and the tune export. Tried in Chrome and Firefox on Linux and macOS. The panel here is played with the mouse and the computer keyboard; the <a href="lab.html">lab</a>'s keyboard takes MIDI.</td></tr>
       </table>
     </div>
   </div>
@@ -305,7 +306,8 @@
     <ul>
       <li>The same notes and automation always give the same audio, whatever the buffer size and whether the editor is open.</li>
       <li>The audio thread never allocates, locks or touches a file.</li>
-      <li>The chip, the instrument and the drawing code have no dependencies. The plugin links five reviewed crates for the VST3 interface and the window, none of them GPL.</li>
+      <li>The chip, the instrument and the drawing code have no dependencies. The plugin depends on six outside crates directly, one for the VST3 interface and five for the window, each reviewed and none of them GPL. Those bring others with them: 35 outside crates are linked into the Linux build, and the lock file names 96, since it covers the window code of all three systems.</li>
+      <li>More than 500 automated tests, most of them in the chip's repository. They run on every push, and before every release on Linux, macOS and Windows together with Steinberg's VST 3 validator.</li>
     </ul>
   </div>
 </section>
@@ -341,7 +343,9 @@ scripts/package-linux.sh               # UndeadSID.vst3 in a .tar.gz</pre>
 
 <footer>
   <div class="container">
-    UndeadSID is free software under the Apache License 2.0. VST is a registered trademark
+    UndeadSID is made by <a href="https://github.com/wistrand">wistrand</a>. Questions and problems go to the
+    <a href="https://github.com/wistrand/undead-sid-synth/issues">issues page</a>.
+    It is free software under the Apache License 2.0. VST is a registered trademark
     of Steinberg Media Technologies GmbH.
   </div>
 </footer>

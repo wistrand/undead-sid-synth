@@ -73,7 +73,7 @@ scripts/build-mcp.sh                     # the tools for an AI assistant, into d
 ```
 
 The web page is served from `docs/`. Its demo plays Clean Room, a tune written for the
-project, beside its export played by the plugin. Its panel is the plugin's own, compiled to
+project by an AI coding agent, beside its export played by the plugin. Its panel is the plugin's own, compiled to
 WebAssembly.
 
 ## Plan

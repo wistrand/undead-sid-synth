@@ -150,7 +150,9 @@ fn synth(shared: Arc<Shared>, monitor: Arc<Monitor>, stop: Arc<AtomicBool>, capt
 ///                    (FILE.knobs.wav), print how far each is from the first, and stop
 struct Options {
     title: String,
-    patch: usize,
+    /// The factory patch to open with, or in tune mode the instrument; without it the
+    /// start patch, or the tune's first instrument.
+    patch: Option<usize>,
     hold: Vec<u8>,
     silent: bool,
     drop: Vec<std::path::PathBuf>,
@@ -171,11 +173,11 @@ struct Options {
 }
 
 fn options() -> Options {
-    let mut options = Options { title: "UndeadSID".to_string(), patch: 0, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: None, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, replay: false, reaper: false, samples: false, ableton: false };
+    let mut options = Options { title: "UndeadSID".to_string(), patch: None, hold: Vec::new(), silent: false, drop: Vec::new(), sid: None, subsong: None, model_8580: false, list: false, knobs: false, wav: None, export: None, seconds: 60.0, reference: false, replay: false, reaper: false, samples: false, ableton: false };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
-            "--patch" => options.patch = arguments.next().and_then(|n| n.parse().ok()).unwrap_or(0),
+            "--patch" => options.patch = Some(arguments.next().and_then(|n| n.parse().ok()).unwrap_or(0)),
             "--hold" => options.hold = arguments.next().unwrap_or_default().split(',').filter_map(|n| n.trim().parse().ok()).filter(|n| *n < 128).collect(),
             "--silent" => options.silent = true,
             "--title" => options.title = arguments.next().unwrap_or(options.title),
@@ -233,7 +235,7 @@ fn tune_mode(options: &mut Options) -> Option<Tune> {
         // The reference synth of --wav steps once a frame whatever the tune did.
         println!("the tune's player is called every {} cycles, not once a frame", found.frame_cycles);
     }
-    let chosen = options.patch.min(ranked.len() - 1);
+    let chosen = options.patch.unwrap_or(0).min(ranked.len() - 1);
     for (index, (patch, notes)) in ranked.iter().enumerate() {
         println!("{} {index}: {} ({notes} notes)", if index == chosen { ">" } else { " " }, patch.to_line());
     }
@@ -361,7 +363,7 @@ fn main() {
 
     let values: Arc<[AtomicU64]> =
         (0..params::COUNT).map(|index| AtomicU64::new(params::def(index).map_or(0.0, |d| d.default_normalized()).to_bits())).collect();
-    let patch = options.patch.min(sid_params::patches::FACTORY.len() - 1);
+    let patch = options.patch.unwrap_or(sid_params::patches::start()).min(sid_params::patches::FACTORY.len() - 1);
     for (index, plain) in sid_params::patches::FACTORY[patch].plain() {
         if let Some(def) = params::def(index) {
             values[index].store(def.to_normalized(plain).to_bits(), Ordering::Relaxed);

@@ -86,8 +86,8 @@ fn editor() -> Option<&'static mut Editor> {
 #[no_mangle]
 pub extern "C" fn ui_init(width: u32, height: u32) {
     let values: Arc<[AtomicU64]> =
-        (0..params::COUNT).map(|index| AtomicU64::new(params::def(index).map_or(0.0, |d| d.default_normalized()).to_bits())).collect();
-    let shared = Shared::new(values, Arc::new(AtomicUsize::new(0)), Arc::default());
+        sid_params::patches::start_plain().iter().enumerate().map(|(index, plain)| AtomicU64::new(params::def(index).map_or(0.0, |d| d.to_normalized(*plain)).to_bits())).collect();
+    let shared = Shared::new(values, Arc::new(AtomicUsize::new(sid_params::patches::start())), Arc::default());
     let monitor = Monitor::new();
     let ui = Ui::new(shared.clone(), sid_params::editing::editor_params(), Some(monitor.clone()), width, height);
     let mut editor = Editor {
@@ -638,7 +638,7 @@ pub extern "C" fn synth_init(rate: f64) {
     let synth = Synth {
         captures: 0,
         player: Player::new(rate.clamp(8000.0, 768_000.0).round() as u32),
-        values: (0..params::COUNT).map(|index| params::def(index).map_or(0.0, |d| d.default_normalized())).collect(),
+        values: sid_params::patches::start_plain().iter().enumerate().map(|(index, plain)| params::def(index).map_or(0.0, |d| d.to_normalized(*plain))).collect(),
         program: [0; PROGRAM_MESSAGE],
         out: vec![0.0; 2 * RENDER_CAPACITY],
         chips: [0; CHIP_MESSAGE],

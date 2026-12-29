@@ -229,7 +229,8 @@ impl Processor {
     pub const CID: TUID = uid(0x00D94F8B, 0x429F1643, 0xAD13A283, 0x3C0DBEE0);
 
     pub fn new() -> Processor {
-        let defaults = params::default_plain();
+        // The start patch, as the controller has it: a project's state replaces both.
+        let defaults = sid_params::patches::start_plain();
         let shared: std::sync::Arc<[AtomicI32; params::COUNT]> = std::sync::Arc::new(std::array::from_fn(|index| AtomicI32::new(defaults[index])));
         let program = std::sync::Arc::new(sid_params::program::Slot::new());
         #[cfg(feature = "gui")]
@@ -237,7 +238,7 @@ impl Processor {
         Processor {
             busy: AtomicBool::new(false),
             engine: RefCell::new(Engine {
-                settings: Settings::new(),
+                settings: Settings::from_plain(&defaults),
                 dirty: true,
                 loads_seen: 0,
                 instrument: None,

@@ -47,8 +47,9 @@ Ableton Live, hold Option while you click Rescan in Settings > Plug-Ins, and che
 
 ## Check that it works
 
-Add UndeadSID to an instrument track and play a note. You should hear a pulse-wave tone at
-the pitch you play, with up to three notes at once.
+Add UndeadSID to an instrument track and hold a note. It opens with the patch ARP MINOR,
+so you should hear a fast minor arpeggio built on the note you hold. The arrows at the
+bottom of the panel step to the other patches; INIT is a plain pulse tone.
 
 Every control is explained at https://undead-sid.org/reference.html
 

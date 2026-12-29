@@ -13,6 +13,27 @@
 
 use crate::params::{self, VOICE_BASE};
 
+/// The patch a new instrument opens with, in the plugin, the standalone and the web page
+/// (user, 2026-12-29; INIT before). Only what is chosen at the start: the parameters'
+/// defaults stay INIT's, so a control's reset, a saved project that lacks a setting and a
+/// song file's sound, which all start from the defaults, are as they were. Never read
+/// this where a saved thing is read.
+pub const START: &str = "ARP MINOR";
+
+/// [START]'s place among the factory patches.
+pub fn start() -> usize {
+    FACTORY.iter().position(|patch| patch.name == START).unwrap_or(0)
+}
+
+/// Every parameter as a new instrument has it: the defaults with [START] chosen.
+pub fn start_plain() -> [i32; params::COUNT] {
+    let mut plain = params::default_plain();
+    for (index, value) in FACTORY[start()].plain() {
+        plain[index] = value;
+    }
+    plain
+}
+
 /// Waveform plain values.
 const TRI: i32 = 0;
 const SAW: i32 = 1;
@@ -237,6 +258,23 @@ impl Factory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_instrument_opens_with_the_start_patch_and_the_defaults_stay_inits() {
+        assert_eq!(FACTORY[super::start()].name, START);
+        let (start, defaults) = (start_plain(), params::default_plain());
+        let arp = params::index_of(params::ARP).unwrap();
+        assert_ne!(start[arp], defaults[arp], "the start patch plays an arpeggio");
+        // INIT is still the parameters' defaults: nothing that reads the defaults moved.
+        for (index, value) in FACTORY[0].plain() {
+            assert_eq!(defaults[index], value, "parameter {index}");
+        }
+        // Outside what a patch sets, the start is the defaults.
+        let set: Vec<usize> = FACTORY[super::start()].plain().map(|(index, _)| index).collect();
+        for index in (0..params::COUNT).filter(|index| !set.contains(index)) {
+            assert_eq!(start[index], defaults[index], "parameter {index}");
+        }
+    }
 
     #[test]
     fn every_patch_sets_49_parameters_within_range() {
