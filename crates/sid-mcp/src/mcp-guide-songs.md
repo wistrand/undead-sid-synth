@@ -252,6 +252,13 @@ For something to listen to, `render_song` with `"from"` and `"seconds"` writes a
 snippet, and with `"only": ["bass", "kick"]` those tracks alone. Do not cut a WAV
 with other tools.
 
+A snippet is quick and the whole song is not: a song of a minute and a half with a
+track of dense grains takes half a minute to play, since every grain is a chip of its
+own. Check a part with a snippet of a few seconds, and play the whole song when the
+parts are right, not after each change. While the server runs it keeps what it played of
+a whole song, so playing it again after a change plays only the tracks that changed: a
+new level or place costs nothing, and one track's notes or sound cost that track.
+
 Before you say when something in the song happens, check it in the song (`read_file`),
 not in your memory of writing it.
 

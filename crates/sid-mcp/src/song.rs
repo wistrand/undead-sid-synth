@@ -9,6 +9,7 @@
 //! file replays: its sound and the rendered sound are then the same writes.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use sid_core::runner::SidRunner;
 use sid_core::ChipModel;
@@ -19,6 +20,57 @@ use sid_player::json::Value;
 use sid_player::sidsong::{self, SidSong, Tie};
 
 pub const RATE: u32 = 44_100;
+/// What a server has played and may be asked for again: each chip's sound by the
+/// register writes that made it, each of the synth's tracks by its settings and notes,
+/// both before level and place. A change to one track or to the mix then plays only
+/// what changed: a track of grains is a chip for every grain. Only whole songs are
+/// kept, and a stretch is cut from one that is. What was played is what would be played
+/// again, sample for sample, since nothing in it is left to chance between two runs.
+#[derive(Default)]
+pub struct Kept {
+    chips: Vec<Arc<KeptChip>>,
+    tracks: Vec<Arc<KeptTrack>>,
+}
+
+struct KeptChip {
+    model: ChipModel,
+    volume: u8,
+    frames: Vec<Vec<(u8, u8)>>,
+    out: Vec<f32>,
+    /// Each voice on its own: its peak and its rms.
+    peaks: [f32; 3],
+    rms: [f32; 3],
+}
+
+struct KeptTrack {
+    plain: Box<[i32; params::COUNT]>,
+    /// Each note's first sample, the sample it is let go on, and the note.
+    notes: Vec<(usize, usize, u8)>,
+    sides: (Vec<f32>, Vec<f32>),
+}
+
+impl Kept {
+    /// Samples kept at the most, about 190 MB: some eleven minutes of tracks. The
+    /// oldest go first.
+    const SAMPLES: usize = 48_000_000;
+
+    fn keep(&mut self, add: impl FnOnce(&mut Kept)) {
+        add(self);
+        let held = |kept: &Kept| kept.chips.iter().map(|chip| chip.out.len()).sum::<usize>() + kept.tracks.iter().map(|track| track.sides.0.len() * 2).sum::<usize>();
+        while held(self) > Kept::SAMPLES && self.chips.len() + self.tracks.len() > 1 {
+            // The larger store's oldest: tracks are what fill it.
+            if self.tracks.len() > 1 || self.chips.is_empty() {
+                self.tracks.remove(0);
+            } else {
+                self.chips.remove(0);
+            }
+        }
+    }
+}
+
+/// How long before a stretch of a song a track of the synth's starts playing for it, in
+/// seconds: what a release or a grain that began earlier still gives is in the stretch.
+pub const LEAD: f64 = 3.0;
 const MAX_SECONDS: f64 = 300.0;
 const MAX_NOTES: usize = 20_000;
 /// What a .sidsong file calls this synth, on a track it plays. Its sound there is
@@ -866,8 +918,20 @@ impl Song {
 
     /// Both channels of the whole song, and how loud each voice and each plugin track is
     /// on its own before its level and place: its name, its peak and its rms.
-    pub fn render(&self) -> Result<(Vec<f32>, Vec<f32>, Vec<(String, f32, f32)>), String> {
-        let length = (self.seconds() * RATE as f64) as usize + 1;
+    /// What `kept` has of it is not played again, and what is played of a whole song is
+    /// kept there. That is the whole song, `from` 0 and `to` beyond its end. For a stretch of it, the
+    /// samples `from` to `to`, only what the stretch needs is played: both channels are
+    /// as long as the song up to `to`, and silent before what was played for the stretch. For a part to listen to, where the whole song
+    /// would be played for nothing: a track of grains is a chip for every grain. The
+    /// chips play from the beginning, since what they hold comes from everything before;
+    /// a track of the synth's plays from [LEAD] seconds before the stretch, or from the
+    /// start of the earliest note that sounds then, so that its notes begin as in the
+    /// song. Its grains fall as their own chance has it, not as in the whole song's
+    /// render. Each voice on its own is not measured for a stretch.
+    pub fn render_stretch(&self, from: usize, to: usize, kept: &mut Kept) -> Result<(Vec<f32>, Vec<f32>, Vec<(String, f32, f32)>), String> {
+        let whole = (self.seconds() * RATE as f64) as usize + 1;
+        let length = to.min(whole);
+        let part = from > 0 || length < whole;
         let (mut left, mut right) = (vec![0.0f32; length], vec![0.0f32; length]);
         let mut alone = Vec::new();
         let level = |samples: &[f32]| (samples.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs())), (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len().max(1) as f32).sqrt());
@@ -878,67 +942,95 @@ impl Song {
             let song = self.sidsong(&[at])?;
             let voiced = song.all_notes();
             let frames = sid_params::songfile::frames(&song).remove(0);
-            let mut runner = SidRunner::new(chip.model, RATE);
-            runner.start_settled(chip.volume);
-            for (frame, writes) in frames.iter().enumerate() {
-                for (order, (register, value)) in writes.iter().enumerate() {
-                    runner.enqueue(frame as u64 * FRAME + FIRST_WRITE + order as u64 * WRITE_APART, *register, *value);
-                }
-            }
-            let mut out = vec![0.0f32; length];
-            runner.process(&mut out);
-            // Each voice on its own, from the same writes on a bare chip: what the voice
-            // gives before the filter and the volume, read every eighth cycle.
-            let mut sid = sid_core::Sid::new(chip.model);
-            let (mut peaks, mut squares, mut read) = ([0.0f32; 3], [0.0f64; 3], 0u64);
-            for (frame, writes) in frames.iter().enumerate() {
-                for (register, value) in writes {
-                    sid.write(*register, *value);
-                }
-                if frame as u64 * FRAME >= length as u64 * CLOCK / RATE as u64 {
-                    break;
-                }
-                for cycle in 0..FRAME {
-                    sid.clock();
-                    if cycle % 8 == 0 {
-                        read += 1;
-                        for voice in 0..3 {
-                            let value = sid.voice_output(voice);
-                            peaks[voice] = peaks[voice].max(value.abs());
-                            squares[voice] += (value as f64).powi(2);
+            let known = kept.chips.iter().find(|known| known.model == chip.model && known.volume == chip.volume && known.out.len() >= length && known.frames == frames).cloned();
+            let played = match known {
+                Some(known) => known,
+                None => {
+                    let mut runner = SidRunner::new(chip.model, RATE);
+                    runner.start_settled(chip.volume);
+                    for (frame, writes) in frames.iter().enumerate() {
+                        for (order, (register, value)) in writes.iter().enumerate() {
+                            runner.enqueue(frame as u64 * FRAME + FIRST_WRITE + order as u64 * WRITE_APART, *register, *value);
                         }
                     }
+                    let mut out = vec![0.0f32; length];
+                    runner.process(&mut out);
+                    // Each voice on its own, from the same writes on a bare chip: what the voice
+                    // gives before the filter and the volume, read every eighth cycle.
+                    let mut sid = sid_core::Sid::new(chip.model);
+                    let (mut peaks, mut squares, mut read) = ([0.0f32; 3], [0.0f64; 3], 0u64);
+                    for (frame, writes) in frames.iter().enumerate().filter(|_| !part) {
+                        for (register, value) in writes {
+                            sid.write(*register, *value);
+                        }
+                        if frame as u64 * FRAME >= length as u64 * CLOCK / RATE as u64 {
+                            break;
+                        }
+                        for cycle in 0..FRAME {
+                            sid.clock();
+                            if cycle % 8 == 0 {
+                                read += 1;
+                                for voice in 0..3 {
+                                    let value = sid.voice_output(voice);
+                                    peaks[voice] = peaks[voice].max(value.abs());
+                                    squares[voice] += (value as f64).powi(2);
+                                }
+                            }
+                        }
+                    }
+                    let played = Arc::new(KeptChip { model: chip.model, volume: chip.volume, frames, out, peaks, rms: squares.map(|sum| (sum / read.max(1) as f64).sqrt() as f32) });
+                    if !part {
+                        kept.keep(|kept| kept.chips.push(played.clone()));
+                    }
+                    played
                 }
-            }
-            for voice in (0..3usize).filter(|voice| voiced.iter().any(|note| note.voice as usize == *voice)) {
-                alone.push((self.voice_name(&song, at, 0, voice as u8), peaks[voice], (squares[voice] / read.max(1) as f64).sqrt() as f32));
+            };
+            for voice in (0..3usize).filter(|voice| !part && voiced.iter().any(|note| note.voice as usize == *voice)) {
+                alone.push((self.voice_name(&song, at, 0, voice as u8), played.peaks[voice], played.rms[voice]));
             }
             let gains = (chip.level * (1.0 - chip.pan).min(1.0), chip.level * (1.0 + chip.pan).min(1.0));
-            for (sample, (left, right)) in out.iter().zip(left.iter_mut().zip(right.iter_mut())) {
+            for (sample, (left, right)) in played.out.iter().zip(left.iter_mut().zip(right.iter_mut())) {
                 *left += sample * gains.0;
                 *right += sample * gains.1;
             }
         }
         for track in self.tracks.iter().filter(|track| track.chip.is_none()) {
             let Some(Sound::Plugin(plain)) = self.sounds.get(&track.sound) else { continue };
-            let mut plugin = Plugin::new(RATE);
-            // The grains' note is captured here, where they are switched on: this is no audio thread.
-            plugin.capture_when_switched_on();
-            plugin.set_plain(plain);
-            let mut events: Vec<(usize, bool, u8)> = track.notes.iter().flat_map(|note| [((note.start * RATE as f64) as usize, true, note.midi), (((note.start + note.length) * RATE as f64) as usize, false, note.midi)]).collect();
-            events.sort_by_key(|event| (event.0, event.1));
-            let (mut a, mut b) = (vec![0.0f32; length], vec![0.0f32; length]);
-            let (mut at, mut next) = (0, 0);
-            while at < length {
-                while next < events.len() && events[next].0 <= at {
-                    plugin.note(events[next].2, events[next].1);
-                    next += 1;
+            let span = |note: &Note| ((note.start * RATE as f64) as usize, ((note.start + note.length) * RATE as f64) as usize);
+            let notes: Vec<(usize, usize, u8)> = track.notes.iter().map(|note| (span(note).0, span(note).1, note.midi)).collect();
+            let known = kept.tracks.iter().find(|known| known.plain == *plain && known.sides.0.len() >= length && known.notes == notes).cloned();
+            let played = match known {
+                Some(known) => known,
+                None => {
+                    let mut plugin = Plugin::new(RATE);
+                    // The grains' note is captured here, where they are switched on: this is no audio thread.
+                    plugin.capture_when_switched_on();
+                    plugin.set_plain(plain);
+                    // Where this track starts playing: before the stretch, and not inside a note.
+                    let lead = from.saturating_sub((LEAD * RATE as f64) as usize);
+                    let first = notes.iter().filter(|(start, end, _)| *start < lead && *end > lead).map(|(start, _, _)| *start).min().unwrap_or(lead);
+                    let mut events: Vec<(usize, bool, u8)> = notes.iter().filter(|(start, _, _)| *start >= first).flat_map(|(start, end, midi)| [(*start, true, *midi), (*end, false, *midi)]).collect();
+                    events.sort_by_key(|event| (event.0, event.1));
+                    let (mut a, mut b) = (vec![0.0f32; length], vec![0.0f32; length]);
+                    let (mut at, mut next) = (first.min(length), 0);
+                    while at < length {
+                        while next < events.len() && events[next].0 <= at {
+                            plugin.note(events[next].2, events[next].1);
+                            next += 1;
+                        }
+                        let until = events.get(next).map_or(length, |event| event.0.min(length)).max(at + 1).min(length);
+                        plugin.render_stereo(&mut a[at..until], &mut b[at..until]);
+                        at = until;
+                    }
+                    let played = Arc::new(KeptTrack { plain: plain.clone(), notes, sides: (a, b) });
+                    if !part {
+                        kept.keep(|kept| kept.tracks.push(played.clone()));
+                    }
+                    played
                 }
-                let until = events.get(next).map_or(length, |event| event.0.min(length)).max(at + 1).min(length);
-                plugin.render_stereo(&mut a[at..until], &mut b[at..until]);
-                at = until;
-            }
-            let ((peak_a, rms_a), (peak_b, rms_b)) = (level(&a), level(&b));
+            };
+            let (a, b) = (&played.sides.0[..length], &played.sides.1[..length]);
+            let ((peak_a, rms_a), (peak_b, rms_b)) = (level(a), level(b));
             alone.push((format!("track {} (plugin)", track.name), peak_a.max(peak_b), ((rms_a * rms_a + rms_b * rms_b) / 2.0).sqrt()));
             let gains = (track.level * (1.0 - track.pan).min(1.0), track.level * (1.0 + track.pan).min(1.0));
             for at in 0..length {

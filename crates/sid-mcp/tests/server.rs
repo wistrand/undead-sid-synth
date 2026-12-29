@@ -237,6 +237,21 @@ fn any_song_is_a_sidsong_file_and_is_played_from_it() {
     assert_eq!(folder.0[&sids[0]], folder.0[&sids[1]]);
     // A stretch of it on the chip.
     assert!(!call(&mut server, &mut folder, "play_registers", &format!(r#"{{"file":"{sidsong}","at":0.5,"seconds":0.1}}"#)).refused);
+    // A stretch of the synth's track alone: played from shortly before it, not from the
+    // beginning, and it sounds and is as long as asked.
+    let stretch = call(&mut server, &mut folder, "render_song", &format!(r#"{{"file":"{sidsong}","only":["cloud"],"from":1,"seconds":1}}"#));
+    assert!(!stretch.refused, "{}", stretch.text);
+    let cut = &folder.0[&files(&folder, ".wav").pop().unwrap()];
+    assert!(loud(cut) && cut.len().abs_diff(44 + 44100 * 4) <= 8, "{} bytes", cut.len());
+    // Played a second time, the song comes from what the server kept, and is the same
+    // file; so is a stretch cut from it.
+    let b = folder.0[&sounds[1]].clone();
+    let again = call(&mut server, &mut folder, "render_song", &format!(r#"{{"file":"{sidsong}"}}"#));
+    assert!(!again.refused, "{}", again.text);
+    assert!(folder.0[&files(&folder, ".wav").pop().unwrap()] == b, "the second playing is another file");
+    let within = call(&mut server, &mut folder, "render_song", &format!(r#"{{"file":"{sidsong}","from":1,"seconds":1}}"#));
+    assert!(!within.refused, "{}", within.text);
+    assert!(folder.0[&files(&folder, ".wav").pop().unwrap()][44..] == b[44 + 44100 * 4..44 + 44100 * 8], "the stretch is not the song's");
     // A change goes on from the file, since the song as it was written is in it.
     let changed = call(&mut server, &mut folder, "write_sidsong", &format!(r#"{{"file":"{sidsong}","changes":[{{"at":"sounds/cloud/settings/Grain Density","to":30}}]}}"#));
     assert!(!changed.refused, "{}", changed.text);

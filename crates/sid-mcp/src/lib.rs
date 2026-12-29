@@ -608,7 +608,7 @@ fn song_of(arguments: &Value, host: &mut dyn Host, count: &mut u32) -> Result<(s
     }
 }
 
-fn render_song(arguments: &Value, host: &mut dyn Host, count: &mut u32) -> Result<Vec<Value>, String> {
+fn render_song(arguments: &Value, host: &mut dyn Host, count: &mut u32, played: &mut song::Kept) -> Result<Vec<Value>, String> {
     let (mut song, kept, _) = song_of(arguments, host, count)?;
     // A part of it: some tracks alone, a stretch of it, or both.
     let only: Vec<&str> = arguments.get("only").and_then(Value::as_array).unwrap_or(&[]).iter().map(|name| name.as_str().ok_or("only is a list of track names")).collect::<Result<_, _>>()?;
@@ -627,10 +627,16 @@ fn render_song(arguments: &Value, host: &mut dyn Host, count: &mut u32) -> Resul
     };
     let roll = if shown.1 > shown.0 { Some(song.roll(shown.0, shown.1)?) } else { None };
     let part = !only.is_empty() || stretch != (None, None);
-    let (mut left, mut right, alone) = song.render()?;
+    // Only what the stretch needs is played: a track of grains is a chip for every grain.
+    let asked = {
+        let from = (stretch.0.unwrap_or(0.0) * song::RATE as f64) as usize;
+        (from, stretch.1.map_or(usize::MAX, |seconds| from.saturating_add((seconds * song::RATE as f64) as usize)))
+    };
+    let whole = (song.seconds() * song::RATE as f64) as usize + 1;
+    let (mut left, mut right, alone) = song.render_stretch(asked.0.min(whole), asked.1, played)?;
     if stretch != (None, None) {
-        let from = ((stretch.0.unwrap_or(0.0) * song::RATE as f64) as usize).min(left.len());
-        let to = stretch.1.map_or(left.len(), |seconds| from + (seconds * song::RATE as f64) as usize).min(left.len());
+        let from = asked.0.min(left.len());
+        let to = asked.1.min(left.len());
         if to <= from {
             return Err(format!("from and seconds are within the song's {:.1} s", left.len() as f64 / song::RATE as f64));
         }
@@ -698,7 +704,7 @@ fn read_guide(arguments: &Value) -> Result<Vec<Value>, String> {
     Ok(vec![object(vec![("type", text("text")), ("text", text(said))])])
 }
 
-fn call(parameters: &Value, host: &mut dyn Host, count: &mut u32) -> Result<Vec<Value>, String> {
+fn call(parameters: &Value, host: &mut dyn Host, count: &mut u32, kept: &mut song::Kept) -> Result<Vec<Value>, String> {
     let empty = Value::Object(Vec::new());
     let arguments = parameters.get("arguments").unwrap_or(&empty);
     match parameters.get("name").and_then(Value::as_str) {
@@ -706,7 +712,7 @@ fn call(parameters: &Value, host: &mut dyn Host, count: &mut u32) -> Result<Vec<
         Some("list_patches") => Ok(vec![object(vec![("type", text("text")), ("text", text(FACTORY.iter().map(|patch| patch.name).collect::<Vec<_>>().join("\n")))])]),
         Some("get_patch") => get_patch(arguments),
         Some("render") => render(arguments, host, count),
-        Some("render_song") => render_song(arguments, host, count),
+        Some("render_song") => render_song(arguments, host, count, kept),
         Some("write_sid") => write_sid(arguments, host, count),
         Some("write_project") => {
             let (song, kept, _) = song_of(arguments, host, count)?;
@@ -795,7 +801,7 @@ fn call(parameters: &Value, host: &mut dyn Host, count: &mut u32) -> Result<Vec<
 }
 
 /// The answer to one request, or None for a notification.
-fn answer(message: &Value, host: &mut dyn Host, count: &mut u32) -> Option<Value> {
+fn answer(message: &Value, host: &mut dyn Host, count: &mut u32, kept: &mut song::Kept) -> Option<Value> {
     let id = message.get("id")?.clone();
     let empty = Value::Object(Vec::new());
     let parameters = message.get("params").unwrap_or(&empty);
@@ -811,7 +817,7 @@ fn answer(message: &Value, host: &mut dyn Host, count: &mut u32) -> Option<Value
         }
         Some("ping") => Ok(Value::Object(Vec::new())),
         Some("tools/list") => Ok(object(vec![("tools", tools())])),
-        Some("tools/call") => Ok(match call(parameters, host, count) {
+        Some("tools/call") => Ok(match call(parameters, host, count, kept) {
             Ok(content) => object(vec![("content", Value::Array(content))]),
             // A tool that failed is an answer the model reads, not a protocol error.
             Err(why) => object(vec![("content", Value::Array(vec![object(vec![("type", text("text")), ("text", text(why))])])), ("isError", Value::Bool(true))]),
@@ -828,12 +834,14 @@ fn answer(message: &Value, host: &mut dyn Host, count: &mut u32) -> Option<Value
 /// A server: what it has counted, between its lines.
 pub struct Server {
     count: u32,
+    /// What render_song played, for the next call that asks for the same.
+    kept: song::Kept,
 }
 
 impl Server {
     /// `count`: the highest number among the folder's files ([number_of]), 0 for none.
     pub fn new(count: u32) -> Server {
-        Server { count }
+        Server { count, kept: song::Kept::default() }
     }
 
     /// The answer to one line a client sent, as a line without its end; None where the
@@ -843,7 +851,7 @@ impl Server {
             return None;
         }
         let reply = match json::parse(line) {
-            Ok(message) => answer(&message, host, &mut self.count),
+            Ok(message) => answer(&message, host, &mut self.count, &mut self.kept),
             Err(error) => Some(object(vec![("jsonrpc", text("2.0")), ("id", Value::Null), ("error", object(vec![("code", Value::from(-32700)), ("message", text(format!("not JSON: {error}")))]))])),
         };
         // Display writes one line: a newline in a string is written as an escape.

@@ -6,7 +6,13 @@
 # what is served; the custom domain is set there too.
 # Built against undead-sid's main branch as it is at the push. A failure leaves the site as
 # it was.
-# Not run yet (written 2026-12-29).
+# A push that changes nothing the built files are made from (an edit of a page, a script
+# of the page, a picture, a document) takes the files of the last build from the cache and
+# skips the tests and the compiling: under a minute where a build is three. What they are
+# made from is in the step "What the built files are made from"; keep it right. The cache
+# is dropped by GitHub when unused for a week, and the next push then builds.
+# First run 2026-12-29: 3 minutes 16, tests included, no extra packages needed on the runner;
+# the site at the custom domain had all four built files after it.
 name: Web page
 
 on:
@@ -38,7 +44,26 @@ jobs:
         with:
           repository: wistrand/undead-sid
           path: undead-sid
+      # Everything the four built files and the tests read: this repository's crates and
+      # what the tests hold to them (the reference page, the page on a track's sound),
+      # the build scripts and what they pack, and the chip's revision. Not the main page
+      # and the README, of which the tests only check two counts: those are held again at
+      # the next build.
+      - name: What the built files are made from
+        id: source
+        run: echo "chip=$(git -C undead-sid rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: The last build's files, if they are of this source
+        id: built
+        uses: actions/cache@v6
+        with:
+          path: |
+            undead-sid-synth/docs/undead_sid.wasm
+            undead-sid-synth/docs/sid_lab.wasm
+            undead-sid-synth/docs/UndeadSID.mcpb
+            undead-sid-synth/docs/UndeadSID-MCP.zip
+          key: built-${{ steps.source.outputs.chip }}-${{ hashFiles('undead-sid-synth/crates/**', 'undead-sid-synth/Cargo.toml', 'undead-sid-synth/Cargo.lock', 'undead-sid-synth/scripts/build-web.sh', 'undead-sid-synth/scripts/build-mcp.sh', 'undead-sid-synth/LICENSE', 'undead-sid-synth/THIRD-PARTY-NOTICES.md', 'undead-sid-synth/docs/reference.html', 'undead-sid-synth/docs/sidsong-sound.md', 'undead-sid-synth/docs/demo/clean_room.sid') }}
       - name: Rust target
+        if: steps.built.outputs.cache-hit != 'true'
         run: rustup target add wasm32-unknown-unknown
       - name: Record the revisions
         run: |
@@ -47,20 +72,26 @@ jobs:
           git -C undead-sid-synth rev-parse HEAD
           git -C undead-sid rev-parse HEAD
       - name: Tests
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: undead-sid-synth
         run: cargo test --release --workspace --locked
       - name: The pages' wasm
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: undead-sid-synth
         run: scripts/build-web.sh
       - name: The tools for an AI assistant
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: undead-sid-synth
         run: scripts/build-mcp.sh
-      # The server as it was packed answers a client, and the page has what it links.
-      - name: Check
+      # The server as it was packed answers a client.
+      - name: Check the server
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: undead-sid-synth
-        run: |
-          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node dist/mcp/undead-sid-mcp.mjs "$RUNNER_TEMP/mcp" | grep -q '"write_project"'
-          ls -l docs/undead_sid.wasm docs/sid_lab.wasm docs/UndeadSID.mcpb docs/UndeadSID-MCP.zip
+        run: echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node dist/mcp/undead-sid-mcp.mjs "$RUNNER_TEMP/mcp" | grep -q '"write_project"'
+      # Built now or taken from the last build: the page has what it links.
+      - name: Check the page's files
+        working-directory: undead-sid-synth
+        run: ls -l docs/undead_sid.wasm docs/sid_lab.wasm docs/UndeadSID.mcpb docs/UndeadSID-MCP.zip
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
