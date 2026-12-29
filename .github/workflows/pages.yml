@@ -1,0 +1,80 @@
+# Builds and publishes the web page on every push to main, and by hand (Actions tab, "Run
+# workflow"): the tests, then what the page needs that is not in the repository, the pages'
+# wasm (scripts/build-web.sh) and the tools for an AI assistant as the page gives them out
+# (scripts/build-mcp.sh), and docs/ with them in it as the site.
+# The repository's Pages source has to be "GitHub Actions" (Settings, Pages) for this to be
+# what is served; the custom domain is set there too.
+# Built against undead-sid's main branch as it is at the push. A failure leaves the site as
+# it was.
+# Not run yet (written 2026-12-29).
+name: Web page
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and a run that is publishing is left to finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # The image the tests run on (tests.yml).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
+      # The chip is a path dependency on a sibling checkout (agent_docs/architecture-plugin.md,
+      # "Depending on undead-sid"). Replace this step when it becomes a pinned revision.
+      - uses: actions/checkout@v7
+        with:
+          repository: wistrand/undead-sid
+          path: undead-sid
+      - name: Rust target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Record the revisions
+        run: |
+          rustc --version
+          node --version
+          git -C undead-sid-synth rev-parse HEAD
+          git -C undead-sid rev-parse HEAD
+      - name: Tests
+        working-directory: undead-sid-synth
+        run: cargo test --release --workspace --locked
+      - name: The pages' wasm
+        working-directory: undead-sid-synth
+        run: scripts/build-web.sh
+      - name: The tools for an AI assistant
+        working-directory: undead-sid-synth
+        run: scripts/build-mcp.sh
+      # The server as it was packed answers a client, and the page has what it links.
+      - name: Check
+        working-directory: undead-sid-synth
+        run: |
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node dist/mcp/undead-sid-mcp.mjs "$RUNNER_TEMP/mcp" | grep -q '"write_project"'
+          ls -l docs/undead_sid.wasm docs/sid_lab.wasm docs/UndeadSID.mcpb docs/UndeadSID-MCP.zip
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: undead-sid-synth/docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

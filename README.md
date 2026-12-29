@@ -65,7 +65,7 @@ to this repository.
 ```bash
 cargo build --release -p sid-vst3        # the plugin
 cargo run --release -p sid-standalone    # the standalone program (Linux)
-scripts/build-web.sh                     # the web page's wasm, into docs/
+scripts/build-web.sh                     # the web page's wasm, into docs/ (not in the repository: run it before opening a page locally)
 scripts/build-demo.sh                    # the web page's demo, into docs/demo/ (needs lame)
 scripts/build-shots.sh                   # the web page's pictures of the panel (needs ImageMagick)
 scripts/build-mcp.sh                     # the tools for an AI assistant, into dist/mcp/ and docs/ (needs zip)

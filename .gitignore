@@ -10,6 +10,11 @@
 # The page's demo, made from the project's own tune (scripts/build-demo.sh).
 !/docs/demo/*.zip
 !/docs/demo/*.sid
-# The tools for an AI assistant as the page gives them out (scripts/build-mcp.sh).
-!/docs/UndeadSID-MCP.zip
+# What the web page needs that is built and not kept: the pages' wasm (scripts/build-web.sh)
+# and the tools for an AI assistant (scripts/build-mcp.sh). .github/workflows/pages.yml
+# builds them for the site.
+/docs/undead_sid.wasm
+/docs/sid_lab.wasm
+/docs/UndeadSID.mcpb
+/docs/UndeadSID-MCP.zip
 .idea/

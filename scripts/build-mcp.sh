@@ -7,8 +7,8 @@
 # for an install by hand. Run it with: node dist/mcp/undead-sid-mcp.mjs [FOLDER]
 #
 # The bundle and the archive are also written to docs/, where the web page gives them
-# out (docs/mcp.html): committed build products, like the pages' wasm. Rerun after any
-# change to the server, the song layer, the chip or the synth, and commit both.
+# out (docs/mcp.html). They are not in the repository, like the pages' wasm:
+# .github/workflows/pages.yml runs this for the site.
 #
 # One-time setup: rustup target add wasm32-unknown-unknown. The bundle needs zip.
 set -euo pipefail

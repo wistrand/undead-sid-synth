@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build the web pages' wasm, compiled to wasm32-unknown-unknown: docs/undead_sid.wasm, the
-# editor and the instrument, and docs/sid_lab.wasm, the lab page's. The site loads them and
-# they are committed, so the pages work from a plain checkout.
+# editor and the instrument, and docs/sid_lab.wasm, the lab page's. The site loads them.
+# They are not in the repository: .github/workflows/pages.yml runs this for the site, and
+# a checkout needs it run once before its pages work.
 #
 # One-time setup: rustup target add wasm32-unknown-unknown
 # Rerun after any change to the panel, the parameters, the patches, the lab or the chip.
