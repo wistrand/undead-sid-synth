@@ -1,0 +1,109 @@
+{
+ "title": "Grains",
+ "author": "",
+ "tempo": 120,
+ "chips": {
+  "a": {
+   "model": "8580"
+  },
+  "b": {
+   "model": "6581"
+  },
+  "c": {
+   "model": "8580"
+  },
+  "d": {
+   "model": "8580"
+  }
+ },
+ "sounds": {
+  "bass": {
+   "sidpatch": {
+    "envelope": {
+     "kind": "fixed",
+     "attack": 0,
+     "decay": 8,
+     "sustain": 8,
+     "release": 3
+    },
+    "wave": [
+     {
+      "control": [
+       "gate",
+       "saw"
+      ]
+     }
+    ],
+    "filter": {
+     "kind": "fixed",
+     "modes": [
+      "low"
+     ],
+     "resonance": 6,
+     "cutoff": 300
+    }
+   }
+  },
+  "cloud": {
+   "instrument": "GRAIN STRINGS",
+   "settings": {
+    "Grains": 1,
+    "Grain Density": 12
+   }
+  }
+ },
+ "tracks": [
+  {
+   "name": "bass a",
+   "sound": "bass",
+   "chip": "a",
+   "voice": 1,
+   "notes": [
+    [
+     0,
+     1,
+     33
+    ]
+   ]
+  },
+  {
+   "name": "bass b",
+   "sound": "bass",
+   "chip": "b",
+   "voice": 1,
+   "notes": [
+    [
+     0,
+     1,
+     33
+    ]
+   ]
+  },
+  {
+   "name": "bass c",
+   "sound": "bass",
+   "chip": "c",
+   "voice": 1,
+   "notes": [
+    [
+     0,
+     1,
+     33
+    ]
+   ]
+  },
+  {
+   "name": "bass d",
+   "sound": "bass",
+   "chip": "d",
+   "voice": 1,
+   "notes": [
+    [
+     0,
+     1,
+     33
+    ]
+   ]
+  }
+ ]
+}

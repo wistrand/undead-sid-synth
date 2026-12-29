@@ -10,6 +10,7 @@
 //! The synth thread is this program's "audio thread": it never locks or allocates in its
 //! loop, and it reads the editor's values the same way the plugin's processor does.
 
+mod mcp;
 mod tune;
 
 use std::io::Write;
@@ -193,8 +194,10 @@ fn options() -> Options {
             "--reaper" => options.reaper = true,
             "--samples" => options.samples = true,
             "--ableton" => options.ableton = true,
+            // SPIKE (mcp.rs): the instrument as tools for a model, on stdin and stdout.
+            "--mcp" => mcp::serve(arguments.next()),
             other => {
-                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT, --drop FILE, --sid FILE, --subsong N, --model 8580, --list, --knobs, --wav FILE, --export OUT.zip, --seconds S, --reference, --reaper, --samples, --ableton");
+                eprintln!("undead-sid: unknown option {other}. Options: --patch N, --hold A,B,C, --silent, --title TEXT, --drop FILE, --sid FILE, --subsong N, --model 8580, --list, --knobs, --wav FILE, --export OUT.zip, --seconds S, --reference, --reaper, --samples, --ableton, --mcp [FOLDER]");
                 std::process::exit(2);
             }
         }

@@ -38,6 +38,8 @@ static mut TRACE: Option<trace::Recorder> = None;
 static mut NOTES: Option<notes::Search> = None;
 static mut SONG: Option<sid_player::song::Song> = None;
 static mut REPLAY: Option<replay::Replay> = None;
+static mut SONG_SID: Vec<u8> = Vec::new();
+static mut SONG_TRACKS: Vec<i16> = Vec::new();
 static mut STATES: Option<state::States> = None;
 static mut CHIPS: Option<[play::Chip; 6]> = None;
 static mut SCOPE: Option<scope::Scope> = None;
@@ -212,6 +214,82 @@ pub extern "C" fn notes_finish() -> i32 {
         })),
         None => answer(Err("nothing was analyzed".to_string())),
     }
+}
+
+// ---- a song in the .sidsong format --------------------------------------------
+
+/// The song in the input, a .sidsong file's text.
+fn sidsong(length: u32) -> Result<sid_player::sidsong::SidSong, String> {
+    let text = core::str::from_utf8(input(length)).map_err(|_| "the file is not text".to_string())?;
+    sid_player::sidsong::SidSong::parse(text)
+}
+
+/// Whether the input is a .sidsong file's text, and as what the page records it: returns 1
+/// with the song as a .sid file at [song_sid_data] ([sid_player::songsid::write]) and its length in seconds as JSON in
+/// the text, or 0 with why not.
+#[no_mangle]
+pub extern "C" fn song_sid(length: u32) -> i32 {
+    answer(sidsong(length).and_then(|song| {
+        // The chips' part: a track is played by an instrument the page's recorder has not.
+        let out: Vec<String> = song.tracks_with_notes().iter().map(|id| sid_player::json::quote(id)).collect();
+        let seconds = song.calls as f64 * song.call_cycles() as f64 / song.clock.hz() as f64;
+        *global!(SONG_SID) = sid_player::songsid::write(&song.without_tracks())?.bytes;
+        Ok(format!("{{\"seconds\":{seconds:.3},\"without\":[{}]}}", out.join(",")))
+    }))
+}
+
+/// The sample rate of [song_tracks]: the page's player reads it by the tune's time.
+const TRACKS_RATE: u32 = 44_100;
+
+/// The tracks of the .sidsong file in the input that the whole synth plays and no chip,
+/// as their sound: returns 1 with left and right in turn, 16 bits each, at
+/// [song_tracks_data], and the rate and the tracks' ids as JSON in the text; 0 with why
+/// not, or with an empty text where the song has no such track.
+#[no_mangle]
+pub extern "C" fn song_tracks(length: u32) -> i32 {
+    answer(sidsong(length).and_then(|song| {
+        let Some((left, right, ids)) = sid_params::songfile::tracks(&song, TRACKS_RATE) else { return Err(String::new()) };
+        let to = |sample: f32| (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
+        *global!(SONG_TRACKS) = left.iter().zip(&right).flat_map(|(left, right)| [to(*left), to(*right)]).collect();
+        let ids: Vec<String> = ids.iter().map(|id| sid_player::json::quote(id)).collect();
+        Ok(format!("{{\"rate\":{TRACKS_RATE},\"tracks\":[{}]}}", ids.join(",")))
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn song_tracks_data() -> *const i16 {
+    global!(SONG_TRACKS).as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn song_tracks_length() -> u32 {
+    global!(SONG_TRACKS).len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn song_sid_data() -> *const u8 {
+    global!(SONG_SID).as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn song_sid_length() -> u32 {
+    global!(SONG_SID).len() as u32
+}
+
+/// In place of [notes_begin] to [notes_finish] for a .sidsong file in the input: its notes
+/// and instruments are the file's own, and nothing is searched for. Returns 1 with them
+/// as JSON in the text ([notes::json]), or 0 with why not.
+#[no_mangle]
+pub extern "C" fn notes_song(length: u32) -> i32 {
+    answer(sidsong(length).map(|file| {
+        let mut song = file.to_song();
+        // What the page draws of an instrument is the nearest patch of the older kind;
+        // what is played is the bank's own ([sid_player::song::Song::programs]).
+        song.patches = file.bank.patches.iter().map(|slot| sid_params::tune::as_version0(&slot.name, &slot.played())).collect();
+        let text = notes::json(&song);
+        *global!(SONG) = Some(song);
+        text
+    }))
 }
 
 /// An edited patch (a JSON object of a version 1 bank), the first `length` bytes of the input, as the front page's synth

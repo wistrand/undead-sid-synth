@@ -1,0 +1,100 @@
+{
+  "manifest_version": "0.3",
+  "name": "undead-sid",
+  "display_name": "UndeadSID",
+  "version": "0.0.0",
+  "description": "The Commodore 64's SID chip as tools: sounds, whole songs as WAV and .sid files, and the chip explained with pictures.",
+  "long_description": "UndeadSID plays a model of the SID chip, the sound chip of the Commodore 64. With these tools an assistant can design a sound, write a song and render it as a WAV file with a piano roll, write the song as a .sid file for a C64 or a SID player, and show how the chip itself behaves by playing register writes and drawing what each voice did.\n\nEverything runs on your computer. The server reads and writes only in one folder: the one you pick below, or one of its own among the temporary files if you pick none. It does not use the network.",
+  "author": {
+    "name": "wistrand",
+    "url": "https://github.com/wistrand/undead-sid-synth"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wistrand/undead-sid-synth"
+  },
+  "homepage": "https://github.com/wistrand/undead-sid-synth",
+  "license": "Apache-2.0",
+  "keywords": [
+    "sid",
+    "c64",
+    "commodore 64",
+    "chiptune",
+    "synthesizer",
+    "music"
+  ],
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/undead-sid-mcp.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/undead-sid-mcp.mjs",
+        "${user_config.folder}"
+      ],
+      "env": {}
+    }
+  },
+  "user_config": {
+    "folder": {
+      "type": "directory",
+      "title": "Folder for the files",
+      "description": "Where the sounds, songs and pictures are written. It is made if it is not there. Leave empty and they go to a folder among the temporary files, which a restart of the computer may clear.",
+      "required": false,
+      "default": "${DOCUMENTS}/UndeadSID"
+    }
+  },
+  "tools": [
+    {
+      "name": "read_guide",
+      "description": "The guide to these tools and to the chip, a part at a time."
+    },
+    {
+      "name": "list_patches",
+      "description": "The factory sounds."
+    },
+    {
+      "name": "get_patch",
+      "description": "One factory sound's settings."
+    },
+    {
+      "name": "render",
+      "description": "A sound and some notes as a WAV file."
+    },
+    {
+      "name": "render_song",
+      "description": "A whole song as a WAV file, with a piano roll."
+    },
+    {
+      "name": "write_sid",
+      "description": "A song as a .sid file, the Commodore 64's music format."
+    },
+    {
+      "name": "write_sidsong",
+      "description": "A song as a .sidsong file, the song's file to keep: these tools and other programs read it."
+    },
+    {
+      "name": "write_project",
+      "description": "A song as a REAPER project or an Ableton Live set, with the UndeadSID plugin on every track."
+    },
+    {
+      "name": "play_registers",
+      "description": "Register writes on the bare chip, or a stretch of a song, as sound, numbers and a picture."
+    },
+    {
+      "name": "read_file",
+      "description": "A file these tools wrote, by its name, or the list of them."
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

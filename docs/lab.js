@@ -1,8 +1,8 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.6.5';
-import { edited } from './lab-edited.js?v=2026.12.6.5';   // shared with lab-worklet.js
+const VERSION = '2026.12.6.8';
+import { edited } from './lab-edited.js?v=2026.12.6.8';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
 const POINT_BYTES = 5;      // crates/sid-lab/src/state.rs
@@ -96,6 +96,9 @@ let progress = {};
 
 // Set where the grains are (below): this runs once before they exist.
 let grainsClear = () => {};
+// A song's tracks that the whole synth plays, as sound: {samples, rate}.
+let synthTracks = null;
+
 function clearRecording() {
   grainsClear();
   keyboard?.instruments(null);
@@ -316,13 +319,16 @@ const isSid = (bytes) => bytes.length >= 0x76 && /^[PR]SID$/.test(String.fromCha
 // Sidplayer music, a .MUS file: no signature, so three lengths of voices that fit, each a
 // whole number of two-byte commands, and a halt at the end of one (as `undead-sid`'s `looks_like`). The page's program says whether it can be played.
 const isMus = (bytes) => {
-  if (bytes.length < 8 || isSid(bytes)) return false;
+  if (bytes.length < 8 || isSid(bytes) || isSong(bytes)) return false;
   const lengths = [0, 1, 2].map((voice) => bytes[2 + 2 * voice] | bytes[3 + 2 * voice] << 8);
   if (!lengths.every((length) => length >= 2 && length % 2 === 0) || 8 + lengths[0] + lengths[1] + lengths[2] > bytes.length) return false;
   // One voice at least ends with the command that stops the piece.
   let at = 8;
   return lengths.some((length) => { at += length; return bytes[at - 2] === 0x01 && bytes[at - 1] === 0x4F; });
 };
+// A song in the .sidsong format: JSON that says so near its start. The page's program reads it.
+const SONG_MAX = 4 << 20;
+const isSong = (bytes) => bytes.length > 12 && bytes.length <= SONG_MAX && /^\s*\{[^]*"sidsong"\s*:/.test(String.fromCharCode(...bytes.subarray(0, 400)));
 const hasFlags = (bytes) => isSid(bytes) && (bytes[4] << 8 | bytes[5]) >= 2 && bytes.length > HEADER_FLAGS;
 const fileNtsc = (bytes) => hasFlags(bytes) && (bytes[HEADER_FLAGS] >> 2 & 3) === 2;
 // The file as one for the other machine, for the recording and the analyzer alone: the
@@ -377,17 +383,32 @@ function setLength() {
 
 async function open(bytes, name, wanted, as = null, start = true, lengths = null) {
   const mine = ++opening;
-  if (bytes.length > 131072 || !(isSid(bytes) || isMus(bytes))) return say(name + ' is not a .sid tune or a .mus file.', true);
+  if (!isSong(bytes) && (bytes.length > 131072 || !(isSid(bytes) || isMus(bytes)))) return say(name + ' is not a .sid tune, a .mus file or a .sidsong song.', true);
   const first = isSid(bytes) ? (bytes[16] << 8 | bytes[17]) - 1 : 0;
   try { await wasm(); } catch (err) { return say('The page could not load its program: ' + err.message, true); }
   if (mine !== opening) return;
   scope ??= (await WebAssembly.instantiate(module)).exports;
   if (mine !== opening) return;
+  // A song is recorded as a .sid file made of it here; its notes and instruments are its own.
+  let sid = null;
+  // The song's tracks that only the synth plays, by name: this page plays the chips.
+  let left = [];
+  if (isSong(bytes)) {
+    const said = () => new TextDecoder().decode(new Uint8Array(scope.memory.buffer, scope.lab_text(), scope.lab_text_length()).slice());
+    const at = scope.song_sid && scope.lab_input(bytes.length);
+    if (!at) return say(name + ' cannot be read by this page\'s program.', true);
+    new Uint8Array(scope.memory.buffer, at, bytes.length).set(bytes);
+    if (!scope.song_sid(bytes.length)) return say(name + ': ' + said(), true);
+    const { seconds, without } = JSON.parse(said());
+    left = without ?? [];
+    sid = new Uint8Array(scope.memory.buffer, scope.song_sid_data(), scope.song_sid_length()).slice();
+    lengths ??= [Math.floor(seconds / 60) + ':' + (seconds % 60).toFixed(3).padStart(6, '0')];
+  }
   pause();
   clearRecording();
   autoplay = start && (navigator.userActivation?.hasBeenActive ?? true);
   // The songs' lengths go with the tune when it is opened again (another song, machine or length).
-  tune = { bytes, name, lengths: (lengths?.length ? lengths : null) ?? (tune?.bytes === bytes ? tune.lengths : null) ?? ownLength(bytes) };
+  tune = { bytes, name, sid, left, lengths: (lengths?.length ? lengths : null) ?? (tune?.bytes === bytes ? tune.lengths : null) ?? ownLength(bytes) };
   machine = as;
   song = wanted ?? Math.max(0, first);
   setLength();
@@ -399,16 +420,28 @@ async function open(bytes, name, wanted, as = null, start = true, lengths = null
   view = [0, 10 * CLOCK];
   if (!exporting) exportSay('');
   say('Running the tune.');
-  const job = { module, tune: forMachine(bytes, machine), song, seconds: Number(el.length.value) };
+  const job = { module, tune: sid ?? forMachine(bytes, machine), song, seconds: Number(el.length.value) };
   worker({ ...job, job: 'trace' }, onTrace);
-  worker({ ...job, job: 'notes' }, onNotes);
+  worker({ ...job, job: 'notes', sidsong: sid ? bytes : undefined }, onNotes);
+  // The song's tracks for the whole synth are rendered once and mixed in by the player.
+  synthTracks = null;
+  if (node) node.port.postMessage({ type: 'tracks', samples: null });
+  if (left.length) worker({ module, job: 'tracks', sidsong: bytes }, (m) => {
+    if (m.type === 'failed') { tune.unplayed = m.text; return tell(); }
+    if (m.type !== 'tracks') return;
+    if (!m.samples) { tune.unplayed = 'they are for an instrument this page has not'; return tell(); }
+    synthTracks = { samples: m.samples, rate: m.rate };
+    tune.synth = m.tracks;
+    if (node) node.port.postMessage({ type: 'tracks', ...synthTracks });
+    tell();
+  });
   show();
 }
 
 // A tune needs six: its recording, its notes, and the states of two recordings on two
 // chips. More would be a mistake in this page, and one that starts them without end can
 // stop the whole browser, so there is a limit.
-const WORKERS = 16;   // and for the states of a second and a third chip, the tune's and the extracted notes'
+const WORKERS = 17;   // and for the states of a second and a third chip, the tune's and the extracted notes'
 const PATIENCE = 30000;   // how long one may be silent in the middle of its work, in ms
 
 function worker(first, handler) {
@@ -1051,6 +1084,7 @@ function sendRecording() {
     it.states.forEach((list, chip) => list.forEach((blobs) => node.port.postMessage({ type: 'states', take, mos8580: chip, blobs, size: stateSize })));
   });
   takes.forEach((it, index) => { if (index >= 2) it.states.forEach((list, chip) => list.forEach((blobs) => node.port.postMessage({ type: 'states', ...otherOf(index), mos8580: chip, blobs, size: stateSize }))); });
+  if (synthTracks) node.port.postMessage({ type: 'tracks', ...synthTracks });
   node.port.postMessage({ type: 'loop', loop });
   node.port.postMessage({ type: 'mutes', mutes, take, chip: shown });
   node.port.postMessage({ type: 'edits', edits: editsOf() });
@@ -1809,6 +1843,7 @@ function tell() {
     const unnamed = score.unnamed;
     parts.push(plural(score.notes.length, 'note') + ' by ' + plural((about?.chips || 1) > 1 ? score.patches.filter((patch) => patch.count).length : score.patches.length, 'instrument') + (about?.chips > 1 ? ' on SID ' + (shown + 1) : '') + (unnamed ? ', ' + unnamed + ' without a MIDI note' : '') + (found?.facts.voiceSamples ? ', read from sampled sound' : ''));
   }
+  if (tune?.left?.length) parts.push(tune.synth ? 'Played by the whole synth and not drawn here: ' + tune.synth.join(', ') : tune.unplayed ? 'Not played: ' + tune.left.join(', ') + ' (' + tune.unplayed + ')' : 'Making the sound of ' + tune.left.join(', ') + ', which the whole synth plays');
   if (progress.stopped) parts.push('The recording ends at ' + clock(end) + ': ' + progress.stopped);
   if (progress.states) parts.push('Exact jumps are not available: ' + progress.states);
   if (progress.noReplay) parts.push('The extracted notes cannot be played: ' + progress.noReplay);
@@ -1857,6 +1892,7 @@ function caveatsOf(about) {
   if (about.chips > 1) caveats.push('Made for ' + about.chips + ' chips: all of them are heard, and an export has them all. SID 1, 2 and 3 over the timeline choose the chip shown, each with its own mutes, held registers and transpositions.');
   if (about.busy) caveats.push('About ' + about.busy + ' notes a second: this tune is not played with notes and instruments (it plays sampled sound, or writes patterns straight to the registers), so the notes, the instruments and an export say little about it.');
   if (about.host === 'MUS') caveats.push('Sidplayer music (.mus): the original heard here is played by rules measured on the Sidplayer program, not by that program.' + (about.chips > 1 ? ' Six voices: the second file (.str) is played as a second song on a second chip, which is assumed, not measured on a stereo player.' : ''));
+  if (tune?.sid) caveats.push('A song in the .sidsong format: the notes and the instruments are the file\'s own, with nothing guessed. What is recorded and heard as the original is a .sid file made of the song here, and an export is made of that file.');
   if (about.playsid) caveats.push('Made for PlaySID, which plays samples differently from a C64: what the lab finds about samples may be wrong.');
   return caveats;
 }
@@ -3809,7 +3845,7 @@ async function runExport() {
   if (!tune || !about || exporting) return;
   exporting = true;
   updateButtons();
-  const { bytes, name } = tune, which = song, length = Number(el.length.value);
+  const { name } = tune, bytes = tune.sid ?? tune.bytes, which = song, length = Number(el.length.value);
   const extras = el.withSound.checked * 1 | el.withReaper.checked * 2 | el.withSamples.checked * 4 | el.withAbleton.checked * 8;
   exportSay('Exporting');
   let it = null;
@@ -3928,7 +3964,7 @@ function pairOf(files) {
 }
 async function openFile(file, second) {
   if (!file) return;
-  if (file.size > 131072 || second?.size > 131072) return say('That file is too large to be a tune.', true);
+  if (file.size > (/\.sidsong$/i.test(file.name) ? SONG_MAX : 131072) || second?.size > 131072) return say('That file is too large to be a tune.', true);
   let bytes = new Uint8Array(await file.arrayBuffer());
   if (second && joinMus) bytes = joinMus(bytes, new Uint8Array(await second.arrayBuffer())) || bytes;
   open(bytes, file.name);

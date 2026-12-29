@@ -5,7 +5,7 @@
 // each of the two: they start with the registers as they were, without a saved state, play
 // the same samples and are summed. Each chip has its own mutes, held registers and
 // transpositions; the pitch is one for all.
-import { edited } from './lab-edited.js?v=2026.12.6.5';   // how held registers change a write
+import { edited } from './lab-edited.js?v=2026.12.6.8';   // how held registers change a write
 let CLOCK = 985248;   // of the machine the recording is of; the page says when it is the NTSC one
 const REPORT_SAMPLES = 1024;
 const PREPARE = 384;                   // samples a preparing chip plays per block, unheard
@@ -125,6 +125,10 @@ class LabProcessor extends AudioWorkletProcessor {
       this.settle = Math.ceil(this.x.chip_settle() * CLOCK / sampleRate) + 2;
       this.interval = this.x.state_interval();
       this.port.postMessage({ type: 'ready' });
+    } else if (m.type === 'tracks') {
+      // A song's tracks that the whole synth plays, rendered by the page: left and right
+      // in turn at their own rate, mixed in by the tune's time. Null: the tune has none.
+      this.tracks = m.samples ? { samples: m.samples, rate: m.rate } : null;
     } else if (m.type === 'clock') {
       // Between tunes, after a reset: the chips begin anew.
       CLOCK = m.clock;
@@ -540,6 +544,19 @@ class LabProcessor extends AudioWorkletProcessor {
       return;
     }
     this.at = this.tune(this.heard);
+    if (this.tracks) {
+      // The synth's tracks over the stretch of the tune that was just played, at its
+      // speed: counted back from where the tune is, so that a jump is no stretch.
+      const { samples, rate } = this.tracks, step = CLOCK / sampleRate * this.speed, frames = samples.length >> 1;
+      const start = this.at - step * n;
+      for (let i = 0; i < n; i++) {
+        const at = Math.floor((start + step * i) * rate / CLOCK);
+        if (at < 0) continue;
+        if (at >= frames) break;
+        out[0][i] += samples[at * 2] / 32768;
+        if (out[1]) out[1][i] += samples[at * 2 + 1] / 32768;
+      }
+    }
     if (this.loop && !this.next && this.at < this.loop[1] && this.at > this.loop[1] - LOOP_AHEAD * this.speed) this.prepare(this.loop[0], this.loop[1]);
     this.since += n;
     if (this.since >= REPORT_SAMPLES) {

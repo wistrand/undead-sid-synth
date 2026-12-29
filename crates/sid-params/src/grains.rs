@@ -264,7 +264,7 @@ impl Source {
                 strum: samples(params.scatter_ms as f64) as u32,
                 damp: samples(RELEASE_MS[patch.voices[0].release as usize & 15] as f64) as u32,
                 jitter: 0.35,
-                bus: Bus { on: mode != 0, follow: false, cutoff: patch.cutoff.min(2047), resonance: patch.resonance.min(15), mode: mode as u8, drive: 1.0 },
+                bus: Bus { on: mode != 0, follow: false, cutoff: patch.cutoff.min(2047), resonance: patch.resonance.min(15), mode: mode as u8, drive: 1.0, ..Bus::default() },
                 bounds: Some([0, start + 1]),
                 // Grains that start together and alike add as one wave, not as many.
                 level: 0.8 / count as f32,
@@ -296,7 +296,7 @@ impl Source {
             detune_cents: params.detune,
             attack: params.attack.clamp(1, 99) as f32 / 100.0,
             jitter: 0.35,
-            bus: Bus { on: mode != 0, follow: false, cutoff: patch.cutoff.min(2047), resonance: patch.resonance.min(15), mode: mode as u8, drive: 1.0 },
+            bus: Bus { on: mode != 0, follow: false, cutoff: patch.cutoff.min(2047), resonance: patch.resonance.min(15), mode: mode as u8, drive: 1.0, ..Bus::default() },
             bounds: Some([0, span.max(1)]),
             // Many grains are not louder than few.
             level: (1.0 / overlap.sqrt()) as f32,

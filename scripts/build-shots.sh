@@ -20,3 +20,17 @@ magick "$work/back.ppm" -strip -define png:exclude-chunks=date,time PNG8:docs/pa
 magick "$work/grains.ppm" -strip -define png:exclude-chunks=date,time PNG8:docs/panel-grains.png
 magick "$work/tune.ppm" -crop 424x112+524+464 +repage -strip -define png:exclude-chunks=date,time PNG8:docs/panel-tune.png
 ls -l docs/*.png
+# The Claude Desktop bundle's icon, from the logo (scripts/build-mcp.sh packs it).
+magick -background none -density 384 docs/logo.svg -resize 512x512 -strip -define png:exclude-chunks=date,time crates/sid-mcp/icon.png
+# The pictures of docs/mcp.html, as the tools for an AI assistant draw them: the piano
+# roll of the tests' song (written for this project) and a quarter of a second of it on
+# the chip. The server numbers its files from 1 in a new folder.
+mkdir "$work/mcp"
+song=$(tr -d '\n' < crates/sid-mcp/tests/song-patterns.json)
+{
+  printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"render_song","arguments":{"song":%s}}}\n' "$song"
+  printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"play_registers","arguments":{"file":"undead-sid-001.json","at":4,"seconds":0.25}}}\n'
+} | cargo run --release -q -p sid-standalone -- --mcp "$work/mcp" > /dev/null
+magick "$work/mcp/undead-sid-003.png" -strip -define png:exclude-chunks=date,time PNG8:docs/mcp-roll.png
+magick "$work/mcp/undead-sid-005.png" -strip -define png:exclude-chunks=date,time PNG8:docs/mcp-chip.png
+ls -l docs/mcp-*.png

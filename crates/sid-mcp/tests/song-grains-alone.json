@@ -1,0 +1,39 @@
+{
+ "title": "Grains alone",
+ "author": "",
+ "tempo": 120,
+ "sounds": {
+  "cloud": {
+   "instrument": "GRAIN STRINGS",
+   "settings": {
+    "Grains": 1,
+    "Grain Density": 12
+   }
+  }
+ },
+ "tracks": [
+  {
+   "name": "cloud",
+   "sound": "cloud",
+   "level": 90,
+   "pan": 30,
+   "notes": [
+    [
+     0,
+     2,
+     57
+    ],
+    [
+     0,
+     2,
+     64
+    ],
+    [
+     2,
+     2,
+     60
+    ]
+   ]
+  }
+ ]
+}

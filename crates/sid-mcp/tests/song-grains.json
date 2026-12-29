@@ -1,0 +1,101 @@
+{
+ "title": "Grains",
+ "author": "",
+ "tempo": 120,
+ "chips": {
+  "c64": {
+   "model": "8580",
+   "level": 80,
+   "pan": -20
+  }
+ },
+ "sounds": {
+  "bass": {
+   "sidpatch": {
+    "envelope": {
+     "kind": "fixed",
+     "attack": 0,
+     "decay": 8,
+     "sustain": 8,
+     "release": 3
+    },
+    "wave": [
+     {
+      "control": [
+       "gate",
+       "saw"
+      ]
+     }
+    ],
+    "filter": {
+     "kind": "fixed",
+     "modes": [
+      "low"
+     ],
+     "resonance": 6,
+     "cutoff": 300
+    }
+   }
+  },
+  "cloud": {
+   "instrument": "GRAIN STRINGS",
+   "settings": {
+    "Grains": 1,
+    "Grain Density": 12
+   }
+  }
+ },
+ "tracks": [
+  {
+   "name": "bass",
+   "sound": "bass",
+   "chip": "c64",
+   "voice": 1,
+   "notes": [
+    [
+     0,
+     0.5,
+     33
+    ],
+    [
+     1,
+     0.5,
+     33
+    ],
+    [
+     2,
+     0.5,
+     45
+    ],
+    [
+     3,
+     0.5,
+     33
+    ]
+   ]
+  },
+  {
+   "name": "cloud",
+   "sound": "cloud",
+   "level": 90,
+   "pan": 30,
+   "notes": [
+    [
+     0,
+     2,
+     57
+    ],
+    [
+     0,
+     2,
+     64
+    ],
+    [
+     2,
+     2,
+     60
+    ]
+   ]
+  }
+ ]
+}

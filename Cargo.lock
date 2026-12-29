@@ -617,6 +617,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sid-mcp"
+version = "2026.12.6"
+dependencies = [
+ "sid-core",
+ "sid-draw",
+ "sid-params",
+ "sid-player",
+]
+
+[[package]]
 name = "sid-params"
 version = "2026.12.6"
 dependencies = [
@@ -642,6 +652,7 @@ dependencies = [
  "sid-core",
  "sid-editor",
  "sid-instrument",
+ "sid-mcp",
  "sid-params",
  "sid-player",
  "specmetric",

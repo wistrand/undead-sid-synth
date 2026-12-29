@@ -1,0 +1,351 @@
+{
+ "title": "Patterns",
+ "author": "",
+ "tempo": 120,
+ "chips": {
+  "c64": {
+   "model": "8580"
+  }
+ },
+ "sounds": {
+  "lead": {
+   "sidpatch": {
+    "envelope": {
+     "kind": "fixed",
+     "attack": 1,
+     "decay": 8,
+     "sustain": 10,
+     "release": 8
+    },
+    "wave": [
+     {
+      "control": [
+       "gate",
+       "pulse"
+      ]
+     }
+    ],
+    "pulse": {
+     "kind": "swing",
+     "low": 1200,
+     "high": 2800,
+     "step": 24,
+     "start": 2048
+    },
+    "pitch": {
+     "kind": "table",
+     "steps": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      10,
+      18,
+      10,
+      0,
+      -10,
+      -18,
+      -10,
+      0
+     ],
+     "end": {
+      "kind": "loop",
+      "from": 12
+     }
+    }
+   }
+  },
+  "bass": {
+   "sidpatch": {
+    "envelope": {
+     "kind": "fixed",
+     "attack": 0,
+     "decay": 8,
+     "sustain": 8,
+     "release": 3
+    },
+    "wave": [
+     {
+      "control": [
+       "gate",
+       "saw"
+      ]
+     }
+    ],
+    "filter": {
+     "kind": "fixed",
+     "modes": [
+      "low"
+     ],
+     "resonance": 6,
+     "cutoff": 300
+    }
+   }
+  },
+  "kick": {
+   "sidpatch": {
+    "envelope": {
+     "kind": "fixed",
+     "attack": 0,
+     "decay": 5,
+     "sustain": 0,
+     "release": 5
+    },
+    "wave": [
+     {
+      "control": [
+       "gate",
+       "noise"
+      ]
+     },
+     {
+      "control": [
+       "gate",
+       "triangle"
+      ],
+      "frames": 3
+     },
+     {
+      "control": [
+       "triangle"
+      ]
+     }
+    ],
+    "pitch": {
+     "kind": "table",
+     "steps": [
+      {
+       "register": 30000
+      },
+      {
+       "register": 2600
+      },
+      {
+       "register": 1900
+      },
+      {
+       "register": 1400
+      },
+      {
+       "register": 1000
+      },
+      {
+       "register": 700
+      }
+     ],
+     "end": {
+      "kind": "hold"
+     }
+    }
+   }
+  },
+  "snare": {
+   "sidpatch": {
+    "envelope": {
+     "kind": "fixed",
+     "attack": 0,
+     "decay": 6,
+     "sustain": 0,
+     "release": 6
+    },
+    "wave": [
+     {
+      "control": [
+       "gate",
+       "noise"
+      ]
+     },
+     {
+      "control": [
+       "gate",
+       "triangle"
+      ]
+     },
+     {
+      "control": [
+       "gate",
+       "noise"
+      ],
+      "frames": 2
+     },
+     {
+      "control": [
+       "noise"
+      ]
+     }
+    ],
+    "pitch": {
+     "kind": "table",
+     "steps": [
+      {
+       "register": 22000
+      },
+      {
+       "register": 5000
+      },
+      {
+       "register": 16000
+      },
+      {
+       "register": 12000
+      }
+     ],
+     "end": {
+      "kind": "hold"
+     }
+    }
+   }
+  },
+  "chord": {
+   "sidpatch": {
+    "envelope": {
+     "kind": "fixed",
+     "attack": 0,
+     "decay": 9,
+     "sustain": 6,
+     "release": 6
+    },
+    "wave": [
+     {
+      "control": [
+       "gate",
+       "pulse"
+      ]
+     }
+    ],
+    "pulse": {
+     "kind": "fixed",
+     "width": 1024
+    },
+    "pitch": {
+     "kind": "table",
+     "steps": [
+      0,
+      0,
+      300,
+      300,
+      700,
+      700
+     ],
+     "end": {
+      "kind": "loop"
+     }
+    }
+   }
+  }
+ },
+ "patterns": {
+  "bass a": {
+   "length": 4,
+   "notes": [
+    [
+     0,
+     0.5,
+     33
+    ],
+    [
+     1,
+     0.5,
+     33
+    ],
+    [
+     2,
+     0.5,
+     45
+    ],
+    [
+     3,
+     0.5,
+     33
+    ]
+   ]
+  },
+  "riff": [
+   [
+    0,
+    1,
+    69
+   ],
+   [
+    1,
+    0.5,
+    72
+   ],
+   [
+    1.5,
+    0.5,
+    76
+   ],
+   {
+    "start": 2,
+    "length": 2,
+    "note": 74,
+    "slide": 0.25
+   }
+  ]
+ },
+ "tracks": [
+  {
+   "name": "bass",
+   "sound": "bass",
+   "chip": "c64",
+   "voice": 2,
+   "play": [
+    {
+     "pattern": "bass a",
+     "at": 0,
+     "times": 4
+    },
+    {
+     "pattern": "bass a",
+     "at": 16,
+     "times": 2,
+     "transpose": 5
+    }
+   ]
+  },
+  {
+   "name": "lead",
+   "sound": "lead",
+   "chip": "c64",
+   "voice": 1,
+   "play": [
+    [
+     "riff",
+     0
+    ],
+    [
+     "riff",
+     4
+    ],
+    [
+     "riff",
+     8,
+     3
+    ],
+    {
+     "pattern": "riff",
+     "at": [
+      16,
+      20
+     ]
+    }
+   ],
+   "notes": [
+    [
+     12,
+     4,
+     81
+    ]
+   ]
+  }
+ ]
+}

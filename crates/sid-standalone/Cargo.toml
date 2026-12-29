@@ -16,6 +16,8 @@ path = "src/main.rs"
 [dependencies]
 sid-params = { path = "../sid-params", features = ["editor", "tune"] }
 sid-editor = { path = "../sid-editor" }
+# SPIKE (mcp.rs): the tools for a model, served on stdin and stdout.
+sid-mcp = { path = "../sid-mcp" }
 # SPIKE (tune.rs): the tune player and its patch extractor, from the sibling checkout.
 # Own code with no external crates. Remove with the spike or move behind a feature.
 sid-core = { path = "../../../undead-sid/crates/sid-core" }

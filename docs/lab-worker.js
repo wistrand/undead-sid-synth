@@ -33,6 +33,14 @@ function trace(m) {
 }
 
 function notes(m) {
+  // A song in the .sidsong format has its notes and instruments in it: nothing is searched for.
+  if (m.sidsong) {
+    put(m.sidsong);
+    if (!x.notes_song || !x.notes_song(m.sidsong.length)) throw new Error(x.notes_song ? text() : 'this page\'s program reads no .sidsong');
+    postMessage({ type: 'notes', song: JSON.parse(text()) });
+    if (x.notes_instruments()) postMessage({ type: 'instruments', instruments: JSON.parse(text()) });
+    return;
+  }
   put(m.tune);
   if (!x.notes_begin(m.tune.length, m.song, m.seconds)) throw new Error(text());
   let progress = 0;
@@ -115,7 +123,13 @@ onmessage = (e) => {
     if (m.module) x = new WebAssembly.Instance(m.module, {}).exports;
     // The machine the recording is of; the export's wasm has no such call and needs none.
     if (m.clock && x.lab_clock) x.lab_clock(m.clock);
-    if (m.job === 'trace') trace(m);
+    if (m.job === 'tracks') {
+      // A song's tracks that the whole synth plays, as their sound; nothing where it has none.
+      put(m.sidsong);
+      if (!x.song_tracks || !x.song_tracks(m.sidsong.length)) { const why = x.song_tracks ? text() : ''; postMessage(why ? { type: 'failed', text: why } : { type: 'tracks', samples: null }); }
+      else { const samples = new Int16Array(x.memory.buffer, x.song_tracks_data(), x.song_tracks_length()).slice(); postMessage({ type: 'tracks', samples, ...JSON.parse(text()) }, [samples.buffer]); }
+    }
+    else if (m.job === 'trace') trace(m);
     else if (m.job === 'notes') notes(m);
     else if (m.job === 'grain') {
       // One note of an instrument of the song this worker analyzed, for the page's grains.

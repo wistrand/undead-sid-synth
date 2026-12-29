@@ -150,7 +150,7 @@ impl Grains {
     /// the three given (the registers' values, `mode` the mode bits of $D418). In force at
     /// once, unlike the rest.
     pub fn bus(&mut self, on: bool, follow: bool, cutoff: u32, resonance: u32, mode: u32) {
-        self.bus = Bus { on, follow, cutoff: cutoff.min(2047) as u16, resonance: resonance.min(15) as u8, mode: (mode & 0x70) as u8, drive: 1.0 };
+        self.bus = Bus { on, follow, cutoff: cutoff.min(2047) as u16, resonance: resonance.min(15) as u8, mode: (mode & 0x70) as u8, drive: 1.0, ..Bus::default() };
         self.engine.set_settings(Settings { bus: self.bus, ..self.engine.settings() });
     }
 

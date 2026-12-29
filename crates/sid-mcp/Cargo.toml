@@ -1,0 +1,23 @@
+# SPIKE: UndeadSID as tools for a model (the Model Context Protocol). The server without
+# stdin, stdout or files of its own: the standalone runs it (`undead-sid --mcp FOLDER`),
+# and so does a Node program with this crate as wasm32-unknown-unknown
+# (undead-sid-mcp.mjs, scripts/build-mcp.sh). See the plan.
+[package]
+name = "sid-mcp"
+description = "UndeadSID as tools for an AI assistant: sounds, songs, .sid files and the chip explained, over MCP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]   # cdylib: the wasm; rlib: for the standalone
+
+# Only sibling crates and this repository's own. No external crate.
+[dependencies]
+sid-params = { path = "../sid-params", features = ["tune"] }
+# The picture play_registers answers with: the panel's font and lines.
+sid-draw = { path = "../sid-draw" }
+sid-core = { path = "../../../undead-sid/crates/sid-core" }
+sid-player = { path = "../../../undead-sid/crates/sid-player" }

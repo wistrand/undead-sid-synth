@@ -466,6 +466,21 @@ mod tests {
         }
     }
 
+    /// docs/sidsong-sound.md is written by hand: what a .sidsong file's track for this
+    /// synth holds. Every parameter has a row there with its ID, its range and its default.
+    #[test]
+    fn the_sound_page_has_every_parameter() {
+        let page = include_str!("../../../docs/sidsong-sound.md");
+        for index in 0..COUNT {
+            let def = def(index).unwrap();
+            let (id, range, default) = (format!("`{}`", def.id), format!("| {} to {} ", def.min, def.max), def.default.to_string());
+            let row = page.lines().find(|line| line.split('|').nth(1).is_some_and(|ids| ids.split(',').any(|one| one.trim() == id)));
+            let row = row.unwrap_or_else(|| panic!("docs/sidsong-sound.md has no row for {id}, {}", def.title));
+            assert!(row.contains(&range), "{row}: the range is {} to {}", def.min, def.max);
+            assert_eq!(row.split('|').map(str::trim).filter(|cell| !cell.is_empty()).last(), Some(default.as_str()), "{row}");
+        }
+    }
+
     #[test]
     fn settings_follow_the_parameters() {
         let mut settings = Settings::new();
