@@ -62,8 +62,8 @@
     </p>
     <p>
       The tools follow the Model Context Protocol (MCP), which Claude Desktop, Claude
-      Code and other assistants use to run programs on your computer. Everything
-      happens on your machine. The server uses no network, and it reads and writes in
+      Code and other assistants use to run programs on your computer. The server
+      runs on your machine and uses no network, and it reads and writes in
       one folder only.
     </p>
     <figure class="labshot">
@@ -164,14 +164,14 @@
       <li><strong>A song.</strong> "Make a short acid track for the SID." The assistant picks the sounds, writes the notes and renders it. A song arranged for the chip's three voices is also written as a <code>.sid</code> file, checked by running it.</li>
       <li><strong>A change.</strong> "Make the bass darker and add four bars." The song is kept between requests, so only the change is sent.</li>
       <li><strong>The song as a file.</strong> "Give me the song as a file." Every song is kept as one <code>.sidsong</code> file with everything in it, grains included. The assistant goes on from it, and the <a href="lab.html">lab</a> opens it.</li>
-      <li><strong>A project for your DAW.</strong> "Give me this as a REAPER project." Or as an Ableton Live set: a track for each part with its notes and the plugin set to its sound. A start to work on, not a copy of the WAV.</li>
+      <li><strong>A project for your DAW.</strong> "Give me this as a REAPER project." Or as an Ableton Live set: a track for each part with its notes and the plugin set to its sound. It does not sound exactly as the WAV does: slides, chords and filter moves are among what a project does not hold.</li>
       <li><strong>A sound.</strong> "A plucked lead with a slow filter sweep." Any of the synth's settings can be set, starting from a factory patch or from nothing.</li>
       <li><strong>An explanation.</strong> "Why does the kick sound soft?" The assistant can play any moment of the song on the chip and show what each voice did, and it can read out the exact values written to the chip's registers.</li>
       <li><strong>The chip itself.</strong> "How does the SID's envelope work?" The tools carry a guide to the chip with examples that are played, not only described.</li>
     </ul>
     <p>
       An assistant cannot hear. It judges a song by the levels and pictures the tools
-      give it, so your ears have the last word.
+      give it, so listen to the result yourself.
     </p>
     <figure class="labshot">
       <img src="mcp-chip.png" width="732" height="372" loading="lazy" alt="Four rows over a quarter of a second: the chip's sound, the two voices that play, each drawn inside the outline of its volume envelope, and the filter. Faint upright lines mark the moments the song writes to the chip.">

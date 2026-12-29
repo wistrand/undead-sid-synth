@@ -92,6 +92,7 @@ scripts/release.sh --publish                             # after the draft's arc
 - [agent_docs/architecture-lab-editor.md](agent_docs/architecture-lab-editor.md): the lab's instrument editor: a tune's instrument as its patch line, edited in a window with drawings, played on the lab's keyboard and saved as a `.sidpatch` bank, and heard in the song, built; table editing is not.
 - [agent_docs/dependencies.md](agent_docs/dependencies.md): every linked crate with version, license and cost, and the licensing rules. Read "Licensing" before adding any dependency; update it with any `Cargo.toml` or `Cargo.lock` change.
 - [agent_docs/gotchas.md](agent_docs/gotchas.md): licensing, dependency and VST3 module traps, and the macOS release decision. Skim before touching `Cargo.toml` or the entry points.
+- [agent_docs/map.md](agent_docs/map.md): how the two public repositories fit together, `undead-sid` and this one: the idea everything rests on (all sound is register writes into one chip model), why there are two repositories, each crate and why it exists, five uses followed through the code, which program to use for what, the file formats, and where a change goes. Read when a task touches `undead-sid`, when you cannot place a crate, or to explain the project to someone. Update it when a crate, a program or a dependency between crates is added or removed here. Never name a repository there that is not public.
 
 ## Related repositories
 
