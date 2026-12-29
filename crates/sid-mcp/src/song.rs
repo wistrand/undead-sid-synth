@@ -1,4 +1,4 @@
-//! SPIKE: a song a model wrote, as sound and as a .sid file. The format and the reasons
+//! A song a model wrote, as sound and as a .sid file. The format and the reasons
 //! are in agent_docs/plan.md, "UndeadSID as tools for an AI assistant"; the model's own
 //! description of it is mcp-guide-songs.md.
 //!

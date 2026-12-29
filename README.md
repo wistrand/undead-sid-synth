@@ -43,6 +43,10 @@ No installer, no account, no sample packs, no internet connection.
   the plugin's panel, the web page or the standalone program, to open in a DAW with one
   UndeadSID per track. A REAPER project and an Ableton Live set with every track set up
   can be included
+- Tools for an AI assistant (an MCP server): ask for a SID song and get it as sound, as a
+  piano roll, as a `.sid` file, as one `.sidsong` file to keep and as a REAPER project or
+  Live set. Installing it is on the web page (`docs/mcp.html`) and in
+  `crates/sid-mcp/README.md`
 
 ## Tunes and saved projects
 
@@ -64,6 +68,7 @@ cargo run --release -p sid-standalone    # the standalone program (Linux)
 scripts/build-web.sh                     # the web page's wasm, into docs/
 scripts/build-demo.sh                    # the web page's demo, into docs/demo/ (needs lame)
 scripts/build-shots.sh                   # the web page's pictures of the panel (needs ImageMagick)
+scripts/build-mcp.sh                     # the tools for an AI assistant, into dist/mcp/ and docs/ (needs zip)
 ```
 
 The web page is served from `docs/`. Its demo plays Clean Room, a tune written for the

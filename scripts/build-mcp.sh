@@ -3,7 +3,12 @@
 # the server beside it, dist/mcp/undead_sid_mcp.wasm (crates/sid-mcp, compiled to
 # wasm32-unknown-unknown), with dist/mcp/README.md on installing them, and the same as a
 # bundle for Claude Desktop, dist/UndeadSID.mcpb (a zip: manifest.json, icon.png, server/,
-# the license). Run it with: node dist/mcp/undead-sid-mcp.mjs [FOLDER]
+# the license), and dist/UndeadSID-MCP.zip, the two files with the README and the license
+# for an install by hand. Run it with: node dist/mcp/undead-sid-mcp.mjs [FOLDER]
+#
+# The bundle and the archive are also written to docs/, where the web page gives them
+# out (docs/mcp.html): committed build products, like the pages' wasm. Rerun after any
+# change to the server, the song layer, the chip or the synth, and commit both.
 #
 # One-time setup: rustup target add wasm32-unknown-unknown. The bundle needs zip.
 set -euo pipefail
@@ -22,7 +27,7 @@ echo "built dist/mcp/undead_sid_mcp.wasm ($(stat -c%s dist/mcp/undead_sid_mcp.wa
 echo "run:   node dist/mcp/undead-sid-mcp.mjs [FOLDER]"
 
 # The bundle: the manifest with the workspace's version, the two files under server/.
-command -v zip >/dev/null || { echo "no zip: dist/UndeadSID.mcpb not made" >&2; exit 0; }
+command -v zip >/dev/null || { echo "no zip: the bundle and the archive were not made, and docs/ has the old ones" >&2; exit 1; }
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
@@ -34,3 +39,12 @@ cp LICENSE THIRD-PARTY-NOTICES.md crates/sid-mcp/README.md crates/sid-mcp/icon.p
 rm -f dist/UndeadSID.mcpb
 (cd "$stage" && zip -q -r -X "$root/dist/UndeadSID.mcpb" .)
 echo "built dist/UndeadSID.mcpb ($(stat -c%s dist/UndeadSID.mcpb) bytes, version $version)"
+
+# The archive for an install by hand: one folder with the two files and what goes with them.
+mkdir -p "$stage/zip/UndeadSID-MCP"
+cp dist/mcp/undead-sid-mcp.mjs dist/mcp/undead_sid_mcp.wasm crates/sid-mcp/README.md LICENSE THIRD-PARTY-NOTICES.md "$stage/zip/UndeadSID-MCP/"
+rm -f dist/UndeadSID-MCP.zip
+(cd "$stage/zip" && zip -q -r -X "$root/dist/UndeadSID-MCP.zip" UndeadSID-MCP)
+echo "built dist/UndeadSID-MCP.zip ($(stat -c%s dist/UndeadSID-MCP.zip) bytes)"
+cp dist/UndeadSID.mcpb dist/UndeadSID-MCP.zip docs/
+echo "copied both to docs/"

@@ -1,0 +1,55 @@
+# Checks the tools for an AI assistant (the MCP server) on a GitHub runner on every push
+# to main, and by hand (Actions tab, "Run workflow"): its tests, the build as wasm, and
+# that the packed server answers a client. What users get is not made here: the bundle
+# and the archive are in docs/, committed (scripts/build-mcp.sh), and the page gives
+# them out.
+# Not run yet.
+name: MCP server
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# A newer push replaces the run for the one before it.
+concurrency:
+  group: mcp-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: undead-sid-synth
+      # The chip is a path dependency on a sibling checkout (agent_docs/architecture-plugin.md,
+      # "Depending on undead-sid"). Replace this step when it becomes a pinned revision.
+      - uses: actions/checkout@v7
+        with:
+          repository: wistrand/undead-sid
+          path: undead-sid
+      - name: Rust target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Record the revisions
+        run: |
+          rustc --version
+          node --version
+          git -C undead-sid-synth rev-parse HEAD
+          git -C undead-sid rev-parse HEAD
+      - name: Tests
+        working-directory: undead-sid-synth
+        run: cargo test --release --locked -p sid-mcp
+      - name: Package
+        working-directory: undead-sid-synth
+        run: scripts/build-mcp.sh
+      # The server as it was packed answers a client: the tools are there.
+      - name: Check
+        working-directory: undead-sid-synth
+        run: |
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node dist/mcp/undead-sid-mcp.mjs "$RUNNER_TEMP/mcp" | grep -q '"write_project"'
+          unzip -p dist/UndeadSID.mcpb manifest.json | grep '"version"'

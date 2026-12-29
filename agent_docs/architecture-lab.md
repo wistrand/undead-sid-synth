@@ -55,9 +55,9 @@ instrument editor in [architecture-lab-editor.md](architecture-lab-editor.md).
 
 Linked from the front page's menu (user, 2026-12-16). The instrument editor that saves `.sidpatch` is built ([architecture-lab-editor.md](architecture-lab-editor.md)). Next: guided experiments.
 
-## A song in the .sidsong format (SPIKE, 2026-12-29)
+## A song in the .sidsong format (2026-12-29)
 
-A dropped or opened `.sidsong` file (`undead-sid`'s draft format, uncommitted there when this was built) is shown as a tune is. Known by its content, JSON that names `sidsong` near its start (`isSong` in `lab.js`), up to 4 MB.
+A dropped or opened `.sidsong` file (`undead-sid`'s draft format) is shown as a tune is. Known by its content, JSON that names `sidsong` near its start (`isSong` in `lab.js`), up to 4 MB.
 
 - **The recording** is of a `.sid` file made of the song in the page (`song_sid` in `lib.rs`, `sid_player::songsid::write` on the song without its tracks): the song's register writes call by call and a small routine that makes them. So everything that works on a tune's bytes works unchanged: the timeline, the states, the findings, the export. `tune.bytes` stays the song's text (kept, reopened); `tune.sid` is the made file, and what the trace and the export get.
 - **The notes and instruments** are the file's own (`notes_song`): `SidSong::to_song`, with each instrument drawn as the nearest patch of the older kind (`tune::as_version0`) and played from the bank's own. The analyzer does not run.

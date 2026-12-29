@@ -26,6 +26,8 @@ notes=.github/release-notes
 pages="docs/index.html docs/reference.html docs/lab.html docs/activity.html docs/grains.html docs/mcp.html"
 scripts="docs/player.js docs/lab.js docs/lab-worklet.js docs/grains.js"
 wasm="docs/undead_sid.wasm docs/sid_lab.wasm"
+# The tools for an AI assistant as the page gives them out: they carry the version too.
+mcp="docs/UndeadSID.mcpb docs/UndeadSID-MCP.zip"
 only_check=0
 publish=0
 case "${1:-}" in
@@ -136,7 +138,7 @@ fi
 read -r -p "Commit, tag and push $tag? [y/N] " answer
 [ "$answer" = y ] || stop "stopped, nothing was changed"
 
-changed="Cargo.toml Cargo.lock $pages $scripts $wasm $notes/next.md"
+changed="Cargo.toml Cargo.lock $pages $scripts $wasm $mcp $notes/next.md"
 undo() {
   git restore --staged --worktree -- $changed
   if git cat-file -e "HEAD:$notes/$tag.md" 2> /dev/null; then
@@ -162,6 +164,7 @@ sed -i "s/?v=[0-9A-Za-z.]*/?v=$version/g" $pages
 sed -i "s/?v=[0-9A-Za-z.][0-9A-Za-z.]*/?v=$version/g" $scripts
 sed -i "s/const VERSION = '[^']*'/const VERSION = '$version'/" $scripts
 scripts/build-web.sh
+scripts/build-mcp.sh
 git add -- $changed "$notes/$tag.md"
 # Nothing to commit when a version is made anew with only commits of its own in between.
 git diff --cached --quiet || git commit --quiet -m "$version"

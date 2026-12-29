@@ -1,4 +1,4 @@
-//! SPIKE: `undead-sid --mcp FOLDER`: the tools for a model ([sid_mcp]) on stdin and
+//! `undead-sid --mcp FOLDER`: the tools for a model ([sid_mcp]) on stdin and
 //! stdout, one JSON-RPC message a line, nothing else on stdout. Files are written only
 //! into the folder given, under names the server makes.
 

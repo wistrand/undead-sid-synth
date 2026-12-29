@@ -1,4 +1,4 @@
-//! SPIKE: register writes played on the bare chip, for a model that explains it: the
+//! Register writes played on the bare chip, for a model that explains it: the
 //! sound, what the chip's parts do cycle by cycle, and a picture of that. An example of
 //! the chip's own guide (`sid_core::guide`) is read off its page and played as it is.
 

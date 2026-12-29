@@ -112,6 +112,10 @@ No new crate. `sid-web` depends on `sid-params` and on `sid-editor` with `defaul
 
 No external crate: `sid-lab` links `sid-core`, `sid-player` (with its `mos6502`), `sid-grains` (the granular engine, for the Grains card, 2026-12-27; it depends on `sid-core` alone) and, for the keyboard (2026-12-20), `sid-params` with its `tune` feature (and so `sid-instrument`), all own code. `docs/sid_lab.wasm` carries nothing else, and the plugin does not link it.
 
+## The tools for an AI assistant (`sid-mcp`), 2026-12-29
+
+No external crate: `sid-mcp` links `sid-params` with its `tune` feature, `sid-draw`, `sid-core` and `sid-player`, all own code, and reads and writes JSON with `sid-player`'s own. Its Node launcher (`undead-sid-mcp.mjs`) uses only what Node has built in: no npm package, no `package.json`. `docs/UndeadSID.mcpb` and `docs/UndeadSID-MCP.zip` carry the launcher, the wasm, the license and `THIRD-PARTY-NOTICES.md`. The bundle's format (MCPB, a zip with a `manifest.json`) is written by `zip`, not by the format's npm tool. The plugin does not link the crate.
+
 ## Grains in the plugin (`sid-params`), 2026-12-27
 
 No external crate. `sid-params` now links `sid-grains` and `sid-core` by name, always (before, `sid-core` came with the `tune` feature): own code from the sibling checkout, Apache-2.0, `sid-grains` depending on `sid-core` alone. So the plugin, the standalone, the web page's wasm and the lab's all carry the granular engine. `Cargo.lock` gains no package from outside. `scripts/dep-review.sh` has not been run since.

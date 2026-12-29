@@ -47,6 +47,7 @@
   section ol { margin: 0 0 12px 22px; max-width: 70ch; }
   section ol li { margin-bottom: 6px; }
   figure.labshot img { max-width: 1046px; }
+  section table.params { margin-bottom: 14px; }
 </style>
 
 <section class="first">
@@ -75,17 +76,20 @@
 <section id="install">
   <div class="container">
     <h2>Install</h2>
+    <p>Two downloads, the same for Linux, macOS and Windows:</p>
+    <table class="params">
+      <thead><tr><th>File</th><th>For</th></tr></thead>
+      <tbody>
+        <tr><td><a href="UndeadSID.mcpb" download>UndeadSID.mcpb</a></td><td>Claude Desktop. One file, opened with the app.</td></tr>
+        <tr><td><a href="UndeadSID-MCP.zip" download>UndeadSID-MCP.zip</a></td><td>Claude Code and every other assistant. Unpack it anywhere.</td></tr>
+      </tbody>
+    </table>
     <p>
-      The server is two files, <code>undead-sid-mcp.mjs</code> and
-      <code>undead_sid_mcp.wasm</code>, and needs Node and nothing else. For Claude
-      Desktop the same two files come as one bundle, <code>UndeadSID.mcpb</code>.
+      The archive holds the server, <code>undead-sid-mcp.mjs</code> with
+      <code>undead_sid_mcp.wasm</code> beside it. It needs Node and nothing else. Both
+      downloads are built from the <a href="index.html#build">source</a> by
+      <code>scripts/build-mcp.sh</code>.
     </p>
-    <p>
-      They are not part of a published release yet. Until they are, build them from the
-      <a href="index.html#build">source</a>:
-    </p>
-<pre>rustup target add wasm32-unknown-unknown   # once
-scripts/build-mcp.sh                       # dist/mcp/ and dist/UndeadSID.mcpb</pre>
 
     <h3>Claude Desktop, with the bundle</h3>
     <ol>
@@ -97,8 +101,9 @@ scripts/build-mcp.sh                       # dist/mcp/ and dist/UndeadSID.mcpb</
 
     <h3>Claude Code</h3>
     <p>
-      You need Node 18 or later and the two files in one folder. Write the path to
-      that folder out in full where it says <code>/PATH/TO</code>:
+      You need Node 18 or later and <code>UndeadSID-MCP.zip</code> unpacked. Where it says
+      <code>/PATH/TO</code>, write the path to the unpacked folder,
+      <code>UndeadSID-MCP</code>, out in full:
     </p>
 <pre>claude mcp add undead-sid -- node /PATH/TO/undead-sid-mcp.mjs</pre>
     <p>

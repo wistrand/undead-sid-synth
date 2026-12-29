@@ -10,4 +10,6 @@
 # The page's demo, made from the project's own tune (scripts/build-demo.sh).
 !/docs/demo/*.zip
 !/docs/demo/*.sid
+# The tools for an AI assistant as the page gives them out (scripts/build-mcp.sh).
+!/docs/UndeadSID-MCP.zip
 .idea/

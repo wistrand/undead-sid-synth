@@ -1,4 +1,4 @@
-//! SPIKE: UndeadSID as tools for a model, over the Model Context Protocol. One JSON-RPC
+//! UndeadSID as tools for a model, over the Model Context Protocol. One JSON-RPC
 //! message a line in, one out ([Server::line]); whoever runs it owns stdin, stdout and the
 //! folder ([Host]): the standalone (`undead-sid --mcp FOLDER`) and, as wasm, a Node
 //! program (`undead-sid-mcp.mjs`, see the exports at the end). The plan is in

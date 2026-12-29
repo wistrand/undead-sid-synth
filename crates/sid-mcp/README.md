@@ -1,6 +1,6 @@
 # UndeadSID's tools for an AI assistant (MCP)
 
-SPIKE: not in a release yet. This file is copied into `dist/mcp/` and into the bundle.
+An early version: the tools and the song file's format may still change.
 
 An MCP server that plays the Commodore 64's SID chip: an assistant designs sounds,
 writes songs and renders them as WAV and `.sid` files, keeps each as one `.sidsong`
@@ -8,7 +8,9 @@ file, writes it as a REAPER project or an Ableton Live set, and explains the chi
 pictures. It is two files, `undead-sid-mcp.mjs` and `undead_sid_mcp.wasm`, and needs
 Node and nothing else. It runs on your computer and does not use the network.
 
-Build both, and the bundle, with `scripts/build-mcp.sh`.
+It comes as two downloads from the project's page (`docs/mcp.html`), the same for Linux, macOS and Windows: `UndeadSID.mcpb`, a
+bundle for Claude Desktop, and `UndeadSID-MCP.zip`, the two files in one folder for
+every other client. `scripts/build-mcp.sh` builds both from the source.
 
 ## Install in Claude Desktop with the bundle
 
@@ -22,7 +24,8 @@ Claude Desktop brings its own Node; nothing else needs installing.
 ## Install by hand
 
 You need Node 18 or later (`node --version`; tested with Node 26 on Linux only) and the
-two files in one folder, anywhere. Below, `/PATH/TO` is that folder, written out in full.
+two files in one folder, anywhere: `UndeadSID-MCP.zip` unpacked is that folder. Below,
+`/PATH/TO` is that folder, written out in full.
 
 The command every client runs is:
 
