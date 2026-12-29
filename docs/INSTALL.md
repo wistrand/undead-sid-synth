@@ -4,7 +4,8 @@ UndeadSID is a VST3 instrument. There is no installer: copy one folder and resca
 
 Always copy the whole `UndeadSID.vst3` folder, never only the file inside it.
 
-This is an early test build, tested only in REAPER on Linux and in Ableton Live on macOS.
+This build has been played in REAPER on Linux and in Ableton Live on macOS. The Windows
+build has never been run.
 
 ## Windows x64
 
