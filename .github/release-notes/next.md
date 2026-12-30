@@ -6,5 +6,6 @@
 - A tune that reads the processor's port at $00 and $01 finds what a C64 has there.
 - The 6581 sounds different, fitted again to recordings: a note carries its envelope as a level of its own, so a sudden attack or a cut release thumps as on the chip, and it is somewhat louder.
 - Ring modulation turns the triangle over in the other half of the source's cycle, on both chips. With sync from the same source that is another sound.
+- The filter's low-pass and high-pass turn the sound over, as on the chips. A patch with one voice through the filter and another past it sounds different where the two overlap.
 
 The Windows build has not been run in a DAW.
