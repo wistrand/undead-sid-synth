@@ -2,5 +2,9 @@
 - The lab opens a song in the .sidsong format, with the song's own notes and instruments, and plays the tracks such a song gives to the whole synth.
 - Two waveforms chosen together, as many tune instruments do, sound as on the chips they were measured on, and differently on the 6581 and the 8580: pulse with triangle, and sawtooth with triangle, which is now much quieter. On the 8580, noise chosen together with pulse falls silent, as on the chip.
 - A new instance opens with the patch ARP MINOR, not INIT. Saved projects are unchanged.
+- A voice left with no waveform keeps the level it had, as recordings of both chips show. It fell to silence within a millisecond before, which some tunes turned into a thump.
+- A tune that reads the processor's port at $00 and $01 finds what a C64 has there.
+- The 6581 sounds different, fitted again to recordings: a note carries its envelope as a level of its own, so a sudden attack or a cut release thumps as on the chip, and it is somewhat louder.
+- Ring modulation turns the triangle over in the other half of the source's cycle, on both chips. With sync from the same source that is another sound.
 
 The Windows build has not been run in a DAW.
