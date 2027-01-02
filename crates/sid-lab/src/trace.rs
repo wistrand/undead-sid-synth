@@ -87,6 +87,11 @@ impl Recorder {
                 Tune::Rsid(_) => "RSID",
                 Tune::Mus(_) => "MUS",
                 Tune::Psid(_) => "PSID",
+                // A tune in BASIC, played by `undead-sid`'s BASIC host. A wildcard, and
+                // allowed to be unreachable, so that this builds against an `undead-sid`
+                // from before that host too.
+                #[allow(unreachable_patterns)]
+                _ => "BASIC",
             },
             header.model == Some(sid_core::ChipModel::Mos8580),
             if header.mus { "" } else { model(bytes) },
