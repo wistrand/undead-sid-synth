@@ -707,7 +707,7 @@ impl Panel {
             canvas.hline(8, ROW_Y[0] - 1, W - 16, BORDER);
             canvas.fill_rect(8, ROW_Y[0] + 2, 3, 3 * ROW_H + 2 * 2 - 6, ACCENT_2);
             canvas.text_scaled(14, ROW_Y[0] + 12, "GRAINS", ACCENT_2, 2);
-            let lines = ["A NOTE PLAYS SHORT OVERLAPPING PIECES OF ONE NOTE OF THE", "SOUND, EACH PIECE A WHOLE CHIP. EXPERIMENTAL."];
+            let lines = ["A NOTE PLAYS SHORT OVERLAPPING PIECES OF ONE NOTE OF THE", "SOUND, EACH PIECE A WHOLE CHIP."];
             for (i, line) in lines.into_iter().enumerate() {
                 canvas.text(14, ROW_Y[0] + 32 + i as i32 * 10, line, MUTED);
             }

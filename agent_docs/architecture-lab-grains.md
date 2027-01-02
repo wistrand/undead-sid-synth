@@ -4,7 +4,7 @@ The Grains card plays a tune, or one of its instruments, as grains, with `undead
 granular engine (`sid-grains`). What a grain is, and the engine's own rules, are owned by
 `undead-sid`'s `agent_docs/plan-granular-sid.md`. The rest of the lab is in
 [architecture-lab.md](architecture-lab.md); the keyboard that plays the grains is in
-[architecture-lab-keyboard.md](architecture-lab-keyboard.md). Experimental (2026-12-27).
+[architecture-lab-keyboard.md](architecture-lab-keyboard.md). Built 2026-12-27; no longer called experimental (user, 2027-01-02).
 
 ## Where it lives
 
