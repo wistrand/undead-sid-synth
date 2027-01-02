@@ -2825,11 +2825,20 @@ watch.observe(el.mix);
 
 // The voices' waveforms are under the bar, closed until asked for: closed, they are not
 // in view, so nothing is drawn and the chip is not run for them.
-$('scopes').addEventListener('click', () => {
+function showScopes(on) {
   const card = $('scopeCard');
-  card.hidden = !card.hidden;
-  $('scopes').setAttribute('aria-expanded', String(!card.hidden));
+  if (card.hidden === !on) return;
+  card.hidden = !on;
+  $('scopes').setAttribute('aria-expanded', String(on));
   dirty = true;
+}
+$('scopes').addEventListener('click', () => showScopes($('scopeCard').hidden));
+// It stays open through clicks elsewhere: the timeline sets the position it shows.
+$('scopesClose').addEventListener('click', () => { showScopes(false); $('scopes').focus(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || $('scopeCard').hidden) return;
+  showScopes(false);
+  $('scopes').focus();
 });
 
 // The whole sound's spectrum as it is now: a bar for each sixth of an octave from 40 Hz to
@@ -2847,7 +2856,14 @@ function drawSpectrum() {
   spectrumDrawn = performance.now();
   const [g, w, h] = surface(canvas);
   spectrumFlat = !on;
-  if (!on || !measure) { peaks.fill(0); return; }
+  if (!on || !measure) {
+    peaks.fill(0);
+    g.fillStyle = style['--muted'];
+    g.textAlign = 'center';
+    g.fillText('Shown while sound plays', w / 2, h / 2 + 5);
+    g.textAlign = 'left';
+    return;
+  }
   bins ??= new Uint8Array(measure.frequencyBinCount);
   measure.getByteFrequencyData(bins);
   const perBin = (keys ? keys.rate : context.sampleRate) / measure.fftSize, ratio = Math.log(SPECTRUM_HIGH / SPECTRUM_LOW);
@@ -3067,7 +3083,15 @@ function readStyle() {
   style = new Proxy({}, { get: (known, name) => known[name] ??= css.getPropertyValue(name).trim() });
 }
 readStyle();
-document.addEventListener('themechange', () => { readStyle(); mixFlat = false; curveShows = ''; overviewDirty = dirty = true; });
+document.addEventListener('themechange', () => {
+  readStyle();
+  mixFlat = false;
+  spectrumFlat = false;
+  curveShows = '';
+  grainFilter.shows = '';
+  for (const it of rows) if (it.graph) it.last = -1;
+  overviewDirty = dirty = true;
+});
 
 // Sizes are kept: asking for one after the page's text has changed makes the browser lay the
 // page out on the spot, once for every canvas drawn.

@@ -67,13 +67,16 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
   const button = make('button', { type: 'button', title: hint }, icon(symbol), text);
   button.setAttribute('aria-expanded', 'false');
   button.setAttribute('aria-controls', id);
-  const search = make('input', { type: 'search', placeholder: 'Search titles, composers and years', disabled: true });
+  const search = make('input', { type: 'search', placeholder: 'Search titles, composers and years', disabled: true, hidden: true });
   search.setAttribute('aria-label', searchLabel);
   const trail = make('div', { className: 'trail' });
   const keptCount = make('span');
   const keptView = make('button', { type: 'button', className: 'kept-view', hidden: true, title: 'The tunes kept in this browser, which open without the folder' }, icon('kept'), keptCount);
   keptView.setAttribute('aria-pressed', 'false');
-  const head = make('div', { className: 'bar small' }, search, keptView, trail);
+  const close = make('button', { type: 'button', className: 'only closeBtn', title: 'Close. Key: Escape' }, icon('close'));
+  close.setAttribute('aria-label', 'Close');
+  close.addEventListener('click', () => { show(false); button.focus(); });
+  const head = make('div', { className: 'bar small' }, search, keptView, trail, close);
   const rows = make('div', { className: 'rows' });
   const note = make('p', { className: 'fine muted' });
   note.setAttribute('role', 'status');
@@ -144,7 +147,9 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
 
   function draw() {
     const words = plain(search.value).split(' ').filter(Boolean);
-    if (choosing && !words.length) { trail.replaceChildren(); rows.replaceChildren(...choosing); note.textContent = ''; return; }
+    const showingChoices = Boolean(choosing && !words.length);
+    rows.classList.toggle('choices', showingChoices);
+    if (showingChoices) { trail.replaceChildren(); rows.replaceChildren(...choosing); note.textContent = ''; return; }
     const names = keptOnly ? [] : at.split('/').slice(1);
     const kept = keptTunes();
     trail.replaceChildren(...[top, ...names].flatMap((name, index) => {
@@ -205,12 +210,14 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
     // while a list is read, nothing is.
     choices(...nodes) {
       choosing = nodes; keptOnly = false;
+      search.hidden = !list;
       search.disabled = !list || !nodes.length; search.value = '';
       trail.replaceChildren();
+      rows.classList.toggle('choices', nodes.length > 0);
       rows.replaceChildren(...nodes);
     },
     // No list at all.
-    reset() { list = null; choosing = null; search.disabled = true; search.value = ''; },
+    reset() { list = null; choosing = null; search.hidden = true; search.disabled = true; search.value = ''; },
     // keptFirst: start in the kept tunes, if there are any. away: kept tunes not in the list,
     // shown with the kept ones only.
     list(entries, name, keptFirst = false, away = []) {
@@ -225,6 +232,7 @@ export function panel({ make, icon, after, bar, open, id, label, text, symbol, h
       keptOnly = keptFirst && (list.away.length > 0 || list.tunes.some((tune) => tune.kept));
       // A collection in one folder of its own opens in it.
       for (let here = list.tree.get(at); !here.files.length && here.folders.length === 1; here = list.tree.get(at)) at += '/' + here.folders[0];
+      search.hidden = false;
       search.disabled = false;
       draw();
       if (!box.hidden) search.focus();

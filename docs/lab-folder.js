@@ -276,13 +276,13 @@ export function start({ make, icon, after, bar, open, pickFile, demos = [] }) {
   const zipPicker = make('input', { type: 'file', className: 'sr-only', tabIndex: -1, accept: '.zip,application/zip' });
   zipPicker.setAttribute('aria-hidden', 'true');
   const other = make('button', { type: 'button', textContent: 'Folder or .zip', hidden: true, title: 'Choose another folder or .zip, or forget what is kept' });
-  const oneFile = make('button', { type: 'button', textContent: 'Open a .sid file', title: 'Open a .sid file, or a .mus file of Sidplayer music, on its own. It is kept under "Kept".' });
+  const oneFile = make('button', { type: 'button', textContent: 'Open a tune file', title: 'Open a .sid file, a .mus file of Sidplayer music, or a .sidsong song on its own. It is kept under "Kept".' });
   // The panel goes away, as it does when a tune of the list is picked.
   oneFile.addEventListener('click', () => { api.show(false); pickFile(); });
 
   const api = panel({
     make, icon, after, bar, open, id: 'folder', label: 'Tunes on this computer', text: 'Open', symbol: 'open',
-    hint: 'Open a .sid file, a folder of them such as an unpacked High Voltage SID Collection, a .zip of tunes, or a tune kept in this browser. You can also drop a file, a folder or a .zip on the page.',
+    hint: 'Open a .sid, .mus or .sidsong file, a folder of tunes such as an unpacked High Voltage SID Collection, a .zip of tunes, or a tune kept in this browser. You can also drop a file, a folder or a .zip on the page.',
     searchLabel: 'Search the folder',
     about: ['The files are read on this computer by your browser and nothing is uploaded. The list of their names and the tunes you open are kept in this browser, so that a reload does not lose them, and the kept tunes stay under "Kept" when you choose another folder. The titles, authors and years in the tunes are read in the background and kept too, so that the search finds them; "Folder or .zip" has a way to forget them. A .sid file opened on its own is kept too, under "Kept". The High Voltage SID Collection can be downloaded from ',
       make('a', { href: 'https://www.hvsc.c64.org/downloads', textContent: 'its own site', target: '_blank', rel: 'noopener' }), ' as a .7z file: unpack it and choose the folder.'],

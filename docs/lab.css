@@ -23,8 +23,12 @@
 .tune #title { display: block; font-size: 1.1rem; }
 .tune #by { display: block; font-size: 0.85rem; }
 .tune #caveat { display: block; font-size: 0.85rem; }
-/* The demos are in the empty page too: with a tune open the bar is for that tune. */
-#tuneBar:has(#forget:not([hidden])) #demos { display: none; }
+/* The demos are in the empty page too: with a tune open (or on the empty drop screen) the bar doesn't duplicate them, and the transport hides until a tune is loaded. */
+#tuneBar:has(#forget:not([hidden])) #demos,
+#lab:has(#empty:not([hidden])) #demos,
+#lab:has(#empty:not([hidden])) #transport { display: none; }
+#transport { gap: 8px 10px; }
+.lab #transport button:not(.only) { padding: 4px 10px; }
 .bar .push { margin-left: auto; }
 /* Two halves of the transport bar that a phone takes apart: on a wide page they are not there. */
 #transportMain, #settings { display: contents; }
@@ -54,17 +58,20 @@
 /* Text that changes while it plays is in boxes of a fixed size, cut off from the page: then
    only the box is laid out again. */
 .time, #regTime { display: inline-block; contain: strict; width: 5.2em; height: 1.5em; line-height: 1.5em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.time { font-size: 1.05rem; }
+.time { flex: none; font-size: 1.05rem; }
 #regTime { vertical-align: bottom; }
 #regTime.keys { width: 7.6em; color: var(--accent-2); }
 /* The whole sound, and the way to the voices' waveforms below the bar. */
-.scopeWrap { position: relative; display: flex; flex: 1 1 150px; min-width: 130px; max-width: 440px; }
+.scopeWrap { position: relative; display: flex; flex: 1 1 110px; min-width: 96px; max-width: 440px; }
 .lab #scopes { flex: 1; min-width: 0; padding: 0 6px 0 0; gap: 4px; overflow: hidden; background: var(--key); }
 .scopeWrap:has(#mix[hidden]) { display: none; }
 #scopes[aria-expanded="true"] .icon { transform: rotate(180deg); }
 #mix { display: block; flex: 1; min-width: 0; width: 0; height: 32px; }
 /* Over the page, so opening it moves nothing. */
 .lab .card.waveforms { position: absolute; z-index: 3; top: calc(100% + 6px); left: 0; width: max(100%, 340px); padding: 8px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.35); }
+.scopeHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
+.lab .scopeHead button { min-height: 26px; min-width: 26px; padding: 2px; }
+.scopeHead .icon { width: 14px; height: 14px; }
 #waveforms { display: grid; gap: 4px; }
 #waveforms > div { display: grid; grid-template-columns: 7.2em minmax(0, 1fr) 34px; align-items: center; gap: 6px; }
 #waveforms button.mute { min-height: 30px; padding: 2px 0; }
@@ -76,8 +83,8 @@
 #spectrum { display: block; width: 100%; height: 84px; background: var(--key); border-radius: 4px; }
 .spectrumBox span { position: absolute; top: 2px; transform: translateX(-50%); font-family: var(--mono); font-size: 0.625rem; color: var(--muted); pointer-events: none; }
 #waveforms canvas { display: block; width: 100%; height: 46px; background: var(--key); border-radius: 4px; }
-#volume { width: 90px; accent-color: var(--accent); }
-#wide { width: 60px; accent-color: var(--accent); }
+#volume { width: 76px; accent-color: var(--accent); }
+#wide { width: 52px; accent-color: var(--accent); }
 .status { min-height: 1.5em; margin: 0 0 8px; max-width: none; font-size: 0.85rem; color: var(--muted); }
 .status.bad { color: var(--warn); }
 
@@ -112,27 +119,31 @@
 .browse .rows .kept .icon, .browse .kept-view .icon { color: var(--accent-2); }
 .browse .rows .kept .muted { color: var(--accent-2); }
 .browse .kept-view { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; }
+.browse .closeBtn { order: 99; margin-left: auto; }
+.browse .rows.choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 4px 0; }
+.browse .rows.choices button { min-height: 36px; padding: 6px 10px; background: var(--panel-2); border-color: var(--border); }
+.browse .rows.choices button:hover { border-color: var(--accent); }
 
 .empty { border: 2px dashed var(--border); border-radius: 10px; padding: 48px 24px; text-align: center; }
 .empty p { max-width: 60ch; margin: 0 auto 12px; }
 .empty .choice { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lab main.drag .empty, .lab main.drag .timeline { border-color: var(--accent); }
 
-.bench { display: grid; grid-template-columns: 220px minmax(0, 1fr) 380px; grid-template-areas: "instruments timeline note" "registers registers registers" "findings findings findings" "activity activity activity"; gap: 12px; align-items: start; }
+.bench { display: grid; grid-template-columns: 220px minmax(0, 1fr) 380px; grid-template-areas: "instruments timeline note" "registers registers registers" "findings findings match" "activity activity activity"; gap: 12px; align-items: start; }
 .lab .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-width: 0; }
 .card.instruments { grid-area: instruments; } .card.timeline { grid-area: timeline; position: relative; }
 .bench .side { grid-area: note; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: var(--tall, 1000px); align-items: stretch; }   /* stretch: the front page's .side centers */
-.card.match { flex: none; }
+.card.match { grid-area: match; }
 .card.keys { flex: none; }
 /* It gives way before the cards that cannot, and scrolls inside: the column is no taller than the timeline. */
-.card.grains { flex: 0 1 auto; min-height: 15rem; overflow: auto; }
+.card.grains { flex: 0 1 auto; min-height: 11rem; overflow: auto; }
 .card.grains.folded { flex: none; min-height: 0; overflow: visible; }
 .card.grains .bar { flex-wrap: nowrap; margin-bottom: 0; }
 .card.grains .bar button { flex: none; }
 .card.grains .bar select { flex: 1 1 0; min-width: 0; }
-.card.grains .rows { display: grid; grid-template-columns: auto minmax(0, 1fr) 5.5em; gap: 4px 10px; align-items: center; margin-top: 10px; font-size: 0.8rem; }
+.card.grains .rows { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; margin-top: 10px; font-size: 0.8rem; }
 #grainsMap { display: block; width: 100%; height: 72px; margin-top: 10px; border: 1px solid var(--border); border-radius: 6px; }
-.card.grains .rows input { width: 100%; min-width: 0; }
+.card.grains .rows input { width: 100%; min-width: 0; accent-color: var(--accent); }
 #grainsMidi { margin-top: 8px; font-size: 0.75rem; }
 #grainsMidi .bar { margin: 6px 0 0; }
 #grainsMidi summary { cursor: pointer; color: var(--muted); }
@@ -141,11 +152,11 @@
 .card.grains .shared canvas.curve { height: 84px; margin-bottom: 4px; }
 .card.grains .shared.off canvas.curve { cursor: default; }
 .card.grains .shared .row { font-size: inherit; padding: 2px 0; }
-.card.grains .shared .editor input { accent-color: auto; }
+.card.grains .shared .editor input { accent-color: var(--accent); }
 .card.grains .shared .bits button:disabled { cursor: default; }
 .card.grains .rows select { grid-column: 2 / 4; min-width: 0; min-height: 28px; padding: 2px 6px; font-size: inherit; }
 .card.grains .rows .off, .card.grains .rows :disabled { opacity: 0.4; }
-.card.grains .rows output { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+.card.grains .rows output { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); white-space: nowrap; min-width: 5.5em; }
 #keysPush { flex-wrap: nowrap; }
 #keysPush #keysMode, #keysPush #keysRoot { flex: none; }
 #keysPush select { width: auto; min-width: 0; flex: 0 1 auto; padding-left: 6px; padding-right: 22px; font-size: 0.8125rem; }
@@ -180,8 +191,8 @@
 /* The instrument editor (lab-edit.js). */
 .patchLine { display: block; font-family: var(--mono); font-size: 0.75rem; overflow-wrap: anywhere; background: var(--key); border-radius: 6px; padding: 6px 8px; margin: 4px 0 8px; }
 .patchEdit { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; font-size: 0.9rem; }
-/* The editor's window, over the timeline; the keyboard on the right stays in reach. */
-dialog.editWindow { position: fixed; z-index: 30; left: max(16px, calc(50vw - 560px)); top: 130px; margin: 0; width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 150px); overflow: auto;
+/* The editor's window, over the timeline; the instrument list on the left and the keyboard on the right stay in reach. */
+dialog.editWindow { position: fixed; z-index: 30; left: clamp(16px, calc(max(20px, 50vw - 750px) + 232px), calc(100vw - min(620px, 100vw - 32px) - 16px)); top: 170px; margin: 0; width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 186px); overflow: auto;
   padding: 16px 20px; color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
 .editWindow .editHead { cursor: move; user-select: none; touch-action: none; }
 .editWindow .editHead button { cursor: pointer; }
@@ -214,7 +225,7 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 .lab .patchEdit button.warn, .patchEdit span.warn { min-height: 26px; padding: 0 6px; font-size: 0.75rem; color: var(--warn); border-color: var(--warn); }
 .lab .patchEdit input.num, .lab .patchEdit input.text { min-width: 0; flex: none; padding: 2px 4px; font: inherit; font-variant-numeric: tabular-nums; }
 .lab .patchEdit input.text { width: 8em; }
-.lab .patchEdit select { width: auto; max-width: 11em; flex: none; }
+.lab .patchEdit select { width: auto; max-width: 100%; flex: 0 1 auto; }
 .lab .patchEdit .editRow > button:not(.bit) { flex: none; }
 .warn { color: var(--warn); }
 /* One line whatever the name: a long one is cut, and a changed one has a dot, not a word. */
@@ -227,7 +238,7 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 #instruments .item button.name .count { grid-column: 3; grid-row: 2; font-size: 0.75rem; line-height: 1; }
 #instruments .item .mark { width: 0; height: 7px; border-radius: 50%; background: var(--accent-2); visibility: hidden; }
 #instruments .item.edited .mark { width: 7px; visibility: visible; }
-.card.note { flex: 0 1 auto; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; } .card.activity { grid-area: activity; } .card.activity[hidden] { display: none; }
+.card.note { flex: 1 1 auto; min-height: 9rem; overflow: auto; } .card.note.folded { flex: none; min-height: 0; overflow: visible; } .card.registers { grid-area: registers; } .card.findings { grid-area: findings; } .card.activity { grid-area: activity; } .card.activity[hidden] { display: none; }
 #activity { display: flex; flex-direction: column; gap: 10px; }
 #activity > p { margin: 0; }
 #activity .tgroups { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: start; }
@@ -295,7 +306,6 @@ svg.envelope .label { fill: var(--muted); font: 11px var(--mono); }
 .tile .stat.go:hover .what { color: var(--accent-2); }
 /* As tall as the timeline beside it at most (--tall, set by the page), then it scrolls. */
 .card.instruments { max-height: var(--tall, 800px); overflow: auto; }
-.card.note { min-height: 0; overflow: auto; }
 
 #overview, #lanes { display: block; width: 100%; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
 #overview { height: 56px; margin-bottom: 8px; cursor: pointer; }
@@ -406,9 +416,11 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
   #registers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1180px) {
-  .bench { grid-template-columns: 200px minmax(0, 1fr); grid-template-areas: "timeline timeline" "instruments note" "registers registers" "findings findings" "activity activity"; }
-  .card.instruments { max-height: 640px; }
-  .bench .side { max-height: 740px; }
+  .bench { grid-template-columns: 200px minmax(0, 1fr); grid-template-areas: "timeline timeline" "instruments note" "registers registers" "findings findings" "match match" "activity activity"; }
+  .card.instruments { max-height: 740px; }
+  .bench .side { max-height: none; }
+  .card.grains { max-height: 460px; }
+  .card.note { max-height: 420px; }
   #registers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 700px) {
@@ -431,11 +443,12 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
   #transport { position: static; margin-bottom: 0; }
   .lab.more #transport { margin-bottom: 10px; }
   #transportMain {
-    position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px;
-    padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--border);
+    position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--border);
   }
+  .time { font-size: 0.95rem; }
   .lab .card.waveforms { top: auto; bottom: calc(100% + 6px); left: 6px; width: calc(100% - 12px); }
-  .scopeWrap { max-width: none; }
+  .scopeWrap { min-width: 60px; max-width: none; }
   .lab main { padding-bottom: 90px; }
   #tuneBar { gap: 8px; margin-bottom: 6px; }
   .bar .tune { flex-basis: 100px; }
@@ -458,7 +471,7 @@ canvas.curve { display: block; width: 100%; height: 120px; background: var(--key
   .lab .tabs button:last-child { border-radius: 0 6px 6px 0; }
   .lab .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent); position: relative; }
   .bench .side { display: contents; }
-  .bench > .card:not(.timeline), .bench .side > .card { grid-area: panel; max-height: none; }
+  .bench > .card:not(.timeline), .bench .side > .card { grid-area: panel; min-height: 0; max-height: none; }
   .bench:not([data-tab="instruments"]) .card.instruments, .bench:not([data-tab="filter"]) .card.filtercard, .bench:not([data-tab="note"]) .card.note, .bench:not([data-tab="keys"]) .card.keys, .bench:not([data-tab="grains"]) .card.grains,
   .bench:not([data-tab="registers"]) .card.registers, .bench:not([data-tab="match"]) .card.match, .bench:not([data-tab="findings"]) .card.findings, .bench:not([data-tab="activity"]) .card.activity { display: none; }
   /* One card at a time: none folds. */
