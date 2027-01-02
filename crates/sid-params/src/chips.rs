@@ -70,21 +70,33 @@ pub struct Chips {
     /// hands it back.
     leaving: Option<Box<Source>>,
     grains: bool,
-    /// The filter outputs of the patch last set, and the blend over a change of them:
-    /// samples left of it, its length, the chips' sound when it began and their last sample.
-    outputs: Option<[bool; 3]>,
+    /// The filter outputs of the patch last set and the voices that go through the filter,
+    /// and the mend over a change of them: samples left of it, its length, the chips' sound
+    /// when it began and their last sample.
+    outputs: Option<([bool; 3], [bool; 3])>,
     model: Option<ChipModel>,
     mend: u32,
     mend_samples: u32,
     held: [f32; 2],
     last: [f32; 2],
+    /// What is added to the chips' sound after a mend, and what is left of it a sample on.
+    settle: [f32; 2],
+    settle_keep: f32,
     /// Whether a sample was rendered yet.
     heard: bool,
 }
 
-/// How long the chips' sound takes to come back from where it stood when a filter output
-/// was switched: the chip's spike is in the first millisecond, where this lets little through.
+/// How long the chips' sound stands where it stood when a filter output or a voice's way
+/// through the filter was switched: the chip's spike is in the first millisecond.
 const MEND_SECONDS: f32 = 0.006;
+/// The time constant of the chip's output stage (6.5 Hz in `sid-core`), in seconds. A voice
+/// that goes into the filter or out of it takes its share of the chip's DC level along, and
+/// the output stage lets that step go this slowly: with no key held, a thump as tall as
+/// full scale on the 6581 at a patch change (measured 2027-01-02: -1.01 from INIT to DEEP
+/// BASS, 0.09 on the 8580). What the sound is off by when the mend ends is added to it
+/// and goes away at this pace, so the step is met by its opposite. Never make a tune's own
+/// register writes pass through this: the step is the chip's, and theirs to make.
+const SETTLE_SECONDS: f32 = 0.0245;
 /// How long a changed sound stands, with no key held, before its note is captured again.
 const RECAPTURE_SECONDS: f32 = 0.15;
 
@@ -114,6 +126,8 @@ impl Chips {
             mend_samples: ((MEND_SECONDS * sample_rate as f32) as u32).max(1),
             held: [0.0; 2],
             last: [0.0; 2],
+            settle: [0.0; 2],
+            settle_keep: (-1.0 / (SETTLE_SECONDS * sample_rate.max(1) as f32)).exp(),
             heard: false,
             grains: false,
         }
@@ -152,7 +166,7 @@ impl Chips {
         self.spread = if spread.is_nan() { 0.0 } else { spread.clamp(0.0, 1.0) };
     }
 
-    /// From now the chips' sound comes back from where it stands over [MEND_SECONDS].
+    /// From now the chips' sound stands where it is for [MEND_SECONDS], and goes on from there.
     fn blend(&mut self) {
         self.mend = self.mend_samples;
         self.held = self.last;
@@ -189,8 +203,12 @@ impl Chips {
         self.patch_now = Some(*patch);
         // A filter output switched on or off is a spike from the chip, as tall as a loud
         // note and a millisecond long, with or without a note: a click at a patch change
-        // (user, 2026-12-27). The sound is blended over it ([MEND_SECONDS]).
-        let outputs = Some([patch.low_pass, patch.band_pass, patch.high_pass]);
+        // (user, 2026-12-27). The sound is mended over it ([MEND_SECONDS]). A voice that
+        // goes into the filter or out of it is a step ([SETTLE_SECONDS]), and with no
+        // output on no voice goes into it.
+        let on = [patch.low_pass, patch.band_pass, patch.high_pass];
+        let through = if on.contains(&true) { patch.voices.map(|voice| voice.filtered) } else { [false; 3] };
+        let outputs = Some((on, through));
         if self.outputs.is_some() && self.outputs != outputs {
             self.blend();
         }
@@ -452,15 +470,26 @@ impl Chips {
                     *r += sample * pan[1];
                 }
             }
-            // Over a switched filter output: from the sound as it stood to the sound as it
-            // is, along a raised cosine. Sample by sample, as above.
+            // Over a switched filter output: the sound stands where it stood, and then
+            // goes on from there, off by what the chips moved, which goes away at the pace
+            // of their output stage. Sample by sample, as above.
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                 if self.mend > 0 {
-                    let gone = 1.0 - self.mend as f32 / self.mend_samples as f32;
-                    let share = 0.5 - 0.5 * (std::f32::consts::PI * gone).cos();
-                    *l = self.held[0] + (*l - self.held[0]) * share;
-                    *r = self.held[1] + (*r - self.held[1]) * share;
                     self.mend -= 1;
+                    if self.mend == 0 {
+                        self.settle = [self.held[0] - *l, self.held[1] - *r];
+                    }
+                    *l = self.held[0];
+                    *r = self.held[1];
+                } else if self.settle != [0.0; 2] {
+                    *l += self.settle[0];
+                    *r += self.settle[1];
+                    for side in &mut self.settle {
+                        *side *= self.settle_keep;
+                        if side.abs() < 1e-6 {
+                            *side = 0.0;
+                        }
+                    }
                 }
                 self.last = [*l, *r];
             }
@@ -476,6 +505,36 @@ impl Chips {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patch_change_with_no_key_held_is_no_thump() {
+        // With no key held a patch change is silent, on both chips: the voices that go
+        // into the filter take their share of the chip's DC level along, which was a thump
+        // as tall as full scale on the 6581 before the sound was settled over it.
+        use crate::patches::FACTORY;
+        let patch_of = |name: &str| {
+            let mut plain = crate::params::default_plain();
+            for (index, value) in FACTORY.iter().find(|patch| patch.name == name).unwrap().plain() {
+                plain[index] = value;
+            }
+            crate::params::Settings::from_plain(&plain).patch
+        };
+        for model in [ChipModel::Mos6581, ChipModel::Mos8580] {
+            let mut chips = Chips::new(model, 48_000);
+            let (mut left, mut right) = (vec![0.0f32; 24_000], vec![0.0f32; 24_000]);
+            chips.set_patch(&patch_of("INIT"));
+            chips.render(&mut left, &mut right);
+            for name in ["DEEP BASS", "INIT", "NIGHT DRIVE", "INIT"] {
+                chips.set_patch(&patch_of(name));
+                // In blocks of another size each time: the mend does not depend on it.
+                for (l, r) in left.chunks_mut(name.len() * 37).zip(right.chunks_mut(name.len() * 37)) {
+                    chips.render(l, r);
+                }
+                let peak = left.iter().chain(&right).fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+                assert!(peak < 0.01, "{model:?}, to {name}: {peak}");
+            }
+        }
+    }
 
     fn chips(count: usize) -> Chips {
         let mut chips = Chips::new(ChipModel::Mos6581, 44_100);
