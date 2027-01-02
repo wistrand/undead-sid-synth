@@ -45,6 +45,11 @@ const CHECKPOINTS: u32 = 200;
 /// One seed, one output.
 const SEED: u32 = 0x51D;
 const CHUNK: usize = 256;
+/// The share of the chips that streams of grains may ask for ([Source::thin]): the grains'
+/// gaps are uneven, so that asking for all of them still leaves some out (four keys at 8 a
+/// second and 750 ms, 24 asked for: 10 left out in four seconds; at 7, 21 asked for: none;
+/// ten keys at 0.85 of the chips: one left out).
+const ROOM: f64 = 0.8;
 /// A grain is at least this long, in milliseconds.
 const SHORTEST_MS: f64 = 20.0;
 
@@ -148,6 +153,13 @@ pub struct Source {
     made: (ChipModel, Patch, bool),
     ringing: bool,
     sent: Option<(GrainParams, [u16; 4], f32)>,
+    /// How far the grains are spread over left and right, 0 to 1 ([Source::set_wide]).
+    wide: f32,
+    sent_wide: f32,
+    /// A stream of grains as it was asked for: the settings, the grains a second for a
+    /// key and a grain's length in samples. None while a key is a stroke. Kept so that
+    /// the density can follow the held keys ([Source::thin]).
+    stream: Option<(sid_grains::Settings, u32, u64)>,
     /// A key is a stroke ([GrainParams::once] with no scan): a few whole grains and no more.
     strike: bool,
     /// Where the position was last put while it stands still.
@@ -196,7 +208,7 @@ impl Source {
         let mut engine = Engine::new(capture, rate, GRAINS, SEED);
         engine.set_gated(true);
         let sound = (sound.min(end) as u128 * rate as u128 / clock as u128) as u64;
-        Source { made: Source::made_of(model, patch, tight), ringing: false, engine, rate, sound, paths: [OutputPath::c64(rate as f64), OutputPath::c64(rate as f64)], sent: None, strike: false, placed: None, held: [0; 2], bend_cents: 0, level: 1.0, heard: 1.0, step: 0.0, mend: 0, mend_from: [0.0; 2], last: [0.0; 2], levels: [1.0; 128], once: false, once_speed: 0, once_room: 0, ages: [0; 128], ended: [0; 2], until_move: 0 }
+        Source { made: Source::made_of(model, patch, tight), ringing: false, engine, rate, sound, paths: [OutputPath::c64(rate as f64), OutputPath::c64(rate as f64)], sent: None, wide: 0.0, sent_wide: 0.0, stream: None, strike: false, placed: None, held: [0; 2], bend_cents: 0, level: 1.0, heard: 1.0, step: 0.0, mend: 0, mend_from: [0.0; 2], last: [0.0; 2], levels: [1.0; 128], once: false, once_speed: 0, once_room: 0, ages: [0; 128], ended: [0; 2], until_move: 0 }
     }
 
     /// The sample rate the note was captured at: a source for another rate is of no use.
@@ -212,9 +224,10 @@ impl Source {
     pub fn set(&mut self, params: &GrainParams, patch: &Patch, level: f32) {
         let mode = (patch.low_pass as u16) << 4 | (patch.band_pass as u16) << 5 | (patch.high_pass as u16) << 6;
         let now = (*params, [patch.cutoff, patch.resonance as u16, mode, patch.voices[0].release as u16], level);
-        if self.sent == Some(now) {
+        if self.sent == Some(now) && self.sent_wide == self.wide {
             return;
         }
+        self.sent_wide = self.wide;
         // The shared filter's outputs switched: its sound jumps, as the chip's does
         // (`Chips::set_patch`). Blended over in the same way.
         if self.sent.is_some_and(|(_, filter, _)| filter[2] != mode) {
@@ -264,12 +277,14 @@ impl Source {
                 strum: samples(params.scatter_ms as f64) as u32,
                 damp: samples(RELEASE_MS[patch.voices[0].release as usize & 15] as f64) as u32,
                 jitter: 0.35,
+                spread: self.wide,
                 bus: Bus { on: mode != 0, follow: false, cutoff: patch.cutoff.min(2047), resonance: patch.resonance.min(15), mode: mode as u8, drive: 1.0, ..Bus::default() },
                 bounds: Some([0, start + 1]),
                 // Grains that start together and alike add as one wave, not as many.
                 level: 0.8 / count as f32,
                 ..sid_grains::Settings::default()
             });
+            self.stream = None;
             self.once = true;
             self.once_speed = 0;
             if self.placed != Some(start) {
@@ -285,9 +300,8 @@ impl Source {
         let scatter = samples(params.scatter_ms as f64).min(span / 2);
         // Going through once the position itself stands at Place, and each note walks on from it.
         let still = params.scan == 0 || span <= self.rate as u64 / 100 || params.once;
-        let overlap = (params.density as f64 * length as f64 / self.rate as f64).max(1.0);
         self.level = level;
-        self.engine.set_settings(sid_grains::Settings {
+        self.stream = Some((sid_grains::Settings {
             frozen: still,
             scan: (params.scan as u64 * ONE as u64 / 100) as u32,
             length: length as u32,
@@ -296,12 +310,12 @@ impl Source {
             detune_cents: params.detune,
             attack: params.attack.clamp(1, 99) as f32 / 100.0,
             jitter: 0.35,
+            spread: self.wide,
             bus: Bus { on: mode != 0, follow: false, cutoff: patch.cutoff.min(2047), resonance: patch.resonance.min(15), mode: mode as u8, drive: 1.0, ..Bus::default() },
             bounds: Some([0, span.max(1)]),
-            // Many grains are not louder than few.
-            level: (1.0 / overlap.sqrt()) as f32,
             ..sid_grains::Settings::default()
-        });
+        }, params.density.max(1), length));
+        self.thin();
         // Standing still, the position is Place: a share of the stretch, the scatter's
         // width from its edges. Going round, it is left where it is.
         let place = scatter + (span - 2 * scatter) * params.place.min(100) as u64 / 100;
@@ -329,6 +343,36 @@ impl Source {
         }
     }
 
+    /// How far the grains are spread over left and right, 0 (all in the middle) to 1: each
+    /// grain gets a place of its own by a draw, for the grains that start from now on. It
+    /// is the instrument's WIDE, which spreads whole chips where chips play. Call it
+    /// before [Source::set]. No allocation.
+    pub fn set_wide(&mut self, wide: f32) {
+        let wide = if wide.is_nan() { 0.0 } else { wide.clamp(0.0, 1.0) };
+        if wide != self.wide {
+            self.wide = wide;
+        }
+    }
+
+    /// Sends the stream's settings with the density the held keys leave room for. Each
+    /// key starts grains at the density, and all keys share [GRAINS] chips: four keys at
+    /// 10 a second and 750 ms want 30, and the ones over were left out as they came, a
+    /// quarter of all grains and not evenly (measured 2027-01-02). With more asked for
+    /// than [ROOM] of the chips, every key starts fewer, by the same share. A grain's
+    /// level follows, so that thinned grains are not quieter. No allocation.
+    fn thin(&mut self) {
+        let Some((mut settings, density, length)) = self.stream else { return };
+        let keys = (0..2).map(|half| (self.held[half] & !self.ended[half]).count_ones()).sum::<u32>().max(1);
+        let each = length as f64 / self.rate as f64;
+        let asked = keys as f64 * density as f64 * each;
+        let room = GRAINS as f64 * ROOM;
+        let density = if asked > room { density as f64 * room / asked } else { density as f64 };
+        settings.density = (density * ONE as f64) as u32;
+        // Many grains are not louder than few.
+        settings.level = (1.0 / (density * each).max(1.0).sqrt()) as f32;
+        self.engine.set_settings(settings);
+    }
+
     fn mend_samples(&self) -> u32 {
         ((MEND_SECONDS * self.rate as f32) as u32).max(1)
     }
@@ -346,6 +390,7 @@ impl Source {
         self.ended[note as usize / 64] &= !(1 << (note % 64));
         self.levels[note as usize] = level.clamp(0.0, 1.0);
         self.ages[note as usize] = 0;
+        self.thin();
         self.engine.note_on(note as u32, self.cents(note), self.levels[note as usize]);
         self.engine.note_position(note as u32, 0);
     }
@@ -388,6 +433,7 @@ impl Source {
         self.held[note as usize / 64] &= !(1 << (note % 64));
         self.ended[note as usize / 64] &= !(1 << (note % 64));
         self.engine.note_off(note as u32);
+        self.thin();
     }
 
     /// The pitch wheel, in cents: the held notes' grains that start from now on.
@@ -534,6 +580,39 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keys held for four seconds as grains of 750 ms, ten a second for a key, with WIDE
+    /// at `wide`: both sides, and how many grains were left out.
+    fn chord(keys: &[u8], wide: f32) -> (Vec<f32>, Vec<f32>, u64) {
+        let patch = Patch::default();
+        let mut source = Source::capture(ChipModel::Mos8580, RATE, &patch, true);
+        source.set_wide(wide);
+        source.set(&GrainParams { on: true, length_ms: 750, density: 10, scatter_ms: 400, place: 40, ..GrainParams::new() }, &patch, 0.7);
+        keys.iter().for_each(|key| source.note_on(*key, 1.0));
+        let (mut left, mut right) = (vec![0.0f32; 4 * RATE as usize], vec![0.0f32; 4 * RATE as usize]);
+        left.chunks_mut(480).zip(right.chunks_mut(480)).for_each(|(l, r)| source.render_add(l, r));
+        let left_out = source.view()[0] >> 48 & 0x7FFF;
+        (left, right, left_out)
+    }
+
+    #[test]
+    fn a_chord_asks_for_no_more_grains_than_there_are_chips() {
+        // Four keys want 30 grains of 24: a quarter of them were left out, as they came.
+        for keys in [&[60u8][..], &[48, 52, 55, 59], &[36, 40, 43, 47, 48, 52, 55, 59, 60, 64]] {
+            let (left, _, left_out) = chord(keys, 0.0);
+            assert_eq!(left_out, 0, "{} keys", keys.len());
+            assert!(left.iter().any(|sample| sample.abs() > 0.02), "{} keys are heard", keys.len());
+        }
+    }
+
+    #[test]
+    fn wide_spreads_the_grains_over_the_sides() {
+        let (left, right, _) = chord(&[60], 0.0);
+        assert!(left == right, "in the middle without it");
+        let (left, right, _) = chord(&[60], 1.0);
+        let apart = left.iter().zip(&right).map(|(l, r)| (l - r).abs()).fold(0.0f32, f32::max);
+        assert!(apart > 0.02, "the sides differ by {apart}");
+    }
 
     #[test]
     fn the_view_fits_the_editors_monitor() {

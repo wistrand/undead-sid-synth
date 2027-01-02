@@ -93,7 +93,7 @@
         <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
         <tr><td>6581, 8580</td><td>Chip Model</td><td>6581, 8580</td><td>6581</td><td>Which version of the chip to use. The biggest difference is in the filter. Switching restarts any held notes.</td></tr>
         <tr><td>X1 to X4</td><td>Chips</td><td>1 to 4</td><td>1</td><td>Number of chips, each with three voices.</td></tr>
-        <tr><td>WIDE</td><td>Chip Spread</td><td>0 to 100 %</td><td>0 %</td><td>Stereo spread of the chips. Has no effect with a single chip.</td></tr>
+        <tr><td>WIDE</td><td>Chip Spread</td><td>0 to 100 %</td><td>0 %</td><td>Stereo spread of the chips. Has no effect with a single chip, except with grains on: each grain then gets a place of its own between left and right.</td></tr>
         <tr><td>LEVEL</td><td>Output Level</td><td>0 to 100 %</td><td>70 %</td><td>Output volume. The plugin ignores note velocity, since the SID has no volume setting per voice.</td></tr>
       </table>
     </div>
@@ -340,8 +340,8 @@
       <kbd>G</kbd> <kbd>H</kbd> <kbd>J</kbd> as the black keys. The next octave starts at
       <kbd>Q</kbd>, with <kbd>2</kbd> <kbd>3</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>7</kbd>. Use
       <kbd>-</kbd> and <kbd>=</kbd> to shift both by an octave. A bar under the on-screen keyboard
-      marks the current range. All other keys, and combinations with Ctrl or Alt, are passed on to
-      the DAW.
+      marks the current range. The left and right arrow keys step through the patches. All other
+      keys, and combinations with Ctrl or Alt, are passed on to the DAW.
     </p>
   </div>
 </section>

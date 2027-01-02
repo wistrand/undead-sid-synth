@@ -300,6 +300,8 @@ impl Chips {
     pub fn set_grains(&mut self, params: &GrainParams, patch: &Patch, level: f32, bend_cents: i32) {
         self.grains = params.on;
         if let Some(source) = &mut self.source {
+            // WIDE spreads the chips, and of grains each one.
+            source.set_wide(self.spread);
             source.set(params, patch, level);
             source.set_bend_cents(bend_cents);
         }

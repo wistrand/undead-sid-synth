@@ -18,15 +18,15 @@ changed without changing speed.
   Scan at 0 the key is a stroke: Density pieces at once, Scatter spreading them in time
   like a strum, each ringing from Place to the note's end. Plucked and struck sounds.
 
-At most 24 pieces sound at once in a track, over all its held keys, and a piece that is
-due when 24 already sound is left out. Count before you set it: Density times Length in
-seconds is how many overlap for one key, and that times the keys held together is what
-the track asks for. Density 12 with Length 750 is 9 for a key and 36 for a four-note
-chord: too many, so a third are dropped and the chord is thinner and less even than
-written. Density 6 gives 18 and all of them sound. Keep it under 24, and well under
-where you can: each piece is a chip, so a track at 24 takes as long to play as eight
+At most 24 pieces sound at once in a track, over all its held keys. Count before you set
+it: Density times Length in seconds is how many overlap for one key, and that times the
+keys held together is what the track asks for. Density 12 with Length 750 is 9 for a key
+and 36 for a four-note chord. When a chord asks for more than about 19, every key starts
+fewer pieces, by the same share, so the Density you wrote is not the one you hear: that
+chord plays as Density 6.4. Density 6 gives 18 and plays as written. Keep it well under
+24 where you can: each piece is a chip, so a track at 24 takes as long to play as eight
 songs' worth of chips, and one at 8 a third of that. A pad seldom needs more than 3 to 5
-for a key.
+for a key. The setting Chip Spread places each piece at its own spot between left and right.
 
 The factory patches whose names start with GRAIN are worked examples: read one with
 `get_patch` before making your own. A patch with a slow attack and a long release makes

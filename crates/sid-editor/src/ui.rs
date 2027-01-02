@@ -1217,6 +1217,14 @@ impl Ui {
             }
             return true;
         }
+        // Left and right step through the patches, as the arrows beside the patch's name do;
+        // held, they go on stepping.
+        if plain && matches!(code, Code::ArrowLeft | Code::ArrowRight) {
+            if down {
+                self.step_patch(if code == Code::ArrowLeft { -1 } else { 1 });
+            }
+            return true;
+        }
         false
     }
 

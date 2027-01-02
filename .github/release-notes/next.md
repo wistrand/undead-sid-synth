@@ -9,5 +9,8 @@
 - The filter's low-pass and high-pass turn the sound over, as on the chips. A patch with one voice through the filter and another past it sounds different where the two overlap.
 - A patch change, or a filter switch, no longer thumps. On the 6581 it could reach full scale with no key held.
 - Grains through the shared filter no longer rumble and take up headroom when the patch sends its voices through the filter.
+- WIDE spreads grains over left and right, each at a place of its own. Grains were in the middle before.
+- A chord that asks for more grains than can sound plays fewer for every key, evenly. Before, the ones over were left out as they came.
+- The left and right arrow keys step through the patches.
 
 The Windows build has not been run in a DAW.
