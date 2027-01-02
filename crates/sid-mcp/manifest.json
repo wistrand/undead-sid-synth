@@ -4,7 +4,7 @@
   "display_name": "UndeadSID",
   "version": "0.0.0",
   "description": "The Commodore 64's SID chip as tools: sounds, whole songs as WAV and .sid files, and the chip explained with pictures.",
-  "long_description": "UndeadSID plays a model of the SID chip, the sound chip of the Commodore 64. With these tools an assistant can design a sound, write a song and render it as a WAV file with a piano roll, write the song as a .sid file for a C64 or a SID player, and show how the chip itself behaves by playing register writes and drawing what each voice did.\n\nEverything runs on your computer. The server reads and writes only in one folder: the one you pick below, or one of its own among the temporary files if you pick none. It does not use the network.",
+  "long_description": "UndeadSID plays a model of the SID chip, the sound chip of the Commodore 64. With these tools an assistant can design a sound, write a song and render it as a WAV file with a piano roll, write the song as a .sid file for a C64 or a SID player, and show how the chip itself behaves by playing register writes and drawing what each voice did.\n\nEverything runs on your computer. The server reads and writes only in one folder: the one you pick below, or a temporary folder if you pick none. It does not use the network.",
   "author": {
     "name": "wistrand",
     "url": "https://github.com/wistrand/undead-sid-synth"
@@ -40,7 +40,7 @@
     "folder": {
       "type": "directory",
       "title": "Folder for the files",
-      "description": "Where the sounds, songs and pictures are written. It is made if it is not there. Leave empty and they go to a folder among the temporary files, which a restart of the computer may clear.",
+      "description": "Where the sounds, songs and pictures are written (created if it does not exist). Leave empty to use a temporary folder, which a restart of the computer may clear.",
       "required": false,
       "default": "${DOCUMENTS}/UndeadSID"
     }

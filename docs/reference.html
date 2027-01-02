@@ -93,7 +93,7 @@
         <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
         <tr><td>6581, 8580</td><td>Chip Model</td><td>6581, 8580</td><td>6581</td><td>Which version of the chip to use. The biggest difference is in the filter. Switching restarts any held notes.</td></tr>
         <tr><td>X1 to X4</td><td>Chips</td><td>1 to 4</td><td>1</td><td>Number of chips, each with three voices.</td></tr>
-        <tr><td>WIDE</td><td>Chip Spread</td><td>0 to 100 %</td><td>0 %</td><td>Stereo spread of the chips. Has no effect with a single chip, except with grains on: each grain then gets a place of its own between left and right.</td></tr>
+        <tr><td>WIDE</td><td>Chip Spread</td><td>0 to 100 %</td><td>0 %</td><td>Stereo spread of the chips. Has no effect with a single chip, except with grains on, where each grain gets its own stereo position between left and right.</td></tr>
         <tr><td>LEVEL</td><td>Output Level</td><td>0 to 100 %</td><td>70 %</td><td>Output volume. The plugin ignores note velocity, since the SID has no volume setting per voice.</td></tr>
       </table>
     </div>
@@ -297,40 +297,50 @@
       <img src="panel-grains.png" width="960" height="844" alt="The grains page of the panel with the patch Grain Strings: seven preset buttons, the GRAINS and ONCE switches, seven knobs, RECAPTURE, the filter, and a picture with a bar for each grain that sounds.">
     </div>
     <p>
-      The GRAINS button under the name goes to a second page, and VOICES there goes back.
-      This is granular synthesis with the SID chip as its material. The <a href="grains.html">granular SID page</a> explains it with a melody to try it on.
-      With GRAINS on (the switch on the grains page, or ON beside the GRAINS button on the
-      first page), a note plays grains of the sound in place of the chip's voices: short
-      overlapping pieces of one note of the patch, each piece a whole chip. The picture above
-      the keys shows the captured note from left to right and a bar for each grain that
-      sounds. At most 24 grains sound at once, over all held notes; when more are asked
-      for, the picture says how many were left out in the last second. The note is captured when GRAINS is switched on, when a patch is chosen and
-      when a project opens. After a voice or modulation knob is turned it is captured again by itself, a moment
-      after the last key is let go, so the next note has the new sound; notes that still
-      ring keep the old one to their ends. RECAPTURE does it at once, under held keys too. The filter's cutoff, resonance and outputs are heard at once.
-      The seven buttons beside the title are settings to start from: each sets the knobs
-      other than PLACE and switches ONCE off. The last fourteen factory patches are sounds written for grains: choosing one switches
-      GRAINS on, as choosing any other factory patch switches it off, sets the grain knobs and ONCE, and switches the chip to the one its filter is tuned for,
-      the 8580 for all but GRAIN CELLO II. GRAIN STRINGS, GRAIN CELLO, GRAIN BRASS, GRAIN
-      VOICES and GRAIN CELLO II are held sounds. GRAIN FELT, GRAIN PIANO, GRAIN NYLON, GRAIN
-      STEEL 12, GRAIN MARIMBA, GRAIN CLAV, GRAIN UPRIGHT, GRAIN SITAR and GRAIN MUSICBOX are
-      struck or plucked: each key is one stroke that dies away, however long it is held,
-      and the voice's R is how fast a released key is damped. The last five have STACK on:
-      their three voice rows sound together. A key's velocity sets how loud its
-      grains are; the chip's own notes are all alike.
+      The GRAINS button under the name switches to the grains page, and VOICES returns to the
+      main panel. This is granular synthesis using the SID chip; the
+      <a href="grains.html">granular SID page</a> walks through it with a playable melody.
+    </p>
+    <p>
+      With GRAINS on (using the switch on the grains page, or ON beside GRAINS on the first
+      page), each note plays grains instead of the chip's voices: short, overlapping slices of
+      one captured note of the patch, each played by its own chip. The display above the keys
+      shows the captured note from left to right with a bar for each active grain. Up to 24
+      grains can sound at once across all held notes; if more are requested, the display shows
+      how many were dropped in the last second. Note velocity controls how loud each key's
+      grains are, whereas normal chip voices ignore velocity.
+    </p>
+    <p>
+      The note is captured when GRAINS is turned on, when a patch is loaded, and when a project
+      opens. After you adjust a voice or modulation knob, the note is recaptured automatically
+      once all keys are released, while notes still ringing finish with the previous capture.
+      RECAPTURE updates it immediately, even under held keys. Filter cutoff, resonance and mode
+      changes take effect right away.
+    </p>
+    <p>
+      The seven buttons beside the title load starting grain settings (leaving PLACE unchanged
+      and turning ONCE off). The last fourteen factory patches are written for grains: picking
+      one turns GRAINS on (while picking any other factory patch turns it off), loads its grain
+      settings and ONCE state, and selects the chip its filter is tuned for (the 8580 for all
+      except GRAIN CELLO II). GRAIN STRINGS, GRAIN CELLO, GRAIN BRASS, GRAIN VOICES and GRAIN
+      CELLO II are sustained sounds. GRAIN FELT, GRAIN PIANO, GRAIN NYLON, GRAIN STEEL 12,
+      GRAIN MARIMBA, GRAIN CLAV, GRAIN UPRIGHT, GRAIN SITAR and GRAIN MUSICBOX are struck or
+      plucked: each key triggers one stroke that decays regardless of how long you hold it, and
+      the voice's REL sets how fast releasing the key damps it. The last five have STACK on so
+      their three voice rows sound together.
     </p>
     <div class="tablewrap">
       <table class="params">
         <tr><th>Panel</th><th>In the DAW</th><th>Range</th><th>Default</th><th>What it does</th></tr>
         <tr><td>GRAINS</td><td>Grains</td><td>Off, On</td><td>Off</td><td>Notes play grains of the sound.</td></tr>
         <tr><td>LENGTH</td><td>Grain Length</td><td>20 to 800 ms</td><td>360 ms</td><td>How long a grain sounds. Never longer than the note itself.</td></tr>
-        <tr><td>DENSITY</td><td>Grain Density</td><td>1 to 48</td><td>24</td><td>Grains started a second for each held note. With ONCE on and SCAN at 0, the grains a key starts, 24 at most.</td></tr>
+        <tr><td>DENSITY</td><td>Grain Density</td><td>1 to 48</td><td>24</td><td>Grains started per second for each held note. With ONCE on and SCAN at 0, the number of grains each key starts (up to 24).</td></tr>
         <tr><td>SCATTER</td><td>Grain Scatter</td><td>0 to 1000 ms</td><td>120 ms</td><td>A grain starts within this much either side of the place.</td></tr>
         <tr><td>PLACE</td><td>Grain Place</td><td>0 to 100 %</td><td>15 %</td><td>Where in the note the grains are taken from, from its start to its end.</td></tr>
-        <tr><td>SCAN</td><td>Grain Scan</td><td>0 to 100 %</td><td>0 %</td><td>How fast the place moves round the note. At 0 it stands still.</td></tr>
+        <tr><td>SCAN</td><td>Grain Scan</td><td>0 to 100 %</td><td>0 %</td><td>How fast PLACE moves through the note. At 0 it stands still.</td></tr>
         <tr><td>ATTACK</td><td>Grain Attack</td><td>1 to 99 %</td><td>30 %</td><td>The share of a grain that fades in. Low values cut in.</td></tr>
-        <tr><td>DETUNE</td><td>Grain Detune</td><td>0 to 100 ct</td><td>12 ct</td><td>Each grain's own pitch, within this many cents either way.</td></tr>
-        <tr><td>ONCE</td><td>Grain One Shot</td><td>Off, On</td><td>Off</td><td>A key goes through the note once, from PLACE at the speed of SCAN, and then falls silent. With SCAN at 0 a key is a stroke: DENSITY grains, laid over SCATTER, each the note from PLACE to its end; voice 1's R is how fast a released key is damped.</td></tr>
+        <tr><td>DETUNE</td><td>Grain Detune</td><td>0 to 100 ct</td><td>12 ct</td><td>Random pitch offset per grain, up to this many cents either way.</td></tr>
+        <tr><td>ONCE</td><td>Grain One Shot</td><td>Off, On</td><td>Off</td><td>A key scans through the note once, from PLACE at the speed of SCAN, then falls silent. With SCAN at 0, a key triggers a single stroke: DENSITY grains spread across SCATTER, each playing from PLACE to the end, with voice 1's REL setting how fast releasing the key damps it.</td></tr>
       </table>
     </div>
     <h3 id="keys">Computer keyboard</h3>
@@ -420,7 +430,7 @@
     </p>
     <p>
       A program can choose two waveforms at once, which the panel's buttons cannot, and the
-      two chips answer differently. On the 8580, an instrument
+      two chips behave differently. On the 8580, an instrument
       that chooses noise together with pulse and then goes on to noise within the same note
       is close to silent, as it is on that chip. It sounds on the 6581.
     </p>

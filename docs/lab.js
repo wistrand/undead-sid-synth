@@ -395,7 +395,7 @@ async function open(bytes, name, wanted, as = null, start = true, lengths = null
   const mine = ++opening;
   if (!isSong(bytes) && (bytes.length > 131072 || !(isSid(bytes) || isMus(bytes)))) return say(name + ' is not a .sid tune, a .mus file or a .sidsong song.', true);
   const first = isSid(bytes) ? (bytes[16] << 8 | bytes[17]) - 1 : 0;
-  try { await wasm(); } catch (err) { return say('The page could not load its program: ' + err.message, true); }
+  try { await wasm(); } catch (err) { return say('Could not load the lab WebAssembly module: ' + err.message, true); }
   if (mine !== opening) return;
   scope ??= (await WebAssembly.instantiate(module)).exports;
   if (mine !== opening) return;
@@ -406,7 +406,7 @@ async function open(bytes, name, wanted, as = null, start = true, lengths = null
   if (isSong(bytes)) {
     const said = () => new TextDecoder().decode(new Uint8Array(scope.memory.buffer, scope.lab_text(), scope.lab_text_length()).slice());
     const at = scope.song_sid && scope.lab_input(bytes.length);
-    if (!at) return say(name + ' cannot be read by this page\'s program.', true);
+    if (!at) return say(name + ' is not supported by this version of the lab.', true);
     new Uint8Array(scope.memory.buffer, at, bytes.length).set(bytes);
     if (!scope.song_sid(bytes.length)) return say(name + ': ' + said(), true);
     const { seconds, without } = JSON.parse(said());
@@ -439,7 +439,7 @@ async function open(bytes, name, wanted, as = null, start = true, lengths = null
   if (left.length) worker({ module, job: 'tracks', sidsong: bytes }, (m) => {
     if (m.type === 'failed') { tune.unplayed = m.text; return tell(); }
     if (m.type !== 'tracks') return;
-    if (!m.samples) { tune.unplayed = 'they are for an instrument this page has not'; return tell(); }
+    if (!m.samples) { tune.unplayed = 'they use an instrument this page does not support'; return tell(); }
     synthTracks = { samples: m.samples, rate: m.rate };
     tune.synth = m.tracks;
     if (node) node.port.postMessage({ type: 'tracks', ...synthTracks });
@@ -523,21 +523,21 @@ function cannotPlay(text) {
 // The Chip activity card: found.activity as rows of figures, each drawn against the collection
 // in lab-activity.js. [key, label, (unused), text, title].
 const ACTIVITY = [
-  ['speed', 'Calls a frame', 4, (v) => v.toFixed(v < 10 ? 2 : 0) + 'x', 'How many times a frame the player is called. A tune that runs on its own has no call rate, and this figure is left out of its score.'],
-  ['writes', 'Writes a second', 9000, (v) => Math.round(v).toLocaleString('en'), 'Register writes a second.'],
+  ['speed', 'Calls per frame', 4, (v) => v.toFixed(v < 10 ? 2 : 0) + 'x', 'How many times per frame the player is called. Self-timed (RSID) tunes have no call rate, so this figure is omitted from their score.'],
+  ['writes', 'Writes per second', 9000, (v) => Math.round(v).toLocaleString('en'), 'Register writes per second.'],
   ['peakMs', 'Most in 1 ms', 90, (v) => String(v), 'The most register writes in any millisecond.'],
   ['slots', 'Spread over a frame', 12, (v) => v.toFixed(1) + ' of 32', 'In how many of a frame\'s 32 parts it writes, on average: a sample player writes in all of them.'],
-  ['volume', 'Volume changes', 1000, (v) => Math.round(v) + '/s', 'Changes of the volume a second: thousands are sampled sound.'],
-  ['test', 'Test bit set', 30, (v) => Math.round(v) + '/s', 'Times a second a voice\'s test bit is set: thousands are sampled sound through the oscillators.'],
-  ['flips', 'Waveform within notes', 45, (v) => Math.round(v) + '/s', 'Waveform changes a second while a note sounds.'],
-  ['envelope', 'Envelope within notes', 45, (v) => Math.round(v) + '/s', 'Envelope changes a second while a note sounds.'],
-  ['gates', 'Gate twice a frame', 16, (v) => v.toFixed(1) + '/s', 'Times a second a voice\'s gate goes both ways in one frame.'],
-  ['multiplex', 'Pitches a frame', 45, (v) => v.toFixed(1) + '/s', 'Times a second a voice plays three pitches or more in one frame.'],
+  ['volume', 'Volume changes', 1000, (v) => Math.round(v) + '/s', 'Volume register changes per second: thousands indicate sampled sound.'],
+  ['test', 'Test bit set', 30, (v) => Math.round(v) + '/s', 'Times per second a voice\'s test bit is set: thousands indicate sampled sound through the oscillators.'],
+  ['flips', 'Waveform within notes', 45, (v) => Math.round(v) + '/s', 'Waveform changes per second while a note sounds.'],
+  ['envelope', 'Envelope within notes', 45, (v) => Math.round(v) + '/s', 'Envelope changes per second while a note sounds.'],
+  ['gates', 'Gate twice a frame', 16, (v) => v.toFixed(1) + '/s', 'Times per second a voice\'s gate goes both ways in one frame.'],
+  ['multiplex', '3+ pitches per frame', 45, (v) => v.toFixed(1) + '/s', 'Times per second a voice plays three or more pitches in one frame.'],
   ['combined', 'Combined waveforms', 0, (v) => (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + ' %', 'The share of the voices\' time with more than one waveform on and the gate on. A gated voice is not always heard.'],
   ['ring', 'Ring modulation', 0, (v) => (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + ' %', 'The share of the voices\' time with ring modulation and the triangle on and the gate on.'],
   ['sync', 'Hard sync', 0, (v) => (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + ' %', 'The share of the voices\' time with hard sync and a waveform on and the gate on.'],
   ['cpu', 'Processor time', 0.5, (v) => Math.round(v * 100) + ' %', 'The share of each call the player\'s code runs, on average.'],
-  ['perByte', 'States per byte', 1.4, (v) => v.toFixed(2), 'Different register states a call ends with, a frame, for each byte of the program: much from little code.'],
+  ['perByte', 'States per byte', 1.4, (v) => v.toFixed(2), 'Distinct register states per frame at each call\'s end, divided by program size in bytes.'],
 ];
 // The collection the figures are measured against (lab-activity.js), once it is loaded. The
 // score adds each figure's way from the level one tune in ten passes to the one a tune in a
@@ -666,7 +666,7 @@ function showActivity() {
   if (!ACTIVITY_CARD) return;
   const box = $('activity');
   const t = found?.activity;
-  if (!t || !STATS) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
+  if (!t || !STATS) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Shown once the recording finishes.' }));
   const values = { ...t, perByte: t.data && t.states / Math.max(1, t.speed) >= 500 ? t.states / Math.max(1, t.speed) / t.data : 0 };
   const rare = ACTIVITY.filter(([key]) => values[key] >= SCORED_()[key][1] && !(key === 'speed' && t.ownTime));
   const score = activityScore(values);
@@ -714,7 +714,7 @@ function showActivity() {
   let eraBox = null;
   if (like) {
     const [svg, best, own] = eraBars(like, about?.released);
-    eraBox = make('div', { className: 'erabox', title: 'How alike the tune\'s figures are to those of each era\'s tunes (by the years of release), weighed by how many tunes each era has. Its own era, from its header, is outlined. A likeness of figures, not a dating: it names the release era of about half the tunes, and is within one era of three in four.' });
+    eraBox = make('div', { className: 'erabox', title: 'How closely the tune\'s figures match each era\'s tunes (by release year), weighted by how many tunes each era has. Its own era from the header is outlined. This compares register statistics, not release dates: it matches the release era for about half of tunes, and is within one era for three in four.' });
     const graph = make('div');
     graph.innerHTML = svg;
     eraBox.append(make('span', { className: 'muted', textContent: 'Most like ' + best + (own ? '; released ' + String(about.released).match(/(19|20)\d\d/)[0] : '') }), graph);
@@ -730,7 +730,7 @@ function showActivity() {
 function showFindings() {
   showActivity();
   const box = $('findings');
-  if (!found) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Told when the recording is complete.' }));
+  if (!found) return void box.replaceChildren(make('p', { className: 'muted', textContent: 'Shown once the recording finishes.' }));
   const { facts, findings } = found, calls = Math.max(1, facts.calls);
   const caveats = tuneCaveats();
   const share = (part, whole = calls) => whole ? Math.min(100, part / whole * 100) : 0;
@@ -1335,7 +1335,7 @@ function pause() {
 const GRAIN_ROWS = [
   // key, label, lowest, highest, step, what a value reads as, a title
   ['length', 'Length', 20, 800, 5, (v) => v + ' ms', 'How long a grain sounds'],
-  ['density', 'Density', 1, 48, 1, (v) => v + ' /s', 'Grains started a second'],
+  ['density', 'Density', 1, 48, 1, (v) => v + ' /s', 'Grains started per second'],
   ['scatter', 'Scatter', 0, 1000, 5, (v) => v + ' ms', 'A grain starts within this much either side of the position'],
   ['attack', 'Attack', 1, 99, 1, (v) => v + ' %, ' + Math.round(v / 100 * grainLength()) + ' ms', 'The share of a grain its window rises for; the rest it falls. 50: even. Low: each grain cuts in, and a short sound is heard from its start'],
   ['pitch', 'Pitch', -24, 24, 1, (v) => (v > 0 ? '+' : '') + v + ' st', 'Every grain\'s pitch, in semitones'],
@@ -1744,7 +1744,7 @@ async function grainsStart() {
   const it = takes[take] || takes[0];
   if ((it.writeCount + (it.extra || []).reduce((sum, part) => sum + part.length / 2, 0)) * 8 > 1 << 24) {
     grainsMaking = false;
-    return showGrains('This tune has too many register writes to make grains of the whole of it. Choose an instrument in the list for grains of that.');
+    return showGrains('This tune has too many register writes to build grains from the whole tune. Pick an instrument from the list to build grains from that instead.');
   }
   node.port.postMessage({ type: 'grains', on: true, run, chip: shown, at: cursor, settings: grainSettings(), gated: grainsKeys });
 }
@@ -1831,7 +1831,7 @@ function onGrains(m) {
     grainView = { views: m.views, rate: m.rate, at: performance.now(), cycle: m.cycle };
     if (!grainSet.frozen && !grainNote) { cursor = Math.max(0, Math.min(m.cycle, end)); reveal(cursor); }
     dirty = true;
-    $('grainsSay').textContent = m.sounding + ' grains of ' + (grainNote ? (score?.patches[grainsOf]?.name ?? 'an instrument') + (grainLength() < grainSet.length ? ' (' + Math.round(grainLength()) + ' ms long, as its note is)' : '') : 'the tune') + ([...grainsAlso].some(([, it]) => it.note) ? ', with ' + [...grainsAlso].filter(([, it]) => it.note).map(([index]) => score?.patches[index]?.name ?? 'an instrument').join(', ') + ' as grains too' : '') + ', made in ' + (grainsMs / 1000).toFixed(1) + ' s' + (m.dropped ? ', ' + m.dropped + ' left out for want of a chip (at most 12 sound at once)' : '');
+    $('grainsSay').textContent = m.sounding + ' grains of ' + (grainNote ? (score?.patches[grainsOf]?.name ?? 'an instrument') + (grainLength() < grainSet.length ? ' (' + Math.round(grainLength()) + ' ms long, as its note is)' : '') : 'the tune') + ([...grainsAlso].some(([, it]) => it.note) ? ', with ' + [...grainsAlso].filter(([, it]) => it.note).map(([index]) => score?.patches[index]?.name ?? 'an instrument').join(', ') + ' as grains too' : '') + ', made in ' + (grainsMs / 1000).toFixed(1) + ' s' + (m.dropped ? ', ' + m.dropped + ' dropped (12-chip limit reached)' : '');
   }
 }
 {
@@ -2150,7 +2150,7 @@ function showInstruments() {
 function showLegend() {
   const entry = (color, text) => { const i = make('i'); i.style.background = 'var(' + color + ')'; return make('span', {}, i, text); };
   el.legend.replaceChildren(entry('--v1', 'voice 1'), entry('--v2', 'voice 2'), entry('--v3', 'voice 3'),
-    make('span', { textContent: 'Box: the MIDI note. Line: the pitch in the registers. Striped: noise, whose MIDI number is not a pitch one hears. CPU time: the share of the time between two calls that the code of the tune runs, without the cycles the screen takes on a real machine. Register writes: solid for those that change a value, faint for the rest.' }));
+    make('span', { textContent: 'Box: the MIDI note. Line: the pitch in the registers. Striped: noise, whose MIDI number is not an audible pitch. CPU time: the share of the time between two calls that the tune\'s code runs, excluding screen cycles on a real machine. Register writes: solid for value changes, faint for repeated writes.' }));
 }
 
 // What an instrument's pitch table does, in words, and the MIDI notes it passes through.
@@ -2509,7 +2509,7 @@ function showNote() {
   const pitch = patch ? pitchText(patch, root) : null;
   el.note.append(make('p', { className: 'big', textContent: root < 0 ? 'No MIDI note' : noteName(root) + ' · MIDI ' + root }));
   if (root < 0) el.note.append(make('p', { className: 'muted fine', textContent: frequency ? 'Its pitch is outside the range MIDI has numbers for.' : 'The voice has no frequency set.' }));
-  else if (noise[selected]) el.note.append(make('p', { className: 'muted fine', textContent: 'Played with noise: the number comes from the frequency register, it is not a pitch one hears.' }));
+  else if (noise[selected]) el.note.append(make('p', { className: 'muted fine', textContent: 'Played with noise: the number comes from the frequency register and is not an audible pitch.' }));
   el.note.append(facts([
     ['Tuning', root < 0 ? '' : note[CENTS] ? signed(note[CENTS]) + ' cents from A = 440 Hz' : 'exact at A = 440 Hz'],
     ['Frequency', hex(frequency, 4) + ', ' + registerHz(frequency).toFixed(1) + ' Hz as it starts'],
@@ -2520,7 +2520,7 @@ function showNote() {
     ['Tied', note[RESTRUCK] ? 'to the note before it: the waveform starts again without a new attack' : note[TIED] ? 'to the note before it: a new pitch without a new attack' : ''],
   ]));
   if (patch) el.note.append(...instrumentView(note[PATCH], root));
-  else el.note.append(make('p', { className: 'muted', textContent: 'No instrument could be told for this note.' }));
+  else el.note.append(make('p', { className: 'muted', textContent: 'No instrument identified for this note.' }));
   el.note.append(...writesTable(note));
 }
 

@@ -36,7 +36,7 @@ function notes(m) {
   // A song in the .sidsong format has its notes and instruments in it: nothing is searched for.
   if (m.sidsong) {
     put(m.sidsong);
-    if (!x.notes_song || !x.notes_song(m.sidsong.length)) throw new Error(x.notes_song ? text() : 'this page\'s program reads no .sidsong');
+    if (!x.notes_song || !x.notes_song(m.sidsong.length)) throw new Error(x.notes_song ? text() : 'this version of the lab does not support .sidsong files');
     postMessage({ type: 'notes', song: JSON.parse(text()) });
     if (x.notes_instruments()) postMessage({ type: 'instruments', instruments: JSON.parse(text()) });
     return;
@@ -135,7 +135,7 @@ onmessage = (e) => {
       // One note of an instrument of the song this worker analyzed, for the page's grains.
       // Its failure is its own answer: 'failed' means the notes or their replay to the page.
       try {
-        if (!x.grains_instrument || !x.grains_instrument(m.patch, m.mos8580)) throw new Error(x.grains_instrument ? text() : 'this page\'s program has no grains');
+        if (!x.grains_instrument || !x.grains_instrument(m.patch, m.mos8580)) throw new Error(x.grains_instrument ? text() : 'this version of the lab does not support grains');
         const writes = words(x.grains_instrument_writes(), x.grains_instrument_writes_length());
         postMessage({ type: 'grain', patch: m.patch, run: m.run, also: m.also, writes, ...JSON.parse(text()) }, [writes.buffer]);
       } catch (err) { postMessage({ type: 'grain', patch: m.patch, run: m.run, also: m.also, error: String(err && err.message || err) }); }

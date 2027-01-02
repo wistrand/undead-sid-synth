@@ -78,7 +78,7 @@ knob settings. The panel says so while such a patch is loaded.
 
 If the tune is someone else's work, a project or preset you share carries data derived from
 that work. Whether you may share it is between you and the tune's rights holder; this note
-is not legal advice. Your own tunes, and patches you set by hand, carry no such question.
+is not legal advice. Your own tunes, and patches you set by hand, raise no such question.
 
 ## Removing
 

@@ -1,7 +1,7 @@
 # UndeadSID
 
 A free synthesizer that plays the MOS 6581 and 8580 sound chips of the Commodore 64. It
-runs as a VST3 plugin in a DAW, as a program of its own on Linux, and in a web browser.
+runs as a VST3 plugin in a DAW, as a standalone program on Linux, and in a web browser.
 
 Try it without installing anything: <https://undead-sid.org/>
 
@@ -29,7 +29,7 @@ No installer, no account, no sample packs, no internet connection.
   per instance for 12 voices, spread over left and right if you like
 - Triangle, saw, pulse and noise per voice, with pulse width and ADSR
 - Low-pass, band-pass and high-pass filter with cutoff and resonance, per-voice routing
-- Vibrato, pulse-width sweep and arpeggio, stepped 50 times a second as on the C64
+- Vibrato, pulse-width sweep and arpeggio, stepped 50 times per second as on the C64
 - Ring modulation and hard sync per voice, with a pitch sweep
 - Pitch bend, and a legato switch that ties a note played over a held one
 - A tight switch that starts fast notes on time. Off, they can be up to 33 ms late, as on

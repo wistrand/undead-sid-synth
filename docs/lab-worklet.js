@@ -66,7 +66,7 @@ class LabProcessor extends AudioWorkletProcessor {
   // which is why the tune is stopped first.
   startGrains(m) {
     const x = this.x, take = this.takes[this.take];
-    if (!x.grains_begin) throw new Error('this page\'s program has no grains');
+    if (!x.grains_begin) throw new Error('this version of the lab does not support grains');
     // 'keep': the tune plays on, for an instrument's grains that its notes will play.
     if (!m.keep) {
       this.playing = false;

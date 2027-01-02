@@ -46,7 +46,7 @@ claude mcp add undead-sid -- node /PATH/TO/undead-sid-mcp.mjs /home/you/Music/Un
 ```
 
 Add `--scope user` after `add` to have it in every project. `claude mcp list` shows
-whether it connected; `claude mcp remove undead-sid` takes it away.
+whether it connected; `claude mcp remove undead-sid` removes it.
 
 ### Claude Desktop, without the bundle
 
@@ -71,27 +71,27 @@ Add the server under `mcpServers`, beside any that are there, and restart Claude
 }
 ```
 
-For a folder of your choice, add it as a second item of `args`. On Windows write a path
+For a folder of your choice, add it as a second item in `args`. On Windows write a path
 with doubled backslashes: `"C:\\Users\\you\\undead-sid\\undead-sid-mcp.mjs"`. If `node` is
 not found, give its full path as `command` (`which node`, or `where node` on Windows).
 
 ### Any other MCP client
 
 Configure a local (stdio) server with the command above. The server speaks one JSON-RPC
-message a line on stdin and stdout and writes one line to stderr when it starts.
+message per line on stdin and stdout and writes one line to stderr when it starts.
 
 ## Where the files go
 
-- **With a FOLDER**: into that folder, which is made if it is not there. Files are
-  numbered on from what the folder holds, so nothing is written over.
-- **Without one**: into a folder of the server's own among the temporary files
-  (`/tmp/undead-sid-mcp-YOU/` on Linux), a new subfolder for each run. Files of earlier
-  runs can still be read by name. A restart of the computer may clear them: copy out
-  what you want to keep.
+- **With a FOLDER**: into that folder, created if it does not exist. New files increment
+  from the highest number already there, so nothing is overwritten.
+- **Without one**: into a dedicated folder in your system's temporary directory
+  (`/tmp/undead-sid-mcp-YOU/` on Linux), with a new subfolder for each run. Files from
+  earlier runs can still be read by name. A restart of the computer may clear them: copy
+  out what you want to keep.
 
 The server reads and writes nowhere else, and an assistant cannot give it a path.
 
-If the assistant asks for read access to that folder, it is in order to hand you the
+If the assistant asks for read access to that folder, it needs it to hand you the
 whole WAV: say yes, or pick a folder you already share with it.
 
 ## Check that it runs
@@ -100,9 +100,9 @@ whole WAV: say yes, or pick a folder you already share with it.
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node /PATH/TO/undead-sid-mcp.mjs
 ```
 
-answers with one long line that names ten tools, and on stderr the folder in use.
+answers with one long line naming ten tools, and prints the active folder to stderr.
 
-## Take it away
+## Removing
 
 Remove the extension in Claude Desktop's settings, or the entry you added, and delete
 the two files. The rendered files stay where they are until you delete them.

@@ -35,20 +35,20 @@ project saves.
 - A writer always writes every setting, so that a later build with another default
   plays the song as it was written.
 - An ID never changes its meaning once a build that has it is published. New IDs may
-  come.
+  be added later.
 - A sound never names a factory patch: those may be renamed.
 
 ## Playing a track
 
-Each note is a key pressed at `at` and let go `length` calls later. The synth gives
-it a voice itself, on one to four chips as `23` says, and takes any number of notes
-at once. Nothing moves a setting while the song plays, and `21`, the bend wheel's
-place, is written as 0. The track's `level` and `pan` are applied to the synth's two
-channels as the format says.
+Each note is a key pressed at `at` and released `length` calls later. The synth assigns
+it a voice automatically, across one to four chips as `23` specifies, and accepts any
+number of simultaneous notes. Settings are not automated while the song plays, and `21`
+(Pitch Bend) is written as 0. The track's `level` and `pan` are applied to the synth's two
+channels as the format specifies.
 
-A track is not exact to the sample as a chip's voice is. With grains on, each grain
-starts at a moment drawn from a seeded sequence: one build plays a song the same every
-time, and another program would not.
+A track is not sample-exact the way a chip voice is. With grains on, each grain starts at
+a moment drawn from a seeded sequence: a given build plays a song the same way every time,
+but another program might not.
 
 ## The settings
 

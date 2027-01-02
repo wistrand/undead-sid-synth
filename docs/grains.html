@@ -71,15 +71,15 @@
   <div class="container">
     <h1>Granular SID</h1>
     <p>
-      UndeadSID can play a patch as grains: granular synthesis, with the SID chip as its
-      material. One note of the patch is captured, and each key then plays short pieces of
-      that note, many at a time and overlapping. A piece is not cut from a recording. It is a whole SID chip that plays that part of the note. This
-      page shows how that works and what the controls do, with the instrument itself and a
-      melody to hear it on.
+      UndeadSID can play any patch as granular synthesis using the SID chip. It captures one
+      note of the patch, and each key then plays many short, overlapping pieces of that note.
+      Instead of slicing a recorded audio file, each grain runs a full SID chip through that
+      part of the note. This page explains how it works and what the controls do, with the
+      instrument itself and a melody to try them on.
     </p>
     <p>
-      Press a button with a name in it anywhere on the page: it sets the controls and
-      starts the melody. The picture stays at the top while you read on.
+      Click any example button below to load its settings and start the melody. The display
+      stays pinned at the top while you read.
     </p>
 
   </div>
@@ -119,11 +119,11 @@
 <section class="first" id="picture-key">
   <div class="container">
     <p>
-      The upper half of the picture is the captured note from its start to four seconds
-      later. The upright orange line is the place grains are taken from. Each bar is a
-      grain that sounds now: where it lies is the part of the note it plays, and the thick
-      part is how much of it has played. The lower half is the melody, the tune in
-      <span class="key" style="background: var(--v1)"></span> and the bass in
+      The upper half of the display shows the captured note from its start to four seconds
+      later. The vertical orange line marks the position grains are taken from. Each bar is a
+      grain sounding now: its horizontal position shows which part of the note it plays, and
+      the thicker segment shows how far it has progressed. The lower half is the melody, the
+      lead in <span class="key" style="background: var(--v1)"></span> and the bass in
       <span class="key" style="background: var(--v3)"></span>: the opening of the Minuet in
       G from the notebook for Anna Magdalena Bach, by Christian Petzold, about 1725.
     </p>
@@ -139,11 +139,11 @@
     </p>
     <p class="hears"><button type="button" class="hear" data-patch="GRAIN STRINGS" data-set="40:0">The chip itself</button></p>
     <p>
-      When GRAINS is switched on, the instrument plays middle C on the patch by itself,
-      unheard: the key is held for three seconds and let go for one. What it keeps is not
-      the sound. It keeps every value the patch wrote to the chip during those four
-      seconds, and the state of the chip at many points on the way. The grey shape in the
-      picture is how loud that note is.
+      When GRAINS is turned on, the instrument silently plays middle C on the patch, holding
+      the key for three seconds and releasing it for one. Rather than recording audio, it
+      stores every register write the patch sent to the chip over those four seconds, along
+      with chip snapshots along the way. The grey shape in the display shows that note's
+      loudness.
     </p>
     <p>
       From then on a key starts grains instead of a voice. The same patch as grains:
@@ -156,9 +156,9 @@
   <div class="container">
     <h2>A grain is a whole chip</h2>
     <p>
-      A grain picks a point in the captured note. A chip of its own is put in the state the
-      note had at that point and plays on from there for the grain's length, fading in and
-      out. Up to 24 such chips sound at once, shared by all held keys.
+      A grain picks a point in the captured note, restores a dedicated SID chip to the state
+      the note had there, and plays forward for the grain's length while fading in and out.
+      Up to 24 such chips sound at once, shared across all held keys.
     </p>
     <p>
       The key decides the pitch. The grain's chip is given the note's frequency values
@@ -172,9 +172,9 @@
       they run together into one sound.
     </p>
     <p class="hears">
-      <button type="button" class="hear" data-set="@,41:50,42:6,43:0,47:0">50 ms, 6 a second</button>
-      <button type="button" class="hear" data-set="@,41:120,42:14,43:0,47:0">120 ms, 14 a second</button>
-      <button type="button" class="hear" data-set="@,41:500,42:30">500 ms, 30 a second</button>
+      <button type="button" class="hear" data-set="@,41:50,42:6,43:0,47:0">50 ms, 6 per second</button>
+      <button type="button" class="hear" data-set="@,41:120,42:14,43:0,47:0">120 ms, 14 per second</button>
+      <button type="button" class="hear" data-set="@,41:500,42:30">500 ms, 30 per second</button>
     </p>
     <p>
       Open "The controls" under the picture and move LENGTH and DENSITY while the melody
@@ -199,9 +199,9 @@
       <button type="button" class="hear" data-set="@,44:92,43:0">The release</button>
     </p>
     <p>
-      SCAN moves the place through the note by itself and starts again at the end. At 0 it
-      stands still. SCATTER lets each grain start a little before or after the place, so
-      that no two grains are the same piece.
+      SCAN moves the position automatically through the note and loops back to the start. At 0
+      it stands still. SCATTER lets each grain start a little before or after PLACE, so no two
+      grains repeat the exact same slice.
     </p>
     <p class="hears">
       <button type="button" class="hear" data-set="@,44:0,45:70,43:0">Scanning</button>
@@ -215,8 +215,9 @@
   <div class="container">
     <h2>Detune and attack</h2>
     <p>
-      DETUNE gives each grain a pitch of its own, within so many cents either way. A few
-      cents make one key sound like several players. More than that and it goes out of tune.
+      DETUNE gives each grain a random pitch offset, up to the set number of cents either way.
+      A few cents make one key sound like several players. More than that pushes it out of
+      tune.
     </p>
     <p class="hears">
       <button type="button" class="hear" data-set="@,47:0">No detune</button>
@@ -247,7 +248,7 @@
       strum. When the key is let go the sound is damped as fast as voice 1's release says.
     </p>
     <p class="hears">
-      <button type="button" class="hear" data-patch="GRAIN PIANO">A stroke a key</button>
+      <button type="button" class="hear" data-patch="GRAIN PIANO">One stroke per key</button>
       <button type="button" class="hear" data-patch="GRAIN PIANO" data-set="48:0,41:800,42:8">The same with ONCE off</button>
       <button type="button" class="hear" data-patch="GRAIN STEEL 12">Two grains, strummed</button>
       <button type="button" class="hear" data-patch="GRAIN MARIMBA">One grain</button>
@@ -332,8 +333,8 @@
       <li>The note is captured at middle C. A patch that sounds different high and low is heard as it sounds there.</li>
       <li>A held sound wavers a little in loudness, since the grains start at random moments.</li>
       <li>The one filter takes every voice, also a voice whose own FILTER switch is off.</li>
-      <li>Each grain is a chip to work out, so 24 grains cost about as much as 24 chips.</li>
-      <li>On this page a capture is made where the sound is made, so changing the patch while the melody plays is heard as a short gap. The plugin makes it on the side.</li>
+      <li>Each grain emulates a full chip, so 24 grains take roughly as much CPU as 24 chips.</li>
+      <li>On this page the capture runs on the audio thread, so changing patches while the melody plays causes a brief gap. The plugin captures in the background.</li>
     </ul>
   </div>
 </section>

@@ -68,7 +68,7 @@
     </p>
     <figure class="labshot">
       <img src="mcp-roll.png" width="1046" height="259" alt="A piano roll with two lanes, one for each voice of the chip that plays. The upper lane holds a lead melody, the lower a bass line. Upright lines mark the bars, which are numbered along the top.">
-      <figcaption>The piano roll that comes with every rendered song: a lane for each voice of the chip, a colour for each track.</figcaption>
+      <figcaption>The piano roll that comes with every rendered song: a lane for each voice of the chip, a color for each track.</figcaption>
     </figure>
   </div>
 </section>
@@ -101,9 +101,9 @@
 
     <h3>Claude Code</h3>
     <p>
-      You need Node 18 or later and <code>UndeadSID-MCP.zip</code> unpacked. Where it says
-      <code>/PATH/TO</code>, write the path to the unpacked folder,
-      <code>UndeadSID-MCP</code>, out in full:
+      You need Node 18 or later and <code>UndeadSID-MCP.zip</code> unpacked. Replace
+      <code>/PATH/TO</code> with the full path to the unpacked <code>UndeadSID-MCP</code>
+      folder:
     </p>
 <pre>claude mcp add undead-sid -- node /PATH/TO/undead-sid-mcp.mjs</pre>
     <p>
@@ -135,7 +135,7 @@
       </table>
     </div>
     <p>
-      For a folder of your choice, add it as a second item of <code>args</code>. On
+      For a folder of your choice, add it as a second item in <code>args</code>. On
       Windows, write a path with doubled backslashes. If <code>node</code> is not
       found, give its full path as <code>command</code>.
     </p>
@@ -163,11 +163,11 @@
     <ul>
       <li><strong>A song.</strong> "Make a short acid track for the SID." The assistant picks the sounds, writes the notes and renders it. A song arranged for the chip's three voices is also written as a <code>.sid</code> file, checked by running it.</li>
       <li><strong>A change.</strong> "Make the bass darker and add four bars." The song is kept between requests, so only the change is sent.</li>
-      <li><strong>The song as a file.</strong> "Give me the song as a file." Every song is kept as one <code>.sidsong</code> file with everything in it, grains included. The assistant goes on from it, and the <a href="lab.html">lab</a> opens it.</li>
-      <li><strong>A project for your DAW.</strong> "Give me this as a REAPER project." Or as an Ableton Live set: a track for each part with its notes and the plugin set to its sound. It does not sound exactly as the WAV does: slides, chords and filter moves are among what a project does not hold.</li>
-      <li><strong>A sound.</strong> "A plucked lead with a slow filter sweep." Any of the synth's settings can be set, starting from a factory patch or from nothing.</li>
+      <li><strong>The song as a file.</strong> "Give me the song as a file." Every song can be saved as a single <code>.sidsong</code> file with everything in it, grains included. The assistant can continue editing from it later, and the <a href="lab.html">lab</a> opens it.</li>
+      <li><strong>A project for your DAW.</strong> "Give me this as a REAPER project." Or as an Ableton Live set: a track for each part with its notes and the plugin set to its sound. It does not sound identical to the WAV: slides, chords and filter sweeps are among what a DAW project does not capture.</li>
+      <li><strong>A sound.</strong> "A plucked lead with a slow filter sweep." Any of the synth's settings can be set, starting from a factory patch or from scratch.</li>
       <li><strong>An explanation.</strong> "Why does the kick sound soft?" The assistant can play any moment of the song on the chip and show what each voice did, and it can read out the exact values written to the chip's registers.</li>
-      <li><strong>The chip itself.</strong> "How does the SID's envelope work?" The tools carry a guide to the chip with examples that are played, not only described.</li>
+      <li><strong>The chip itself.</strong> "How does the SID's envelope work?" The tools include a guide to the chip with playable examples, not just descriptions.</li>
     </ul>
     <p>
       An assistant cannot hear. It judges a song by the levels and pictures the tools
@@ -184,8 +184,8 @@
   <div class="container">
     <h2>Where the files go</h2>
     <ul>
-      <li><strong>With a folder:</strong> into that folder, which is made if it is not there. Files are numbered on from what the folder holds, so nothing is written over.</li>
-      <li><strong>Without one:</strong> into a folder of the server's own among the temporary files, with a new subfolder each time it starts. A restart of the computer may clear it, so copy out what you want to keep.</li>
+      <li><strong>With a folder:</strong> into that folder, created if it does not exist. New files increment from the highest number already there, so nothing is overwritten.</li>
+      <li><strong>Without one:</strong> into a subfolder in your system's temporary directory, created fresh each time the server starts. A restart of the computer may clear it, so copy out what you want to keep.</li>
     </ul>
     <p>
       The assistant cannot give the server a path. It names a file the server wrote, and
@@ -207,7 +207,7 @@
         <tr><td>render_song</td><td>A whole song as a WAV file with its piano roll. Also a part of it: a stretch, or some tracks alone.</td></tr>
         <tr><td>write_sid</td><td>A song for one to three chips as a <code>.sid</code> file, checked by running the file and comparing it with the song.</td></tr>
         <tr><td>write_project</td><td>The song as a REAPER project or an Ableton Live set: a track for each part with its notes and the plugin set to its sound.</td></tr>
-        <tr><td>write_sidsong</td><td>The song as a file to keep, in the <code>.sidsong</code> format. The tools go on from it, and the <a href="lab.html">lab</a> opens and plays it.</td></tr>
+        <tr><td>write_sidsong</td><td>The song saved in the <code>.sidsong</code> format. The assistant can pick up editing from it later, and the <a href="lab.html">lab</a> opens and plays it.</td></tr>
         <tr><td>play_registers</td><td>Register writes on the bare chip, or a stretch of a song, as sound, numbers and a picture.</td></tr>
         <tr><td>read_file</td><td>A file the tools wrote, for an assistant that cannot open the folder itself.</td></tr>
       </table>
@@ -221,11 +221,11 @@
     <ul>
       <li>A song is at most five minutes long.</li>
       <li>A <code>.sid</code> file holds about 49,000 bytes. A song that needs more is written as far as it fits, and the assistant is told so.</li>
-      <li>A <code>.sid</code> file is for a song arranged for the chip: one voice for each sound, three voices on a chip, up to three chips. A track that uses the whole synth, grains for one, is in the WAV and in the <code>.sidsong</code> file and in no <code>.sid</code> file.</li>
-      <li>A <code>.sidsong</code> file holds every song. The tools and the lab play all of it; a program that has only the chip plays what is written for the chip. What such a track's sound is in the file: <a href="sidsong-sound.md">sidsong-sound.md</a>.</li>
+      <li>A <code>.sid</code> file is for a song arranged for the chip: one voice for each sound, three voices per chip, up to three chips. Tracks that use the whole synth, such as grains, are included in the WAV and <code>.sidsong</code> files, not in a <code>.sid</code> file.</li>
+      <li>A <code>.sidsong</code> file holds the full song. The tools and the lab play all of it; a program that has only the chip plays the chip voices. How synth track sounds are stored is documented in <a href="sidsong-sound.md">sidsong-sound.md</a>.</li>
       <li>The <code>.sid</code> file is for the PAL machine and plays once; it does not loop.</li>
       <li>The piano roll draws four beats to a bar.</li>
-      <li>How well a song turns out depends on the assistant. The tools check that the files are right, not that the music is good.</li>
+      <li>How well a song turns out depends on the assistant; the tools verify that the output files are valid, not the musical quality.</li>
     </ul>
   </div>
 </section>

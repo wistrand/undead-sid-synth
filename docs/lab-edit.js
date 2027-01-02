@@ -582,8 +582,8 @@ export function form(make, p, changed, original, icon, chip = null, color) {
       p.pulse = v === 'const' ? { kind: v, width } : v === 'sweep' || v === 'wrap' ? { kind: v, start: width, delta: q.delta ?? 16 } : v === 'pwm' ? { kind: v, low: q.low ?? 512, high: q.high ?? 3584, delta: Math.abs(q.delta ?? 32) } : { kind: '-' };
     })];
     if (q.kind === 'const') pulse.push(number(q.width, 0, 4095, 'Width, 0 to 4095', (v) => { q.width = clamp(v, 0, 4095); }));
-    if (q.kind === 'sweep' || q.kind === 'wrap') pulse.push(number(q.start, 0, 4095, 'Start width', (v) => { q.start = clamp(v, 0, 4095); }), number(q.delta, -4095, 4095, 'Change a call', (v) => { q.delta = clamp(v, -4095, 4095); }));
-    if (q.kind === 'pwm') pulse.push(number(q.low, 0, 4095, 'Lowest width', (v) => { q.low = clamp(v, 0, 4095); }), number(q.high, 0, 4095, 'Highest width', (v) => { q.high = clamp(v, 0, 4095); }), number(q.delta, 1, 4095, 'Change a call', (v) => { q.delta = clamp(v, 1, 4095); }));
+    if (q.kind === 'sweep' || q.kind === 'wrap') pulse.push(number(q.start, 0, 4095, 'Start width', (v) => { q.start = clamp(v, 0, 4095); }), number(q.delta, -4095, 4095, 'Change per call', (v) => { q.delta = clamp(v, -4095, 4095); }));
+    if (q.kind === 'pwm') pulse.push(number(q.low, 0, 4095, 'Lowest width', (v) => { q.low = clamp(v, 0, 4095); }), number(q.high, 0, 4095, 'Highest width', (v) => { q.high = clamp(v, 0, 4095); }), number(q.delta, 1, 4095, 'Change per call', (v) => { q.delta = clamp(v, 1, 4095); }));
     box.append(row('Pulse', pulsePlot(q, changed, draw)), row('', ...pulse));
     // Pitch.
     const t = p.pitch, options = t.kind === 'kept' ? [['kept', 'as the tune has it: ' + keptName(t.as)], ...PITCHES] : PITCHES;
@@ -597,9 +597,9 @@ export function form(make, p, changed, original, icon, chip = null, color) {
         const list = notes.value.split(/[\s,]+/).filter(Boolean).map((n) => clamp(n, -96, 96)).slice(0, 8);
         t.notes = (list.length ? list : [0]).join(','); changed(); draw();
       });
-      pitch.push(notes, number(t.frames, 1, 255, 'Calls a note', (v) => { t.frames = clamp(v, 1, 255); }));
+      pitch.push(notes, number(t.frames, 1, 255, 'Calls per note', (v) => { t.frames = clamp(v, 1, 255); }));
     }
-    if (t.kind === 'drum') pitch.push(number(t.total, -96, 96, 'Semitones above the note it starts', (v) => { t.total = clamp(v, -96, 96); }), number(t.per, -24, 24, 'Semitones it falls a call', (v) => { t.per = Math.round(Number(v) * 10) / 10; }, 0.1));
+    if (t.kind === 'drum') pitch.push(number(t.total, -96, 96, 'Semitones above the note it starts', (v) => { t.total = clamp(v, -96, 96); }), number(t.per, -24, 24, 'Semitones fallen per call', (v) => { t.per = Math.round(Number(v) * 10) / 10; }, 0.1));
     if (t.kind === 'vib') pitch.push(number(t.depth, 0, 12, 'Depth, semitones', (v) => { t.depth = Math.max(0, Math.round(Number(v) * 100) / 100); }, 0.05), number(t.period, 1, 255, 'Period, calls', (v) => { t.period = clamp(v, 1, 255); }));
     box.append(row('Pitch', pitchPlot(t, changed, draw)), row('', ...pitch));
     // Filter.
@@ -627,7 +627,7 @@ export function form(make, p, changed, original, icon, chip = null, color) {
     if (f?.moving) {
       const m = f.moving, fix = make('button', { type: 'button', textContent: 'Hold it', title: 'Keep the cutoff where it starts for the whole note' });
       fix.addEventListener('click', () => { delete f.moving; changed(); draw(); });
-      const told = m.kind === 'table' ? 'over ' + m.steps.length + ' calls to ' + clamp(m.steps[m.steps.length - 1] + f.cutoff - m.steps[0], 0, 2047) + (m.end?.kind === 'loop' ? ', over and over' : '') : 'by ' + m.step + ' a call';
+      const told = m.kind === 'table' ? 'over ' + m.steps.length + ' calls to ' + clamp(m.steps[m.steps.length - 1] + f.cutoff - m.steps[0], 0, 2047) + (m.end?.kind === 'loop' ? ', over and over' : '') : 'by ' + m.step + ' per call';
       box.append(row('', make('span', { className: 'muted fine', textContent: 'The cutoff moves with the note, as the tune does: from the value above ' + told + '.' }), fix));
     }
     // The cut after the note-off.

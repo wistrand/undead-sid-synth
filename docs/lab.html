@@ -117,13 +117,13 @@
         </div>
       </section>
     </span>
-    <button type="button" id="loop" class="only" aria-pressed="false" disabled aria-label="Loop" title="Loop: repeats the range selected by a drag on the ruler or a Shift-drag in the timeline, or what the timeline shows if none is. Key: L"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
+    <button type="button" id="loop" class="only" aria-pressed="false" disabled aria-label="Loop" title="Loop: repeats the range selected by dragging on the ruler or Shift-dragging in the timeline, or the visible timeline range if none is selected. Key: L"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
     <button type="button" id="editsOff" class="only" hidden aria-label="Undo all changes" title="Undo all changes: speed, pitch and every held register"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
     </div>
     <div id="settings">
     <label class="group" title="Volume"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span class="sr-only">Volume</span><input type="range" id="volume" min="0" max="100" value="70"></label>
     <label class="group" title="Wide: spreads the chip's one output to the left and the right for listening. The waveforms, the spectrum and an export are not changed, and both sides together are still the chip's own sound.">Wide<input type="range" id="wide" min="0" max="100" step="5" value="20"></label>
-    <label class="group" title="How fast the tune's writes reach the chip. The pitch stays.">Speed
+    <label class="group" title="How fast the tune's writes reach the chip. Pitch is unchanged.">Speed
       <select id="speed"></select>
     </label>
     <label class="group" title="Every voice's frequency, in semitones. Noise and the filter stay where they are.">Pitch
@@ -133,7 +133,7 @@
       <button type="button" id="chip0" aria-pressed="true">6581</button><button type="button" id="chip1" aria-pressed="false">8580</button>
     </span>
     <span class="group segmented" role="group" aria-label="Machine">
-      <button type="button" id="machine0" aria-pressed="true" title="Run the tune on a PAL machine: 50 frames a second, the slower clock. An export is of the tune as its file says.">PAL</button><button type="button" id="machine1" aria-pressed="false" title="Run the tune on an NTSC machine: 60 frames a second, the faster clock. An export is of the tune as its file says.">NTSC</button>
+      <button type="button" id="machine0" aria-pressed="true" title="Run the tune on a PAL machine: 50 frames per second, the slower clock. Exports always use the timing specified in the file.">PAL</button><button type="button" id="machine1" aria-pressed="false" title="Run the tune on an NTSC machine: 60 frames per second, the faster clock. Exports always use the timing specified in the file.">NTSC</button>
     </span>
     <span class="group segmented" role="group" aria-label="What is played">
       <button type="button" id="take0" aria-pressed="true" title="What the tune itself writes to the chip">Original</button><button type="button" id="take1" aria-pressed="false" disabled title="The analyzer's notes and instruments, played back on the same voices">Extracted</button>
@@ -178,16 +178,16 @@
           <button type="button" id="byInstrument" class="only" aria-label="Instruments" aria-pressed="true" title="Color the notes by instrument"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg></button><button type="button" id="byVoice" class="only" aria-label="Voices" aria-pressed="false" title="Color the notes by voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg></button>
         </span>
         <span class="group segmented" role="group" aria-label="Notes drawn as">
-          <button type="button" id="asRoll" aria-pressed="true" title="The notes as a piano roll: a row for every key">Roll</button><button type="button" id="asStaff" aria-pressed="false" title="The notes as approximated sheet music, a staff for each voice. A tune has no beat to read: it is guessed from where the notes start, and the bar lines are a guess too. Set both in the row that shows below. Arpeggios, slides and vibrato are one plain note; noise is a cross.">Staff</button><button type="button" id="asTracker" aria-pressed="false" title="The notes as a tracker has them: a row for every step, running down past the position, with each voice's note and instrument. The steps are the guessed beat, set in the row that shows below; a note between two steps is on the nearer one.">Tracker</button>
+          <button type="button" id="asRoll" aria-pressed="true" title="The notes as a piano roll: a row for every key">Roll</button><button type="button" id="asStaff" aria-pressed="false" title="The notes as approximated sheet music, one staff per voice. A tune has no beat metadata, so the beat and bar lines are estimated from where notes start; adjust both in the row that appears below. Arpeggios, slides and vibrato are shown as plain notes; noise is a cross.">Staff</button><button type="button" id="asTracker" aria-pressed="false" title="The notes as tracker rows: one row per step, scrolling past the playhead with each voice's note and instrument. Steps follow the estimated beat, adjustable in the row that appears below; notes between steps snap to the nearest one.">Tracker</button>
         </span>
-        <span class="group segmented" role="group" aria-label="Chip shown" id="sids" hidden title="The tune is made for more chips than one. All are heard; this chooses the one the page shows.">
+        <span class="group segmented" role="group" aria-label="Chip shown" id="sids" hidden title="This tune uses multiple chips. All are heard; this chooses which one the page displays.">
           <button type="button" aria-pressed="true" aria-label="SID 1"><span class="word">SID </span>1</button><button type="button" aria-pressed="false" aria-label="SID 2"><span class="word">SID </span>2</button><button type="button" aria-pressed="false" aria-label="SID 3"><span class="word">SID </span>3</button>
         </span>
         <span class="group push">
           <button type="button" id="zoomOut" class="only" aria-label="Zoom out" title="Zoom out. Key: -"><svg class="icon" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
           <button type="button" id="zoomIn" class="only" aria-label="Zoom in" title="Zoom in. Key: +, or Ctrl and the mouse wheel"><svg class="icon" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
           <button type="button" id="zoomAll" class="only" aria-label="Show the whole recording" title="Show the whole recording. Key: 0"><svg class="icon" aria-hidden="true"><use href="#i-all"/></svg></button>
-          <button type="button" id="boxTool" aria-label="Select" aria-pressed="false" title="Select: a drag in the timeline draws a box, and the instruments of the notes in it are selected, to transpose them together in the instrument list. Without this, hold Ctrl and drag. Ctrl-click an instrument's name adds or removes it."><svg class="icon" aria-hidden="true"><use href="#i-select"/></svg><span class="word">Select</span></button>
+          <button type="button" id="boxTool" aria-label="Select" aria-pressed="false" title="Select: drag in the timeline to box-select notes and select their instruments so you can transpose them together in the instrument list. Without this tool, hold Ctrl and drag. Ctrl-click an instrument's name to add or remove it."><svg class="icon" aria-hidden="true"><use href="#i-select"/></svg><span class="word">Select</span></button>
           <button type="button" id="lanesAll" class="phone" aria-pressed="false" title="Show the CPU time and the register writes too">Lanes</button>
           <button type="button" id="follow" aria-label="Follow" aria-pressed="true" title="Keep the playback position in view"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg><span class="word">Follow</span></button>
         </span>
@@ -229,7 +229,7 @@
       <div class="bar small" id="keysPush" hidden>
         <span class="muted fine">Pads</span>
         <select id="keysMode" aria-label="Layout of the Push's pads" title="In key: the scale's notes only, each row a fourth above the one below. Chromatic: every note, each row five semitones up, the scale's lit."></select>
-        <select id="keysScale" aria-label="Scale of the Push's pads" title="The scale of the Push's pads, as the Push has it with Live: its notes are lit white, the key's in cyan"></select>
+        <select id="keysScale" aria-label="Scale of the Push's pads" title="The scale of the Push's pads, as in Ableton Live: scale notes are lit white, the root note in cyan"></select>
         <select id="keysRoot" aria-label="Key of the Push's pads" title="The key: the bottom left pad"></select>
       </div>
       <div class="piano" id="piano" role="group" aria-label="Keys"></div>
@@ -238,8 +238,8 @@
     <section class="card grains" id="grainsCard" aria-label="Grains">
       <h2 title="Plays the tune, or the instrument chosen in the list, as grains: each grain is a whole chip that starts from a point of the tune and follows the tune's own writes for a moment. Many of them overlap around the position.">Grains</h2>
       <div class="bar small">
-        <button type="button" id="grainsOn" aria-pressed="false" disabled title="Plays grains in place of the tune itself: of the instrument chosen in the list, one note of it alone, or with none chosen of the tune at the position. Making them of the tune runs the whole tune once, which takes a few seconds. Play turns it off, unless the tune's notes play the grains (From the song).">Grains</button>
-        <button type="button" id="grainsFrozen" aria-pressed="true" title="Frozen: the grains stay at the position, and a click on the timeline moves them. Not frozen: the position moves through the tune at the scan speed, or round and round an instrument's sound.">Frozen</button>
+        <button type="button" id="grainsOn" aria-pressed="false" disabled title="Plays grains instead of the tune: either from the chosen instrument (one note alone), or from the tune at the current position if none is chosen. Building grains from the tune runs the whole tune once, which takes a few seconds. Pressing Play turns it off unless 'From the song' is on.">Grains</button>
+        <button type="button" id="grainsFrozen" aria-pressed="true" title="Frozen: grains stay at the current position, and clicking the timeline moves them. Unfrozen: the position moves through the tune at the scan speed, or loops through an instrument's sound.">Frozen</button>
         <button type="button" id="grainsKeys" aria-pressed="true" title="From keys: grains start only for the notes you hold on the Keyboard card (its keys, the computer keys or MIDI), each at the note's pitch; with none held nothing sounds. Over the tune each such grain has one of the chip's three voices, moved to the note; over an instrument the whole grain is moved. Off: the grains run on their own.">From keys</button>
         <button type="button" id="grainsSong" aria-pressed="false" disabled>From the song</button>
         <select id="grainsPreset" aria-label="Preset" title="Settings to start from"></select>
@@ -269,8 +269,8 @@
 
     <section class="card findings" aria-label="Findings">
       <h2>Findings</h2>
-      <div id="findings"><p class="muted">Told when the recording is complete.</p></div>
-      <p class="muted fine">Read from the register writes of the length recorded, not from the sound. Hover a tile for it in words; a part in the accent color takes you to its place in the tune.</p>
+      <div id="findings"><p class="muted">Shown once the recording finishes.</p></div>
+      <p class="muted fine">Read from the register writes of the recorded length, not from the audio. Hover over a tile for details; a highlighted link jumps to that point in the tune.</p>
     </section>
 
     <section class="card match" aria-label="Extracted against original">
@@ -282,8 +282,8 @@
     <!-- Hidden for now (user, 2026-12-21): the card is built but too much for the page. The 'hidden' here and on its tab, and ACTIVITY_CARD in lab.js, bring it back. -->
     <section class="card activity" aria-label="Chip activity" hidden>
       <h2>Chip activity</h2>
-      <div id="activity"><p class="muted">Told when the recording is complete.</p></div>
-      <p class="muted fine">How much and how unusually the tune drives the chip, compared with a large collection of tunes; not a measure of the music or of the composer. Read from the register writes of the length recorded. Each drawing shows how the tunes of a large collection spread over a figure, with this tune as the line; a figure as high as in about one tune in a hundred is orange and listed beside the score. The five-sided shape shows how much of the score each group gives. Of a tune for more chips than one, the first chip is read. <a href="activity.html">How the score is worked out</a>.</p>
+      <div id="activity"><p class="muted">Shown once the recording finishes.</p></div>
+      <p class="muted fine">How much and how unusually the tune drives the chip, compared with a large collection of tunes; not a measure of the music or the composer. Read from the register writes of the recorded length. Each chart shows how the collection spreads across a figure, with this tune marked as a line; figures in the top 1 % are orange and listed beside the score. The five-sided chart shows each group's share of the score. For multi-chip tunes, the first chip is measured. <a href="activity.html">How the score is worked out</a>.</p>
     </section>
   </div>
 </main>
