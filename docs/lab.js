@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2027.1.1.2';
+const VERSION = '2027.1.1.3';
 import { edited } from './lab-edited.js?v=2027.1.1';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
@@ -3347,15 +3347,23 @@ function gridIndex(m, call) {
 // The calls the notes start at, those of a voice's instrument together: a player may start
 // one voice or one instrument a call or two after the others, every time.
 function meterCalls() {
-  const frame = Math.max(1, score.frame), groups = new Map();
+  const frame = Math.max(1, score.frame) * meterUnit(), groups = new Map();
   scores.forEach((one, chip) => { if (one) for (const note of one.notes) {
     const key = chip * 4096 + note[VOICE] * 1024 + note[PATCH] + 1;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(Math.round(note[START] / frame));
   } });
   const all = [...groups.values()], enough = all.filter((calls) => calls.length >= 8);
+  // The groups with the most notes say it: a tune read from sampled sound has thousands.
+  if (enough.length > METER_GROUPS) { enough.sort((a, b) => b.length - a.length); enough.length = METER_GROUPS; }
   return enough.length ? enough : [all.flat()];
 }
+// How many calls the guess counts as one: a player called hundreds of times a second is
+// measured 5 ms at a time, or the search would take minutes. 1 for all but those.
+const METER_GROUPS = 96;
+const meterUnit = () => Math.max(1, Math.round(CLOCK / 200 / Math.max(1, score.frame)));
+// A step found in units, as calls.
+const meterInCalls = (one) => { const unit = meterUnit(); return { ...one, step: one.step * unit, swing: one.swing * unit, origin: one.origin * unit }; };
 // The share of the starts that are on a step of this length, each group counting from the
 // call that suits it, and the call that the most notes count from.
 function meterFit(groups, step, swing) {
@@ -3382,7 +3390,13 @@ function swings(step) {
 }
 // The step with the swing that suits the notes best: even steps unless swung ones do clearly better.
 function meterStep(groups, step) {
-  const all = swings(step).map((swing) => ({ step, swing, ...meterFit(groups, step, swing) }));
+  const tries = swings(step);
+  if (tries[0] === 0) {
+    // An even step that nearly all starts are on is not beaten clearly by any swing.
+    const even = { step, swing: 0, ...meterFit(groups, step, 0) };
+    if (even.fit >= 0.97) return even;
+  }
+  const all = tries.map((swing) => ({ step, swing, ...meterFit(groups, step, swing) }));
   const best = all.reduce((a, b) => b.fit > a.fit ? b : a);
   return all[0].swing === 0 && all[0].fit >= best.fit - 0.03 ? all[0] : best;
 }
@@ -3398,18 +3412,17 @@ function meterShift(m) {
 // The longest step that nearly all starts are on, up to a quarter of a second.
 function meterNow() {
   if (meter) return meter;
-  const calls = meterCalls(), most = Math.max(1, Math.floor(0.26 * CLOCK / Math.max(1, score.frame)));
+  const calls = meterCalls(), size = Math.max(1, score.frame) * meterUnit(), most = Math.max(1, Math.floor(0.26 * CLOCK / size));
   let found = { step: 1, swing: 0, origin: 0, fit: 1 };
+  const steps = [];
+  for (let twice = 3; twice <= most * 2; twice++) steps.push(meterStep(calls, twice / 2));
   // A step too short to be a sixteenth says that some notes are off the steps, ornaments or
   // voices with a swing of their own: then most of the starts are enough.
   for (const share of [0.95, 0.9]) {
-    if (found.step * Math.max(1, score.frame) / CLOCK >= 0.06) break;
-    for (let twice = 3; twice <= most * 2; twice++) {
-      const one = meterStep(calls, twice / 2);
-      if (one.fit >= share) found = one;
-    }
+    if (found.step * size / CLOCK >= 0.06) break;
+    for (const one of steps) if (one.fit >= share) found = one;
   }
-  meter = { ...found, beats: 4, shift: 0 };
+  meter = { ...meterInCalls(found), beats: 4, shift: 0 };
   meter.shift = meterShift(meter);
   return meter;
 }
@@ -3656,7 +3669,7 @@ function drawTracker(g, { top, bottom, w, now, ink, soft }) {
         return;
       }
       const note = score.notes[i], midi = heardRoot(note), patch = note[PATCH] >= 0 ? score.patches[note[PATCH]] : null;
-      const name = note[ROOT] < 0 ? (noise[i] ? '***' : '---') : NAMES[((midi % 12) + 12) % 12].padEnd(2, '-') + (Math.floor(midi / 12) - 1);
+      const name = noise[i] ? '***' : note[ROOT] < 0 ? '---' : NAMES[((midi % 12) + 12) % 12].padEnd(2, '-') + (Math.floor(midi / 12) - 1);
       const silent = muted.has(note[PATCH]) || mutedVoices >> note[VOICE] & 1, faded = silent || (picked >= 0 ? note[PATCH] !== picked : group.size > 0 && !group.has(note[PATCH]));
       g.globalAlpha = silent ? 0.15 : faded ? 0.4 : 1;
       g.fillStyle = ink; g.fillText(name, x0, yy);
@@ -3713,14 +3726,14 @@ $('asStaff').addEventListener('click', () => {
   dirty = true;
 });
 $('staffStep').addEventListener('change', (event) => staffSet((m) => {
-  const step = Math.max(1, Math.min(48, Math.round(Number(event.target.value) * 2) / 2 || m.step));
-  Object.assign(m, meterStep(meterCalls(), step));
+  const unit = meterUnit(), step = Math.max(1, Math.min(48, Math.round(Number(event.target.value) / unit * 2) / 2 || m.step / unit));
+  Object.assign(m, meterInCalls(meterStep(meterCalls(), step)));
   m.shift = meterShift(m);
 }));
 $('staffSwing').addEventListener('change', (event) => staffSet((m) => {
-  const half = m.step % 1, swing = Math.round((Number(event.target.value) || 0) - half) + half;
-  Object.assign(m, { swing: Math.max(-m.step + 1, Math.min(m.step - 1, swing)) });
-  Object.assign(m, meterFit(meterCalls(), m.step, m.swing));
+  const unit = meterUnit(), step = m.step / unit, half = step % 1, swing = Math.round((Number(event.target.value) || 0) / unit - half) + half;
+  const fit = meterFit(meterCalls(), step, Math.max(-step + 1, Math.min(step - 1, swing)));
+  Object.assign(m, { swing: Math.max(-step + 1, Math.min(step - 1, swing)) * unit, fit: fit.fit, origin: fit.origin * unit });
   m.shift = meterShift(m);
 }));
 $('staffBeats').addEventListener('change', (event) => staffSet((m) => { m.beats = Math.max(1, Math.min(12, Math.round(Number(event.target.value)) || m.beats)); m.shift = meterShift(m); }));
