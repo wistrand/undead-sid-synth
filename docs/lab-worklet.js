@@ -30,6 +30,9 @@ class LabProcessor extends AudioWorkletProcessor {
     this.shiftsOf = [this.shifts, [0, 1, 1, 1], [0, 1, 1, 1]];
     this.speed = 1;           // the tune's time against the chip's
     this.chips = 1;           // how many chips the tune is written for
+    // More instruments as grains by the tune's notes, beside the one the card is of
+    // (grains-also): each its own copy of the page's program, which has one engine.
+    this.also = new Map();
     this.reset();
     this.port.onmessage = (e) => {
       try { this.onMessage(e.data); } catch (err) { this.fail(err); }
@@ -55,7 +58,8 @@ class LabProcessor extends AudioWorkletProcessor {
     this.endGrains();
   }
 
-  // ---- grains (crates/sid-lab/src/grains.rs): in place of the recording's own sound ----
+  // ---- grains (crates/sid-lab/src/grains.rs): in place of the recording's own sound, or
+  // beside it where the tune's notes play them (setSong) ----
 
   // Makes the grains of one chip's writes of the take that plays. It runs the whole recording
   // once, here on the audio thread, where the engine has to live: seconds without sound,
@@ -63,10 +67,13 @@ class LabProcessor extends AudioWorkletProcessor {
   startGrains(m) {
     const x = this.x, take = this.takes[this.take];
     if (!x.grains_begin) throw new Error('this page\'s program has no grains');
-    this.playing = false;
-    this.next = null;
-    this.leaving = null;
-    this.heard = null;
+    // 'keep': the tune plays on, for an instrument's grains that its notes will play.
+    if (!m.keep) {
+      this.playing = false;
+      this.next = null;
+      this.leaving = null;
+      this.heard = null;
+    }
     this.endGrains();
     const chip = m.chip || 0, began = Date.now();
     // An instrument's one note, where the page sends it; else the tune:
@@ -87,7 +94,9 @@ class LabProcessor extends AudioWorkletProcessor {
     }
     x.grains_begin(words / 2, m.writes ? m.end : take.end, this.mos8580, sampleRate);
     // 'root': the note an instrument's recording is of; keys then play intervals from it.
-    this.grains = { since: 0, frozen: true, run: m.run, root: m.writes && m.root !== null && m.root !== undefined ? m.root : -1 };
+    // 'song': an instrument's notes in the tune, which then plays on beside the grains
+    // (setSong); 'active' the ones that sound, 'pos' where the tune was at the last look.
+    this.grains = { since: 0, frozen: true, run: m.run, root: m.writes && m.root !== null && m.root !== undefined ? m.root : -1, song: null, active: new Map(), index: 0, pos: -1 };
     this.setGrains(m.settings);
     x.grains_gated(m.gated ? 1 : 0);
     x.grains_seek(m.at);
@@ -96,16 +105,87 @@ class LabProcessor extends AudioWorkletProcessor {
 
   setGrains(s) {
     this.grains.frozen = s.frozen;
+    this.setGrainsOf(this.x, s);
+  }
+
+  setGrainsOf(x, s) {
     // The stretch and the shared filter first: grains_set keeps them.
-    if (this.x.grains_bounds) this.x.grains_bounds(s.from ?? -1, s.to ?? -1);
-    if (this.x.grains_bus) this.x.grains_bus(s.filter !== 'own' ? 1 : 0, s.filter === 'tune' ? 1 : 0, s.filterCutoff, s.resonance, s.kind);
-    this.x.grains_set(s.frozen ? 1 : 0, s.scan, s.length, s.density, s.scatter, s.pitch, s.detune, s.cutoff, s.jitter, s.level, s.attack ?? 0.5);
+    if (x.grains_bounds) x.grains_bounds(s.from ?? -1, s.to ?? -1);
+    if (x.grains_bus) x.grains_bus(s.filter !== 'own' ? 1 : 0, s.filter === 'tune' ? 1 : 0, s.filterCutoff, s.resonance, s.kind);
+    x.grains_set(s.frozen ? 1 : 0, s.scan, s.length, s.density, s.scatter, s.pitch, s.detune, s.cutoff, s.jitter, s.level, s.attack ?? 0.5);
+  }
+
+  // One more instrument as grains by the tune's notes: its note's writes, its settings and
+  // its notes, in an engine of its own. Made here on the audio thread, as the first is.
+  alsoGrains(m) {
+    if (!this.grains) return;
+    this.also.delete(m.id);
+    if (!m.on) return;
+    const x = new WebAssembly.Instance(this.module, {}).exports;
+    x.chip_init(sampleRate);
+    x.lab_input(4096);
+    x.lab_clock(CLOCK);
+    const at = x.lab_input(m.writes.byteLength);
+    if (!at) throw new Error('the instrument has too many writes for grains');
+    new Uint8Array(x.memory.buffer, at, m.writes.byteLength).set(new Uint8Array(m.writes.buffer, m.writes.byteOffset, m.writes.byteLength));
+    x.grains_begin(m.writes.length / 2, m.end, this.mos8580, sampleRate);
+    this.setGrainsOf(x, m.settings);
+    x.grains_gated(1);
+    x.grains_seek(m.at);
+    this.also.set(m.id, { x, root: m.root !== null && m.root !== undefined ? m.root : -1, song: m.notes, active: new Map(), index: 0, pos: -1 });
+    this.port.postMessage({ type: 'grains-also', id: m.id, run: this.grains.run });
+  }
+
+  // The notes the tune has for the instrument the grains are of: [start, end, cents, id]
+  // each, in cycles of the tune, by start. With them the tune plays on and starts the
+  // grains note by note, where without them the grains are in its place. Null: none.
+  setSong(notes) {
+    const g = this.grains;
+    this.songOff(g, this.x);
+    g.song = notes && notes.length ? notes : null;
+    g.pos = -1;
+  }
+
+  songOff(g, x) {
+    for (const id of g.active.keys()) x.grains_note(id, 0, -1, 0, 0);
+    g.active.clear();
+  }
+
+  // Starts and ends the song's notes up to where the tune is. Once a block: a note is at
+  // most a block late, 3 ms.
+  songNotes(g, x) {
+    const notes = g.song;
+    if (!this.playing || !this.heard) {
+      if (g.active.size) this.songOff(g, x);
+      g.pos = -1;
+      return;
+    }
+    const at = this.at;
+    if (g.pos < 0 || at < g.pos || at - g.pos > CLOCK * 0.3 * Math.max(1, this.speed)) {
+      // A start, a jump or a loop's turn: from the notes that sound there.
+      this.songOff(g, x);
+      let low = 0, high = notes.length / 4;
+      while (low < high) { const middle = (low + high) >> 1; if (notes[middle * 4] < at) low = middle + 1; else high = middle; }
+      g.index = low;
+      for (let i = Math.max(0, low - 64); i < low; i++) {
+        if (notes[i * 4 + 1] > at) { x.grains_note(notes[i * 4 + 3], notes[i * 4 + 2], g.root, 1, 1); g.active.set(notes[i * 4 + 3], notes[i * 4 + 1]); }
+      }
+    }
+    for (; g.index * 4 < notes.length && notes[g.index * 4] <= at; g.index++) {
+      const i = g.index * 4;
+      if (notes[i + 1] <= at) continue;
+      x.grains_note(notes[i + 3], notes[i + 2], g.root, 1, 1);
+      g.active.set(notes[i + 3], notes[i + 1]);
+    }
+    for (const [id, end] of g.active) if (end <= at) { x.grains_note(id, 0, -1, 0, 0); g.active.delete(id); }
+    g.pos = at;
   }
 
   endGrains() {
     if (!this.grains) return;
     const run = this.grains.run;
     this.grains = null;
+    this.also.clear();
     if (this.x) this.x.grains_end();
     this.port.postMessage({ type: 'grains', on: false, run });
   }
@@ -119,7 +199,8 @@ class LabProcessor extends AudioWorkletProcessor {
 
   onMessage(m) {
     if (m.type === 'wasm') {
-      this.x = new WebAssembly.Instance(new WebAssembly.Module(m.bytes), {}).exports;
+      this.module = new WebAssembly.Module(m.bytes);
+      this.x = new WebAssembly.Instance(this.module, {}).exports;
       this.x.chip_init(sampleRate);
       this.x.lab_input(4096);
       this.settle = Math.ceil(this.x.chip_settle() * CLOCK / sampleRate) + 2;
@@ -139,6 +220,13 @@ class LabProcessor extends AudioWorkletProcessor {
       if (m.on) this.startGrains(m); else this.endGrains();
     } else if (m.type === 'grains-set') {
       if (this.grains) this.setGrains(m.settings);
+    } else if (m.type === 'grains-also') {
+      this.alsoGrains(m);
+    } else if (m.type === 'grains-also-set') {
+      const g = this.also.get(m.id);
+      if (g) { this.setGrainsOf(g.x, m.settings); g.x.grains_seek(m.at); }
+    } else if (m.type === 'grains-song') {
+      if (this.grains) this.setSong(m.notes);
     } else if (m.type === 'grains-gated') {
       if (this.grains) this.x.grains_gated(m.on ? 1 : 0);
     } else if (m.type === 'grains-note') {
@@ -169,7 +257,8 @@ class LabProcessor extends AudioWorkletProcessor {
       this.loop = m.loop;
       if (this.next && this.next.swapAt !== null) this.next = null;
     } else if (m.type === 'play') {
-      this.endGrains();
+      // Grains that the tune's notes play stay: the tune plays beside them.
+      if (!this.grains || !this.grains.song) this.endGrains();
       this.playing = true;
       this.jump(m.at);
     } else if (m.type === 'jump') {
@@ -499,9 +588,22 @@ class LabProcessor extends AudioWorkletProcessor {
       this.leaving = null;
     }
     if (this.grains) {
+      const song = Boolean(this.grains.song);
+      if (song) this.songNotes(this.grains, x);
       const left = x.grains_render(n), right = x.grains_right();
-      out[0].set(new Float32Array(x.memory.buffer, left, n));
-      if (out[1]) out[1].set(new Float32Array(x.memory.buffer, right, n));
+      if (song) {
+        // Beside the tune, which is added below.
+        const l = new Float32Array(x.memory.buffer, left, n), r = new Float32Array(x.memory.buffer, right, n);
+        for (let i = 0; i < n; i++) { out[0][i] += l[i]; if (out[1]) out[1][i] += r[i]; }
+        for (const g of this.also.values()) {
+          this.songNotes(g, g.x);
+          const l = new Float32Array(g.x.memory.buffer, g.x.grains_render(n), n), r = new Float32Array(g.x.memory.buffer, g.x.grains_right(), n);
+          for (let i = 0; i < n; i++) { out[0][i] += l[i]; if (out[1]) out[1][i] += r[i]; }
+        }
+      } else {
+        out[0].set(new Float32Array(x.memory.buffer, left, n));
+        if (out[1]) out[1].set(new Float32Array(x.memory.buffer, right, n));
+      }
       this.grains.since += n;
       // Some thirty times a second, for the card's picture: the page runs it on by the clock between two.
       if (this.grains.since >= 1536) {
@@ -510,7 +612,7 @@ class LabProcessor extends AudioWorkletProcessor {
         const views = new Uint32Array(x.memory.buffer, x.grains_views(), sounding * 4).slice();
         this.port.postMessage({ type: 'grains-at', cycle: x.grains_cursor(), sounding, views, dropped: x.grains_dropped(), rate: sampleRate }, [views.buffer]);
       }
-      return;
+      if (!song) return;
     }
     if (!this.playing) return;
 

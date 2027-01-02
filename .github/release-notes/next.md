@@ -12,5 +12,6 @@
 - WIDE spreads grains over left and right, each at a place of its own. Grains were in the middle before.
 - A chord that asks for more grains than can sound plays fewer for every key, evenly. Before, the ones over were left out as they came.
 - The left and right arrow keys step through the patches.
+- The lab plays an instrument as grains by the tune's own notes: "From the song" on the Grains card, with the rest of the tune playing beside it. Instruments picked in the list with Ctrl and a click play as grains too, up to four in all.
 
 The Windows build has not been run in a DAW.

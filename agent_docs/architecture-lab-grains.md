@@ -22,7 +22,7 @@ granular engine (`sid-grains`). What a grain is, and the engine's own rules, are
   recording once, about 3 s for 3 minutes in headless Chrome, on the audio thread.
 - Always stop the tune first, and never make a capture while something plays.
 - The worklet plays grains in place of the tune. Play, another chip model, another take,
-  another chip shown and a new recording end them.
+  another chip shown and a new recording end them. The exception is "Notes from the song" below.
 - The grains are of the tune's own writes: the page's mutes, held registers and
   transpositions are not in them, and the Filter card does not reach them.
 - The level is one over the root of the overlap, worked out on the page (`grainSettings`).
@@ -109,6 +109,45 @@ granular engine (`sid-grains`). What a grain is, and the engine's own rules, are
   chips, and the card says how many were left out.
 - Grains made again while keys are held (another instrument chosen) lose those notes until
   the keys are pressed again.
+
+## Notes from the song
+
+- "From the song" (user, 2027-01-02): over an instrument, the tune plays on and its notes of
+  that instrument start the grains. The grains are then beside the tune and not in its place:
+  the worklet adds them (`setSong`, `songNotes` in `docs/lab-worklet.js`), and Play does not
+  end them (`grainsSongOf` in `docs/lab.js`).
+- The instrument is left out of the tune the way a muted one is: its voice is muted for its
+  notes (`mutesFor`), so it works on the original take and on the extracted one.
+- The page sends the notes (`grainSongSend`): start, end, pitch in cents and a number, by
+  start, in the cycles of the take that plays (`startOf`), with the instrument's
+  transposition. A note without a pitch plays at the recording's own.
+- The worklet looks once a block: a note is at most a block late, about 3 ms. After a start,
+  a jump or a loop's turn it begins with the notes that sound there.
+- A grain keeps the pitch it started with: a slide or a chord inside a note is not followed.
+- A note's number is its MIDI note, as a key's is: a key held on the same note as the song
+  plays shares it, and the first let go ends both.
+- The engine is gated while the song plays it, whatever "From keys" says; with that on, the
+  keys play along.
+- More instruments at once (user, 2027-01-02): the ones picked in the list (Ctrl and a
+  click, the list's group) play as grains too, three at most beside the card's own
+  (`GRAINS_ALSO_MOST`, `grainsAlso`, `grainAlsoSync`). Each is an engine of its own, so up to
+  12 chips each on the audio thread. The page's program has one engine, so the worklet makes
+  another copy of the program for each (`alsoGrains`; the module is kept from the start).
+  They take the card's settings, worked out for their own note (`grainOf`: a grain is no
+  longer than that note's sound). Keys, fingers and the picture are the card's own
+  instrument's only.
+- The group is also what the list's transpose buttons act on: picking instruments for the
+  grains shows that bar too.
+- Turning it off while the tune plays pauses the tune: the grains are in its place again.
+- Another instrument chosen while it plays: the grains are made of that one and the tune
+  plays on (`keep` in `grainsStart` and the worklet's `startGrains`; user, 2027-01-02). The
+  instruments picked beside it are made again with it. With none chosen the grains are of
+  the tune, in its place, and the tune stops as before.
+- Checked in headless Chrome on Clean Room, its bass (2027-01-02): silent when paused, six
+  grains and sound while playing, the tune back whole with the grains off, no errors; with
+  three more instruments picked the tune kept its pace and the card named them. Not
+  measured: that the instrument's voice is out of the tune while its grains play. Not
+  listened to. Not tried: Firefox, a phone, a tune for two or three chips.
 
 ## MIDI and MPE
 

@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2026.12.6.8';
+const VERSION = '2026.12.6.13';
 import { edited } from './lab-edited.js?v=2026.12.6.8';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
@@ -96,6 +96,13 @@ let progress = {};
 
 // Set where the grains are (below): this runs once before they exist.
 let grainsClear = () => {};
+// The instrument that the tune's own notes play as grains, on the chip shown, or -1: its
+// voice is left out of the tune while they do (mutesFor).
+let grainsSongOf = -1;
+// More instruments that the tune's notes play as grains with it: the ones picked in the
+// list (Ctrl and a click), each with { note } once its note is made and it plays.
+const grainsAlso = new Map();
+const GRAINS_ALSO_MOST = 3;
 // A song's tracks that the whole synth plays, as sound: {samples, rate}.
 let synthTracks = null;
 
@@ -1111,9 +1118,10 @@ function mutesFor(chip) {
   const muted = mutedBy[chip], voices = chip === shown ? mutedVoices : voicesBy[chip];
   let bits = muted.has(-1) ? 7 : voices;
   const mutes = [0, bits];
-  if (scores[chip] && muted.size) {
+  const asGrains = chip === shown ? grainsSongOf : -1, also = (patch) => asGrains >= 0 && Boolean(grainsAlso.get(patch)?.note);
+  if (scores[chip] && (muted.size || asGrains >= 0)) {
     for (const note of scores[chip].notes) {
-      const bit = 1 << note[VOICE], next = voices & bit || muted.has(note[PATCH]) ? bits | bit : bits & ~bit;
+      const bit = 1 << note[VOICE], next = voices & bit || muted.has(note[PATCH]) || note[PATCH] === asGrains || also(note[PATCH]) ? bits | bit : bits & ~bit;
       if (next === bits) continue;
       bits = next;
       const start = startOf(note);
@@ -1206,6 +1214,7 @@ function showGroup() {
   el.groupBar.hidden = !group.size || !score;
   el.groupText.textContent = plural(group.size, 'instrument') + ' selected';
   items.forEach((item, index) => item.classList.toggle('picked', group.has(index)));
+  grainAlsoSync();
   dirty = true;
 }
 function transposeGroup(by) {
@@ -1288,8 +1297,8 @@ function onSound(m) {
 
 async function play() {
   if (playing || !end) return;
-  // The grains play in place of the tune: one or the other.
-  if (grains || grainsMaking) grainsStop();
+  // The grains play in place of the tune: one or the other. Unless the tune's notes play them.
+  if ((grains || grainsMaking) && grainsSongOf < 0) grainsStop();
   if (cursor >= end - CLOCK / 50 && complete) cursor = loop ? loop[0] : 0;
   const fresh = !node;
   playing = true;
@@ -1378,6 +1387,75 @@ const grainSlideCycles = (value) => (grainNote ? grainAt(value) - (grainSet.froz
 // not heard at all (the user, 2026-12-27; measured after, 0.017 against 0.31 at 40 ms).
 const grainLength = () => (grainNote ? Math.min(grainSet.length, Math.max(20, grainNote.sound / CLOCK * 1000)) : grainSet.length);
 let grains = false, grainsMaking = false, grainsMs = 0, grainsKeys = true;
+// From the song: the tune plays on, without the instrument the grains are of, and its notes
+// of that instrument start the grains (the user, 2027-01-02). Only over an instrument.
+let grainsSong = false;
+// Tells the player whether the tune's notes play the grains, and with which notes: the
+// instrument's on the chip shown, as the take that plays has them, each at its pitch with
+// the instrument's transposition, a note without a pitch at the recording's own. The
+// instrument's voice is left out of the tune for as long.
+function grainSongSend() {
+  const of = grains && grainsSong && grainNote && grainsOf >= 0 && score ? grainsOf : -1;
+  if (of < 0 && grainsSongOf < 0) return;
+  grainsSongOf = of;
+  if (node && grains) {
+    node.port.postMessage({ type: 'grains-song', notes: of >= 0 ? grainSongNotes(of, grainNote.root) : null });
+    node.port.postMessage({ type: 'grains-gated', on: grainsKeys || of >= 0 });
+  }
+  grainAlsoSync();
+  grainSongMutes();
+}
+function grainSongNotes(of, root) {
+  const mine = score.notes.filter((note) => note[PATCH] === of).map((note) => [startOf(note), note[END], note]).sort((a, b) => a[0] - b[0]);
+  const notes = new Float64Array(mine.length * 4);
+  mine.forEach(([start, to, note], i) => {
+    const key = note[ROOT] < 0 ? root ?? 60 : Math.max(0, Math.min(127, note[ROOT] + (transposes.get(of) || 0)));
+    notes.set([start, Math.max(to, start + 1), key * 100 + (note[ROOT] < 0 ? 0 : note[CENTS] || 0), key], i * 4);
+  });
+  return notes;
+}
+// The voices of the instruments that play as grains out of the tune, or back in it.
+function grainSongMutes() {
+  mutes = mutesBy[shown] = mutesFor(shown);
+  if (node) node.port.postMessage({ type: 'mutes', mutes, take, chip: shown });
+}
+// The card's settings and place as they come out for another instrument's note: a grain is
+// no longer than that note's sound, and Place is a share of it.
+function grainOf(note, what) {
+  const mine = grainNote, sent = grainFilterSent;
+  grainNote = note;
+  try { return what(); } finally { grainNote = mine; grainFilterSent = sent; }
+}
+// The instruments picked in the list play as grains too while the tune's notes play the
+// grains (the user, 2027-01-02): GRAINS_ALSO_MOST of them beside the card's own, each an
+// engine of its own on the audio thread, with the card's settings. The worker that has the
+// song makes each one's note; it plays when the player has it (onGrainAlso, 'grains-also').
+function grainAlsoSync() {
+  if (grainsSongOf < 0 && !grainsAlso.size) return;
+  const wanted = grainsSongOf >= 0 && score && songWorker && workers.includes(songWorker) ? [...group].filter((index) => index !== grainsSongOf && score.patches[index]?.count).slice(0, GRAINS_ALSO_MOST) : [];
+  let changed = false;
+  for (const index of [...grainsAlso.keys()]) {
+    if (wanted.includes(index)) continue;
+    changed ||= Boolean(grainsAlso.get(index).note);
+    grainsAlso.delete(index);
+    if (node && grains) node.port.postMessage({ type: 'grains-also', id: index, on: false });
+  }
+  for (const index of wanted) {
+    if (grainsAlso.has(index)) continue;
+    grainsAlso.set(index, { note: null });
+    songWorker.postMessage({ job: 'grain', patch: index, mos8580, run: grainsRun, also: true });
+  }
+  if (changed) grainSongMutes();
+}
+function onGrainAlso(m) {
+  const it = grainsAlso.get(m.patch);
+  if (!it || m.run !== grainsRun || grainsSongOf < 0 || !grains) return;
+  if (m.error) { grainsAlso.delete(m.patch); return; }
+  it.note = { end: m.end, sound: m.sound || m.end, place: grainSet.place, root: m.root };
+  node.port.postMessage({ type: 'grains-also', on: true, id: m.patch, writes: m.writes, end: m.end, root: m.root, at: grainOf(it.note, grainPlace), settings: grainOf(it.note, grainSettings), notes: grainSongNotes(m.patch, m.root) }, [m.writes.buffer]);
+  grainSongMutes();
+  showGrains();
+}
 // Each start has a number, and the player's answers carry it: a start, a stop and another
 // start can follow each other faster than the player answers, and an answer to an earlier
 // start is not about the grains asked for now.
@@ -1587,6 +1665,12 @@ function showGrains(text) {
   on.setAttribute('aria-pressed', String(grains || grainsMaking));
   $('grainsFrozen').setAttribute('aria-pressed', String(grainSet.frozen));
   $('grainsKeys').setAttribute('aria-pressed', String(grainsKeys));
+  {
+    const song = $('grainsSong'), off = grainSource() < 0 ? 'For an instrument chosen in the list: the tune\'s notes of that instrument then play the grains' : '';
+    song.setAttribute('aria-pressed', String(grainsSong && !off));
+    song.disabled = Boolean(off);
+    song.title = off || 'From the song: the tune plays on without this instrument, and its notes of the instrument start the grains, each at the note\'s pitch. Press Play. A slide or a chord inside a note is not followed: a grain keeps the pitch it started with. The keys play along with From keys on. Up to ' + GRAINS_ALSO_MOST + ' more instruments play as grains with it: pick them in the list with Ctrl and a click.';
+  }
   for (const [key, , , , , reads, title] of GRAIN_ROWS) {
     const { input, output, label } = grainInputs[key], off = GRAIN_OFF[key]?.() || '';
     input.value = grainSet[key];
@@ -1623,12 +1707,16 @@ function grainsChanged() {
   if (grainNote) grainNote.place = grainSet.place;
   // The fingers' places hang on Place, Frozen and the reach.
   if (grains && node) for (const note of grainSlides.keys()) grainSlideSend(note);
+  if (grains && node) for (const [id, it] of grainsAlso) if (it.note) node.port.postMessage({ type: 'grains-also-set', id, settings: grainOf(it.note, grainSettings), at: grainOf(it.note, grainPlace) });
   dirty = true;
   showGrains();
 }
 async function grainsStart() {
   if (grains || grainsMaking || !(end > 0 && complete)) return;
-  pause();
+  // The tune plays on where its notes are to play these grains: another instrument chosen
+  // while "From the song" is on (the user, 2027-01-02). An instrument's note is made at once.
+  const keep = playing && grainsSong && grainsWould() >= 0;
+  if (!keep) pause();
   grainsMaking = true;
   const run = ++grainsRun;
   live = null;
@@ -1658,10 +1746,11 @@ async function grainsStart() {
 }
 // The worker's answer: the instrument's note as a recording.
 function onGrainNote(m) {
+  if (m.also) return onGrainAlso(m);
   if (!grainsMaking || m.run !== grainsRun) return;
   if (m.error) { grainsMaking = false; grainsOf = -1; return showGrains('The instrument could not be played alone: ' + m.error); }
-  grainNote = { end: m.end, sound: m.sound || m.end, place: grainSet.place };
-  node.port.postMessage({ type: 'grains', on: true, run: m.run, writes: m.writes, end: m.end, root: m.root, at: grainPlace(), settings: grainSettings(), gated: grainsKeys }, [m.writes.buffer]);
+  grainNote = { end: m.end, sound: m.sound || m.end, place: grainSet.place, root: m.root };
+  node.port.postMessage({ type: 'grains', on: true, keep: playing && grainsSong, run: m.run, writes: m.writes, end: m.end, root: m.root, at: grainPlace(), settings: grainSettings(), gated: grainsKeys }, [m.writes.buffer]);
 }
 // Another instrument chosen, or none: the grains are made again, of that.
 function grainsFollow() {
@@ -1716,6 +1805,7 @@ function grainsStop() {
   grains = grainsMaking = false;
   grainsRun++;   // answers still on their way are about grains that are gone
   grainView = null; grainNote = null; grainsOf = -1; grainSlides.clear(); grainPresses.clear(); grainTouches.clear();
+  grainSongSend();
   dirty = true;
   showGrains('');
 }
@@ -1729,6 +1819,7 @@ function onGrains(m) {
     grainView = null;
     dirty = true;
     if (!m.on) { grainNote = null; grainsOf = -1; }
+    grainSongSend();
     showGrains(m.on ? 'Made in ' + (m.ms / 1000).toFixed(1) + ' s.' : '');
     // Another instrument may have been chosen while these were made.
     if (m.on) grainsFollow();
@@ -1736,7 +1827,7 @@ function onGrains(m) {
     grainView = { views: m.views, rate: m.rate, at: performance.now(), cycle: m.cycle };
     if (!grainSet.frozen && !grainNote) { cursor = Math.max(0, Math.min(m.cycle, end)); reveal(cursor); }
     dirty = true;
-    $('grainsSay').textContent = m.sounding + ' grains of ' + (grainNote ? (score?.patches[grainsOf]?.name ?? 'an instrument') + (grainLength() < grainSet.length ? ' (' + Math.round(grainLength()) + ' ms long, as its note is)' : '') : 'the tune') + ', made in ' + (grainsMs / 1000).toFixed(1) + ' s' + (m.dropped ? ', ' + m.dropped + ' left out for want of a chip (at most 12 sound at once)' : '');
+    $('grainsSay').textContent = m.sounding + ' grains of ' + (grainNote ? (score?.patches[grainsOf]?.name ?? 'an instrument') + (grainLength() < grainSet.length ? ' (' + Math.round(grainLength()) + ' ms long, as its note is)' : '') : 'the tune') + ([...grainsAlso].some(([, it]) => it.note) ? ', with ' + [...grainsAlso].filter(([, it]) => it.note).map(([index]) => score?.patches[index]?.name ?? 'an instrument').join(', ') + ' as grains too' : '') + ', made in ' + (grainsMs / 1000).toFixed(1) + ' s' + (m.dropped ? ', ' + m.dropped + ' left out for want of a chip (at most 12 sound at once)' : '');
   }
 }
 {
@@ -1760,7 +1851,14 @@ function onGrains(m) {
     grainsKeys = !grainsKeys;
     // Notes held on the keyboard's own chip, or as grains, are let go with the change.
     grainSlides.clear(); grainPresses.clear(); grainTouches.clear();
-    if (node && grains) { node.port.postMessage({ type: 'grains-note', note: -1, on: false }); node.port.postMessage({ type: 'grains-gated', on: grainsKeys }); }
+    if (node && grains) { node.port.postMessage({ type: 'grains-note', note: -1, on: false }); node.port.postMessage({ type: 'grains-gated', on: grainsKeys || grainsSongOf >= 0 }); }
+    grainsChanged();
+  });
+  $('grainsSong').addEventListener('click', () => {
+    grainsSong = !grainsSong;
+    grainSongSend();
+    // Without the tune's notes the grains are in the tune's place again.
+    if (!grainsSong && grains && playing) pause();
     grainsChanged();
   });
   showGrains();
