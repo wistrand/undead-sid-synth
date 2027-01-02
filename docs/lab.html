@@ -11,7 +11,7 @@
 <link rel="icon" href="logo.svg">
 <script src="theme.js?v=2027.1.1"></script>
 <link rel="stylesheet" href="style.css?v=2027.1.1">
-<link rel="stylesheet" href="lab.css?v=2027.1.1">
+<link rel="stylesheet" href="lab.css?v=2027.1.1.2">
 </head>
 <body class="lab">
 
@@ -175,7 +175,10 @@
     <section class="card timeline" aria-label="Timeline">
       <div class="bar small view">
         <span class="group segmented" role="group" aria-label="Color notes by">
-          <button type="button" id="byInstrument" aria-label="Instruments" aria-pressed="true" title="Color the notes by instrument"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg><span class="word">Instruments</span></button><button type="button" id="byVoice" aria-label="Voices" aria-pressed="false" title="Color the notes by voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><span class="word">Voices</span></button>
+          <button type="button" id="byInstrument" class="only" aria-label="Instruments" aria-pressed="true" title="Color the notes by instrument"><svg class="icon" aria-hidden="true"><use href="#i-instrument"/></svg></button><button type="button" id="byVoice" class="only" aria-label="Voices" aria-pressed="false" title="Color the notes by voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg></button>
+        </span>
+        <span class="group segmented" role="group" aria-label="Notes drawn as">
+          <button type="button" id="asRoll" aria-pressed="true" title="The notes as a piano roll: a row for every key">Roll</button><button type="button" id="asStaff" aria-pressed="false" title="The notes as approximated sheet music, a staff for each voice. A tune has no beat to read: it is guessed from where the notes start, and the bar lines are a guess too. Set both in the row that shows below. Arpeggios, slides and vibrato are one plain note; noise is a cross.">Staff</button><button type="button" id="asTracker" aria-pressed="false" title="The notes as a tracker has them: a row for every step, running down past the position, with each voice's note and instrument. The steps are the guessed beat, set in the row that shows below; a note between two steps is on the nearer one.">Tracker</button>
         </span>
         <span class="group segmented" role="group" aria-label="Chip shown" id="sids" hidden title="The tune is made for more chips than one. All are heard; this chooses the one the page shows.">
           <button type="button" aria-pressed="true" aria-label="SID 1"><span class="word">SID </span>1</button><button type="button" aria-pressed="false" aria-label="SID 2"><span class="word">SID </span>2</button><button type="button" aria-pressed="false" aria-label="SID 3"><span class="word">SID </span>3</button>
@@ -188,6 +191,14 @@
           <button type="button" id="lanesAll" class="phone" aria-pressed="false" title="Show the CPU time and the register writes too">Lanes</button>
           <button type="button" id="follow" aria-label="Follow" aria-pressed="true" title="Keep the playback position in view"><svg class="icon" aria-hidden="true"><use href="#i-follow"/></svg><span class="word">Follow</span></button>
         </span>
+      </div>
+      <div class="bar small staffset" id="staffSet" hidden>
+        <label title="Calls of the player in a sixteenth note, as an average: 5.5 is steps of 5 and 6 calls in turn.">Step <input type="number" id="staffStep" min="1" max="48" step="0.5"></label>
+        <label title="Calls the second of every two steps comes early (below 0) or late. 0 is even steps; a shuffle of 5 and 7 calls is a step of 6 and a swing of -1.">Swing <input type="number" id="staffSwing" step="0.5"></label>
+        <label title="Beats in a bar. A beat is four steps.">Beats <input type="number" id="staffBeats" min="1" max="12" step="1"></label>
+        <label title="The step the first bar starts on">First bar <input type="number" id="staffShift" min="0" step="1"></label>
+        <button type="button" id="staffGuess" title="Guess the step and the first bar again">Guess</button>
+        <span class="faint" id="staffSays"></span>
       </div>
       <canvas id="overview" height="56" role="img" aria-label="The whole recording. Click to move the view."></canvas>
       <canvas id="lanes" tabindex="0" role="img" aria-label="Notes, envelopes, pulse widths, filter cutoff, volume and register writes over time. Arrow keys move the position, plus and minus zoom, N and B go to the next and previous note."></canvas>
@@ -279,6 +290,6 @@
 
 <footer><div class="wide">Undead SID Lab <span id="build"></span></div></footer>
 
-<script src="lab.js?v=2027.1.1" type="module"></script>
+<script src="lab.js?v=2027.1.1.2" type="module"></script>
 </body>
 </html>

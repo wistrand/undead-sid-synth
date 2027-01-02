@@ -1,7 +1,7 @@
 // The lab page: a tune as a recording that can be looked at and played from any point.
 // Workers (lab-worker.js) run the tune, the analyzer and the chip; lab-worklet.js plays.
 // This file holds what they found and draws it. Times are chip cycles throughout.
-const VERSION = '2027.1.1';
+const VERSION = '2027.1.1.2';
 import { edited } from './lab-edited.js?v=2027.1.1';   // shared with lab-worklet.js
 let CLOCK = 985248;         // of the machine the tune at hand is for: PAL, or NTSC once its recording says so
 const FRAME_WORDS = 10;     // crates/sid-lab/src/trace.rs
@@ -81,6 +81,9 @@ let writes, writeCount, frames, frameCount, end, complete;
 let points, pointCount, states, stateSize, ready;   // by chip, 6581 and 8580
 let interval = 98280, point = 4914;
 let score = null;         // the analyzer's answer
+let staff = false;        // the timeline's notes as a staff, not a piano roll
+let tracker = false;      // or as a tracker's rows
+let meter = null;         // the staff's beat: { step, swing, origin, fit, beats, shift }, calls a sixteenth and where the bars are
 let noise = [];           // per note, whether it is played with noise
 // 0 the tune's own first chip, 1 the extracted notes, 2 and 3 the tune's second and third
 // chip: looked at, never sent to the audio thread, which has their writes as 'extra'.
@@ -116,7 +119,7 @@ function clearRecording() {
   live = null;
   for (const worker of workers) worker.terminate();
   workers = [];
-  about = null; score = null; noise = []; found = null;
+  about = null; score = null; noise = []; found = null; meter = null;
   writes = new Uint32Array(1 << 16); writeCount = 0;
   frames = new Uint32Array(1 << 14); frameCount = 0;
   end = 0; complete = false;
@@ -977,6 +980,7 @@ function onNotes(m, it) {
   }
   else if (m.type === 'notes') {
     scores = Array.from({ length: about?.chips || 1 }, (unused, chip) => scoreOf(m.song, chip));
+    meter = null;
     if (about && (about.busy || 0) !== m.song.busy) { about.busy = m.song.busy; show(); showFindings(); }
     score = scores[shown];
     recallChosen();
@@ -1973,6 +1977,7 @@ function updateButtons() {
   [...el.sids.children].forEach((button, chip) => { button.hidden = chip >= (about?.chips || 1); button.setAttribute('aria-pressed', String(chip === shown)); });
   el.byInstrument.setAttribute('aria-pressed', String(!byVoice));
   el.byVoice.setAttribute('aria-pressed', String(byVoice));
+  showStaff();
   el.follow.setAttribute('aria-pressed', String(following));
   el.noteBack.disabled = el.noteOn.disabled = !score;
   el.noteLoop.disabled = selected < 0;
@@ -3319,6 +3324,409 @@ function ticks(cycles, width) {
   return steps.find((step) => step * CLOCK / cycles * width >= 74) || 300;
 }
 
+// The staff: the notes as approximated sheet music, in place of the piano's rows. Time stays
+// where it is in the roll, so a note's head is at its start and everything else of the
+// timeline works as before. A tune has no beat to read: it is guessed from where the notes
+// start, counted in calls of the player, and can be set in the bar that shows with the staff.
+const STAFF_KEY = 'undead-sid.lab.staff';
+try { staff = localStorage.getItem(STAFF_KEY) === '1'; tracker = localStorage.getItem(STAFF_KEY) === '2'; } catch (err) { /* the roll, then */ }
+const VALUES = [16, 12, 8, 6, 4, 3, 2, 1];   // note values in sixteenths, dotted ones among them
+const VALUE_BASE = { 16: 16, 12: 8, 8: 8, 6: 4, 4: 4, 3: 2, 2: 2, 1: 1 };
+const LETTER = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6], SHARP = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0];
+// A MIDI note's place among the white keys: its line or space. C4 is 28.
+const degree = (midi) => (Math.floor(midi / 12) - 1) * 7 + LETTER[((midi % 12) + 12) % 12];
+// The call of a step. Steps come in pairs: the second of a pair is swing calls off the middle,
+// as in players that count 5 and 6 calls in turn, or 5 and 7 for a shuffle.
+const gridCall = (m, k) => m.origin + Math.floor(k / 2) * m.step * 2 + (k & 1 ? m.step + m.swing : 0);
+function gridIndex(m, call) {
+  const k = Math.round((call - m.origin) / m.step);
+  let best = k;
+  for (const other of [k - 1, k + 1]) if (Math.abs(gridCall(m, other) - call) < Math.abs(gridCall(m, best) - call)) best = other;
+  return best;
+}
+// The calls the notes start at, those of a voice's instrument together: a player may start
+// one voice or one instrument a call or two after the others, every time.
+function meterCalls() {
+  const frame = Math.max(1, score.frame), groups = new Map();
+  scores.forEach((one, chip) => { if (one) for (const note of one.notes) {
+    const key = chip * 4096 + note[VOICE] * 1024 + note[PATCH] + 1;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(Math.round(note[START] / frame));
+  } });
+  const all = [...groups.values()], enough = all.filter((calls) => calls.length >= 8);
+  return enough.length ? enough : [all.flat()];
+}
+// The share of the starts that are on a step of this length, each group counting from the
+// call that suits it, and the call that the most notes count from.
+function meterFit(groups, step, swing) {
+  const even = swing === 0, period = even ? step : step * 2, second = even ? -1 : step + swing;
+  const votes = new Array(period).fill(0);
+  let fits = 0, total = 0;
+  for (const calls of groups) {
+    const counts = new Array(period).fill(0);
+    for (const call of calls) counts[call % period]++;
+    let best = [0, 0];
+    for (let origin = 0; origin < period; origin++) {
+      const here = counts[origin] + (second < 0 ? 0 : counts[(origin + second) % period]);
+      if (here > best[0]) best = [here, origin];
+    }
+    fits += best[0]; total += calls.length; votes[best[1]] += calls.length;
+  }
+  return { fit: total ? fits / total : 0, origin: votes.indexOf(Math.max(...votes)) };
+}
+// The swings a step can have: whole calls, so halves for a step of a half, up to a third of it.
+function swings(step) {
+  const half = step % 1, all = [];
+  for (let swing = half ? 0.5 : 0; swing <= step / 3; swing++) { all.push(-swing); if (swing) all.push(swing); }
+  return all.length ? all : [half ? -0.5 : 0];
+}
+// The step with the swing that suits the notes best: even steps unless swung ones do clearly better.
+function meterStep(groups, step) {
+  const all = swings(step).map((swing) => ({ step, swing, ...meterFit(groups, step, swing) }));
+  const best = all.reduce((a, b) => b.fit > a.fit ? b : a);
+  return all[0].swing === 0 && all[0].fit >= best.fit - 0.03 ? all[0] : best;
+}
+// The first bar: where the most and the longest notes start.
+function meterShift(m) {
+  const frame = Math.max(1, score.frame), bar = m.beats * 4, weights = new Array(bar).fill(0);
+  for (const one of scores) if (one) for (const note of one.notes) {
+    const k = gridIndex(m, Math.round(note[START] / frame));
+    weights[((k % bar) + bar) % bar] += Math.max(1, Math.min(16, gridIndex(m, Math.round(note[END] / frame)) - k));
+  }
+  return weights.indexOf(Math.max(...weights));
+}
+// The longest step that nearly all starts are on, up to a quarter of a second.
+function meterNow() {
+  if (meter) return meter;
+  const calls = meterCalls(), most = Math.max(1, Math.floor(0.26 * CLOCK / Math.max(1, score.frame)));
+  let found = { step: 1, swing: 0, origin: 0, fit: 1 };
+  // A step too short to be a sixteenth says that some notes are off the steps, ornaments or
+  // voices with a swing of their own: then most of the starts are enough.
+  for (const share of [0.95, 0.9]) {
+    if (found.step * Math.max(1, score.frame) / CLOCK >= 0.06) break;
+    for (let twice = 3; twice <= most * 2; twice++) {
+      const one = meterStep(calls, twice / 2);
+      if (one.fit >= share) found = one;
+    }
+  }
+  meter = { ...found, beats: 4, shift: 0 };
+  meter.shift = meterShift(meter);
+  return meter;
+}
+
+// The voices' notes as note values: a note reaches to the next one of its voice when it sounds
+// for half the way or more, is cut at the bar lines and tied over them, and a gap is rests.
+function sheetOf() {
+  const m = meterNow(), key = [m.step, m.swing, m.origin, m.beats, m.shift, ...transposes].join();
+  if (score.sheet && score.sheet.key === key) return score.sheet;
+  const frame = Math.max(1, score.frame), bar = m.beats * 4;
+  const index = (cycle) => gridIndex(m, Math.round(cycle / frame));
+  const lists = [[], [], []];
+  score.notes.forEach((note, i) => lists[note[VOICE] % 3].push(i));
+  const split = (from, to, put) => {
+    while (from < to) {
+      const place = (((from - m.shift) % bar) + bar) % bar, room = Math.min(bar - place, to - from);
+      const n = VALUES.find((value) => value <= room && place % Math.max(1, VALUE_BASE[value] / 2) === 0) || 1;
+      put(from, n, from + n < to);
+      from += n;
+    }
+  };
+  const staves = lists.map((list) => {
+    const items = [], degrees = [], starts = new Map(), offs = new Set();
+    let free = null;
+    list.forEach((i, at) => {
+      const note = score.notes[i], start = index(note[START]), after = at + 1 < list.length ? score.notes[list[at + 1]] : null;
+      const next = after ? index(after[START]) : Infinity;
+      let end = Math.max(start + 1, index(note[END]));
+      if (after && next - start <= 16 && (note[END] - note[START]) * 2 >= after[START] - note[START]) end = next;
+      end = Math.max(start + 1, Math.min(end, next));   // two starts on one step are both drawn there
+      starts.set(start, i);
+      if (end < next) offs.add(end);
+      if (free !== null && start > free) split(free, start, (k, n) => items.push({ k, n, rest: true }));
+      split(start, end, (k, n, tie) => items.push({ k, n, i, tie }));
+      free = Math.max(free === null ? end : free, end);
+      if (note[ROOT] >= 0) degrees.push(degree(heardRoot(note)));
+    });
+    // The clef that has the voice's middle note nearest the middle line, an octave or two off if need be.
+    degrees.sort((a, b) => a - b);
+    const middle = degrees.length ? degrees[degrees.length >> 1] : 34;
+    const clefs = [['G', 30, 2, ''], ['G', 37, 2, '+8'], ['G', 44, 2, '+15'], ['F', 18, 6, ''], ['F', 11, 6, '-8'], ['F', 4, 6, '-15']];
+    const [letter, bottom, line, octave] = clefs.reduce((best, one) => Math.abs(middle - one[1] - 4) < Math.abs(middle - best[1] - 4) ? one : best);
+    return { items, starts, offs, clef: { letter, bottom, line, octave } };
+  });
+  score.sheet = { key, staves };
+  return score.sheet;
+}
+
+// Where the three staves are: each in a third of the room, five lines with space for ledger lines.
+function staffBands(top, bottom) {
+  const band = (bottom - top) / 3, gap = Math.max(3, Math.min(9, band / 13));
+  return sheetOf().staves.map((one, v) => ({ ...one, gap, base: top + band * (v + 0.5) + 2 * gap, y(d) { return this.base - (d - this.clef.bottom) * this.gap / 2; } }));
+}
+
+// A clef, drawn: its line is at y, and u is the space between two lines.
+function drawClef(g, treble, x, y, u) {
+  const at = (px, py) => [x + px * u, y + py * u];
+  g.save();
+  g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = g.fillStyle;
+  g.beginPath();
+  if (treble) {
+    // From the curl around the G line, down and around, up through the staff, over the top and down the stem to its hook.
+    g.moveTo(...at(0.25, 0.45));
+    g.bezierCurveTo(...at(-0.35, 0.45), ...at(-0.45, -0.55), ...at(0.25, -0.7));
+    g.bezierCurveTo(...at(1.05, -0.85), ...at(1.35, 0.55), ...at(0.45, 0.95));
+    g.bezierCurveTo(...at(-0.55, 1.35), ...at(-1.25, 0.35), ...at(-0.85, -0.75));
+    g.bezierCurveTo(...at(-0.55, -1.7), ...at(0.75, -2.5), ...at(0.7, -3.6));
+    g.bezierCurveTo(...at(0.68, -4.3), ...at(0.2, -4.6), ...at(0.0, -3.9));
+    g.bezierCurveTo(...at(-0.15, -3.3), ...at(0.1, -1.5), ...at(0.45, 1.6));
+    g.bezierCurveTo(...at(0.55, 2.4), ...at(-0.1, 2.6), ...at(-0.35, 2.15));
+    g.lineWidth = Math.max(1.2, u * 0.2); g.stroke();
+    g.beginPath(); g.arc(...at(-0.25, 2.0), u * 0.24, 0, 7); g.fill();
+  } else {
+    // A comma from the F line over the top line and down, and the two dots around that line.
+    g.moveTo(...at(0.05, 0.1));
+    g.bezierCurveTo(...at(0.0, -1.0), ...at(1.9, -1.35), ...at(2.0, -0.05));
+    g.bezierCurveTo(...at(2.05, 1.2), ...at(1.0, 2.3), ...at(-0.1, 2.9));
+    g.bezierCurveTo(...at(0.9, 2.1), ...at(1.55, 1.1), ...at(1.5, 0.0));
+    g.bezierCurveTo(...at(1.45, -0.9), ...at(0.5, -0.9), ...at(0.35, 0.0));
+    g.closePath(); g.fill();
+    g.beginPath(); g.arc(...at(0.35, 0.05), u * 0.33, 0, 7); g.fill();
+    g.beginPath(); g.arc(...at(2.55, -0.5), u * 0.18, 0, 7); g.arc(...at(2.55, 0.5), u * 0.18, 0, 7); g.fill();
+  }
+  g.restore();
+}
+
+function drawStaves(g, bands, w, soft) {
+  g.save();
+  const font = g.font;
+  bands.forEach((band, v) => {
+    g.globalAlpha = 0.55; g.fillStyle = soft;
+    for (let line = 0; line < 5; line++) g.fillRect(GUTTER, Math.round(band.y(band.clef.bottom + line * 2)), w - GUTTER, 1);
+    g.globalAlpha = 1;
+    // The clef on its line: G on the second line, F on the fourth, with an 8 or a 15 where it is octaves off.
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const treble = band.clef.letter === 'G';
+    drawClef(g, treble, GUTTER - (treble ? 17 : 29), band.y(band.clef.bottom + band.clef.line), band.gap);
+    if (band.clef.octave) g.fillText(band.clef.octave.slice(1), GUTTER - 17, band.y(band.clef.bottom + (treble ? 13.5 : -3.5)));
+    g.fillStyle = style['--v' + (v + 1)];
+    g.fillText(String(v + 1), 10, band.y(band.clef.bottom + 4));
+  });
+  g.restore();
+}
+
+function drawSheet(g, bands, { x, from, to, scale, ink, soft }) {
+  hits = [];
+  const m = meterNow(), frame = Math.max(1, score.frame), bar = m.beats * 4;
+  const xk = (k) => x(gridCall(m, k) * frame);
+  // Wide enough steps have note values; narrower ones only the heads' places and lengths.
+  // The heads shrink with the room, down to about half the staff's own size.
+  const stepPx = m.step * frame * scale, whole = bands[0].gap, s = Math.max(0.55 * whole, Math.min(whole, stepPx / 2.3)), fine = stepPx >= 1.27 * whole;
+  const k0 = gridIndex(m, Math.floor(from / frame)) - 1, k1 = gridIndex(m, Math.ceil(to / frame)) + 1;
+  const picked = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
+  const font = g.font;
+  g.save();
+  g.textBaseline = 'middle';
+  if (stepPx * bar >= 6) for (let b = Math.ceil((k0 - m.shift) / bar); b * bar + m.shift <= k1; b++) {
+    const xx = Math.round(xk(b * bar + m.shift)) - 3;
+    g.fillStyle = soft; g.globalAlpha = 0.7;
+    for (const band of bands) g.fillRect(xx, band.y(band.clef.bottom + 8), 1, band.gap * 4 + 1);
+    if (stepPx * bar >= 40 && b >= 0) g.fillText(String(b + 1), xx + 3, bands[0].y(bands[0].clef.bottom + 12));
+  }
+  for (const band of bands) {
+    const { items, clef, gap } = band, rx = s * 0.62, ry = s * 0.45, taken = new Set();
+    let at = 0;
+    for (let low = 0, high = items.length; low < high;) { const mid = (low + high) >> 1; if (items[mid].k < k0 - 16) { low = mid + 1; at = low; } else high = mid; }
+    for (; at < items.length && items[at].k <= k1; at++) {
+      const it = items[at], x0 = xk(it.k);
+      if (it.rest) {
+        if (!fine) continue;
+        const yl = (line) => band.y(clef.bottom + line), whole = it.n >= 16 || it.n === bar;
+        const rx0 = whole && it.n === bar ? (x0 + xk(it.k + it.n)) / 2 - s * 0.6 : x0 + 2;
+        g.globalAlpha = 0.8; g.fillStyle = soft; g.strokeStyle = soft; g.lineWidth = 1.6; g.lineCap = 'round'; g.lineJoin = 'round';
+        g.beginPath();
+        if (whole) g.fillRect(rx0, yl(6), s * 1.2, s * 0.5);
+        else if (it.n >= 8) g.fillRect(rx0, yl(4) - s * 0.5, s * 1.2, s * 0.5);
+        else if (it.n >= 4) { g.moveTo(rx0, yl(7)); g.lineTo(rx0 + s * 0.6, yl(5.6)); g.lineTo(rx0, yl(4.4)); g.lineTo(rx0 + s * 0.6, yl(3.2)); g.quadraticCurveTo(rx0 - s * 0.4, yl(3), rx0 + s * 0.3, yl(1.6)); g.stroke(); }
+        else {
+          g.moveTo(rx0 + s * 0.8, yl(5.4)); g.lineTo(rx0 + s * 0.3, yl(1.4)); g.moveTo(rx0 + s * 0.8, yl(5.4)); g.lineTo(rx0 + 1.5, yl(5)); g.stroke();
+          g.beginPath(); g.arc(rx0 + 1.5, yl(5), 1.7, 0, 7); g.fill();
+          if (it.n === 1) { g.beginPath(); g.moveTo(rx0 + s * 0.55, yl(3.4)); g.lineTo(rx0 + 0.5, yl(3)); g.stroke(); g.beginPath(); g.arc(rx0 + 0.5, yl(3), 1.7, 0, 7); g.fill(); }
+        }
+        if ([3, 6, 12].includes(it.n)) { g.beginPath(); g.arc(rx0 + s * 1.2 + 4, yl(5), 1.4, 0, 7); g.fill(); }
+        continue;
+      }
+      const note = score.notes[it.i], unnamed = note[ROOT] < 0, midi = heardRoot(note);
+      // A note far off the staff is drawn octaves nearer, with an 8 or a 15 at its head.
+      let d = unnamed ? clef.bottom + 9 : degree(midi), fold = 0;
+      while (d > clef.bottom + 14) { d -= 7; fold++; }
+      while (d < clef.bottom - 6) { d += 7; fold--; }
+      const yy = band.y(d);
+      const color = noteColor(note), silent = muted.has(note[PATCH]) || mutedVoices >> note[VOICE] & 1, faded = silent || (picked >= 0 ? note[PATCH] !== picked : group.size > 0 && !group.has(note[PATCH]));
+      g.globalAlpha = silent ? 0.12 : faded ? 0.3 : 1;
+      g.fillStyle = color; g.strokeStyle = color; g.lineCap = 'butt';
+      if (!fine) {
+        // Of notes too short to tell apart, one for each place.
+        const x1 = Math.max(x0 + 2, xk(it.k + it.n) - 1), place = Math.round(x0) * 512 + d;
+        if (x1 - x0 < 3 && it.i !== selected) { if (taken.has(place)) continue; taken.add(place); }
+        g.fillRect(x0, yy - 1.5, x1 - x0, 3);
+        if (it.i === selected) { g.strokeStyle = ink; g.lineWidth = 2; g.strokeRect(x0 - 2, yy - 4, x1 - x0 + 4, 8); }
+        hits.push([x0, yy - 3, x1, yy + 3, it.i]);
+        continue;
+      }
+      const cx = x0 + rx + 1, up = d < clef.bottom + 4;
+      // Ledger lines, for a note above or below the five.
+      if (d < clef.bottom - 1 || d > clef.bottom + 9) {
+        g.fillStyle = soft;
+        for (let line = clef.bottom - 2, n = 0; line >= d && n < 9; line -= 2, n++) g.fillRect(cx - rx - 3, Math.round(band.y(line)), rx * 2 + 6, 1);
+        for (let line = clef.bottom + 10, n = 0; line <= d && n < 9; line += 2, n++) g.fillRect(cx - rx - 3, Math.round(band.y(line)), rx * 2 + 6, 1);
+        g.fillStyle = color;
+      }
+      g.lineWidth = 1.5;
+      g.beginPath();
+      if (unnamed || noise[it.i]) {
+        // No pitch to read, or noise: a cross, as for a drum.
+        g.moveTo(cx - rx, yy - ry); g.lineTo(cx + rx, yy + ry); g.moveTo(cx - rx, yy + ry); g.lineTo(cx + rx, yy - ry); g.stroke();
+      } else {
+        g.ellipse(cx, yy, rx, ry, -0.35, 0, Math.PI * 2);
+        if (it.n >= 8) g.stroke(); else g.fill();
+      }
+      if (it.n < 16) {
+        const sx = up ? cx + rx - 0.6 : cx - rx + 0.6, way = up ? -1 : 1, sy = yy + way * s * 3.2;
+        g.lineWidth = 1.2; g.beginPath(); g.moveTo(sx, yy); g.lineTo(sx, sy); g.stroke();
+        g.lineWidth = 1.7;
+        for (let flag = 0; flag < (it.n === 1 ? 2 : it.n <= 3 ? 1 : 0); flag++) {
+          g.beginPath(); g.moveTo(sx, sy - way * flag * s * 0.8); g.lineTo(sx + s * 0.9, sy - way * (flag * s * 0.8 + s * 1.1)); g.stroke();
+        }
+      }
+      if ([3, 6, 12].includes(it.n)) { g.beginPath(); g.arc(cx + rx + 3.5, yy - ((d - clef.bottom) % 2 === 0 ? gap / 4 : 0), 1.5, 0, 7); g.fill(); }
+      if (!unnamed && SHARP[((midi % 12) + 12) % 12]) {
+        // A sharp, as four strokes: a font would be set for every one of them, which is slow.
+        const sx = cx - rx - s * 0.75, a = s * 0.22, tall = s * 0.85, wide = s * 0.45;
+        g.lineWidth = 1; g.beginPath();
+        g.moveTo(sx - a, yy - tall + 1); g.lineTo(sx - a, yy + tall); g.moveTo(sx + a, yy - tall); g.lineTo(sx + a, yy + tall - 1);
+        g.stroke();
+        g.lineWidth = Math.max(1.5, s * 0.22); g.beginPath();
+        g.moveTo(sx - wide, yy - s * 0.22); g.lineTo(sx + wide, yy - s * 0.48); g.moveTo(sx - wide, yy + s * 0.48); g.lineTo(sx + wide, yy + s * 0.22);
+        g.stroke();
+      }
+      if (fold) { g.textAlign = 'center'; g.fillText(Math.abs(fold) === 1 ? '8' : String(Math.abs(fold) * 7 + 1), cx, yy - Math.sign(fold) * (s + 5)); g.textAlign = 'left'; }
+      // A tie to the rest of the same note, on the side the stem is not.
+      if (it.tie && items[at + 1] && items[at + 1].i === it.i) {
+        const far = xk(items[at + 1].k) + 1, side = (up ? 1 : -1) * gap;
+        g.lineWidth = 1.2; g.beginPath(); g.moveTo(cx + rx, yy + side * 0.7); g.quadraticCurveTo((cx + rx + far) / 2, yy + side * 1.6, far, yy + side * 0.7); g.stroke();
+      }
+      if (it.i === selected) { g.strokeStyle = ink; g.lineWidth = 2; g.globalAlpha = 1; g.beginPath(); g.arc(cx, yy, s * 1.15, 0, 7); g.stroke(); }
+      hits.push([cx - rx - 2, yy - s * 0.8, cx + rx + 2, yy + s * 0.8, it.i]);
+    }
+  }
+  g.restore();
+  g.font = font;
+  drawBox(g, ink);
+}
+
+// The notes as a tracker has them: a row for every step, running down, the position in the
+// middle row, and for each voice the note that starts there and its instrument. Rows are the
+// staff's steps, so the beat is the same guess.
+function drawTracker(g, { top, bottom, w, now, ink, soft }) {
+  hits = [];
+  const m = meterNow(), size = Math.max(1, score.frame), bar = m.beats * 4, staves = sheetOf().staves;
+  const font = g.font, rowHeight = 17, middle = Math.round((top + bottom) / 2);
+  const call = now / size, k = gridIndex(m, Math.round(call));
+  // Where the position is between two steps, so that the rows move evenly.
+  const under = gridCall(m, k) <= call ? k : k - 1, span = Math.max(1, gridCall(m, under + 1) - gridCall(m, under));
+  const at = under + Math.max(0, Math.min(1, (call - gridCall(m, under)) / span));
+  const picked = instrument >= 0 ? instrument : selected >= 0 ? score.notes[selected][PATCH] : -1;
+  const left = GUTTER + 58, column = Math.min(230, (w - left) / 3);
+  g.save();
+  g.beginPath(); g.rect(0, top, w, bottom - top); g.clip();
+  g.fillStyle = style['--panel']; g.fillRect(GUTTER, top, w - GUTTER, bottom - top);
+  g.font = '12px ui-monospace, Menlo, Consolas, monospace';
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  const first = Math.floor(at - (middle - top) / rowHeight) - 1, last = Math.ceil(at + (bottom - middle) / rowHeight) + 1;
+  for (let row = first; row <= last; row++) {
+    const yy = middle + (row - at) * rowHeight, place = (((row - m.shift) % bar) + bar) % bar, number = Math.floor((row - m.shift) / bar);
+    // A bar's first row and every beat are shaded, as a tracker marks every fourth row.
+    if (place % 4 === 0) { g.fillStyle = style['--key']; g.globalAlpha = place ? 0.5 : 1; g.fillRect(GUTTER, yy - rowHeight / 2, w - GUTTER, rowHeight); g.globalAlpha = 1; }
+    if (number >= 0) { g.fillStyle = soft; g.globalAlpha = place ? 0.7 : 1; g.fillText(String(number + 1).padStart(3, ' ') + ':' + String(place).padStart(2, '0'), GUTTER + 6, yy); g.globalAlpha = 1; }
+    staves.forEach((one, v) => {
+      const x0 = left + v * column, i = one.starts.get(row);
+      if (i === undefined) {
+        g.fillStyle = soft; g.globalAlpha = one.offs.has(row) ? 0.9 : 0.35;
+        g.fillText(one.offs.has(row) ? '===' : '...', x0, yy); g.globalAlpha = 1;
+        return;
+      }
+      const note = score.notes[i], midi = heardRoot(note), patch = note[PATCH] >= 0 ? score.patches[note[PATCH]] : null;
+      const name = note[ROOT] < 0 ? (noise[i] ? '***' : '---') : NAMES[((midi % 12) + 12) % 12].padEnd(2, '-') + (Math.floor(midi / 12) - 1);
+      const silent = muted.has(note[PATCH]) || mutedVoices >> note[VOICE] & 1, faded = silent || (picked >= 0 ? note[PATCH] !== picked : group.size > 0 && !group.has(note[PATCH]));
+      g.globalAlpha = silent ? 0.15 : faded ? 0.4 : 1;
+      g.fillStyle = ink; g.fillText(name, x0, yy);
+      const after = x0 + g.measureText(name + ' ').width;
+      g.fillStyle = noteColor(note); g.fillText((String(note[PATCH] + 1).padStart(2, '0') + ' ' + (patch ? patch.name : '')).slice(0, Math.max(2, Math.floor((column - 48) / 7.3))), after, yy);
+      g.globalAlpha = 1;
+      if (i === selected) { g.strokeStyle = ink; g.lineWidth = 1.5; g.strokeRect(x0 - 3.5, yy - rowHeight / 2 + 0.5, column - 8, rowHeight - 1); }
+      hits.push([x0 - 3, yy - rowHeight / 2, x0 + column - 10, yy + rowHeight / 2, i]);
+    });
+  }
+  // The row the position is in, and the voices' names, which stay at the top.
+  g.fillStyle = style['--accent']; g.globalAlpha = 0.22; g.fillRect(GUTTER, middle - rowHeight / 2, w - GUTTER, rowHeight); g.globalAlpha = 1;
+  g.fillRect(GUTTER, middle - rowHeight / 2, 3, rowHeight);
+  g.fillStyle = style['--panel']; g.fillRect(GUTTER, top, w - GUTTER, rowHeight + 2);
+  g.fillStyle = style['--border']; g.fillRect(GUTTER, top + rowHeight + 2, w - GUTTER, 1);
+  g.fillStyle = soft; g.fillText('bar', GUTTER + 6, top + rowHeight / 2 + 1);
+  for (let v = 0; v < 3; v++) { g.fillStyle = style['--v' + (v + 1)]; g.fillText('voice ' + (v + 1), left + v * column, top + rowHeight / 2 + 1); }
+  g.restore();
+  g.font = font;
+}
+
+function setNotesAs(what) {
+  staff = what === 1; tracker = what === 2;
+  try { localStorage.setItem(STAFF_KEY, String(what)); } catch (err) { /* not kept */ }
+  showStaff();
+  dirty = true;
+}
+function showStaff() {
+  $('asRoll').setAttribute('aria-pressed', String(!staff && !tracker));
+  $('asStaff').setAttribute('aria-pressed', String(staff));
+  $('asTracker').setAttribute('aria-pressed', String(tracker));
+  $('staffSet').hidden = !(staff || tracker) || !score;
+  if (!(staff || tracker) || !score) return;
+  const m = meterNow(), bar = m.beats * 4;
+  $('staffStep').value = m.step; $('staffSwing').value = m.swing; $('staffBeats').value = m.beats; $('staffShift').value = m.shift; $('staffShift').max = bar - 1;
+  const beats = 60 / (4 * m.step * Math.max(1, score.frame) / CLOCK);
+  $('staffSays').textContent = Math.round(beats) + ' beats a minute, ' + Math.round(m.fit * 100) + ' % of the notes start on a step';
+}
+function staffSet(change) {
+  if (!score) return;
+  change(meterNow());
+  showStaff();
+  dirty = true;
+}
+$('asRoll').addEventListener('click', () => setNotesAs(0));
+$('asTracker').addEventListener('click', () => setNotesAs(2));
+$('asStaff').addEventListener('click', () => {
+  setNotesAs(1);
+  // Note values need room: zoomed in until a step has it, where the view is wider than that.
+  if (score) {
+    const have = meterNow().step * Math.max(1, score.frame) * (el.lanes.clientWidth - GUTTER) / (view[1] - view[0]);
+    if (have > 0 && have < 20) zoom(have / 20);
+  }
+  dirty = true;
+});
+$('staffStep').addEventListener('change', (event) => staffSet((m) => {
+  const step = Math.max(1, Math.min(48, Math.round(Number(event.target.value) * 2) / 2 || m.step));
+  Object.assign(m, meterStep(meterCalls(), step));
+  m.shift = meterShift(m);
+}));
+$('staffSwing').addEventListener('change', (event) => staffSet((m) => {
+  const half = m.step % 1, swing = Math.round((Number(event.target.value) || 0) - half) + half;
+  Object.assign(m, { swing: Math.max(-m.step + 1, Math.min(m.step - 1, swing)) });
+  Object.assign(m, meterFit(meterCalls(), m.step, m.swing));
+  m.shift = meterShift(m);
+}));
+$('staffBeats').addEventListener('change', (event) => staffSet((m) => { m.beats = Math.max(1, Math.min(12, Math.round(Number(event.target.value)) || m.beats)); m.shift = meterShift(m); }));
+$('staffShift').addEventListener('change', (event) => staffSet((m) => { const bar = m.beats * 4; m.shift = (((Math.round(Number(event.target.value)) || 0) % bar) + bar) % bar; }));
+$('staffGuess').addEventListener('click', () => { meter = null; showStaff(); dirty = true; });
+
 function drawTimeline(now) {
   const [g, w, h] = surface(el.lanes);
   const { lanes, top, bottom, strip } = layout(h);
@@ -3331,8 +3739,10 @@ function drawTimeline(now) {
   const y = (midi) => bottom - (midi - low + 0.5) * rowHeight;
   const muted = style['--muted'], grid = style['--grid'], ink = style['--text'];
 
+  const bands = staff && score ? staffBands(top, bottom + strip) : null, rows = tracker && Boolean(score);
+  if (bands) drawStaves(g, bands, w, muted);
   // The piano's rows: black keys shaded, a line and a name at every C.
-  for (let key = low; key <= high; key++) {
+  else if (!rows) for (let key = low; key <= high; key++) {
     const black = [1, 3, 6, 8, 10].includes(((key % 12) + 12) % 12), yy = y(key);
     if (black) { g.fillStyle = style['--key']; g.fillRect(GUTTER, yy - rowHeight / 2, w - GUTTER, rowHeight); }
     g.fillStyle = black ? muted : style['--panel-2'];
@@ -3371,15 +3781,18 @@ function drawTimeline(now) {
     g.globalAlpha = 1;
     g.fillRect(x(range[0]), 0, 2, RULER); g.fillRect(x(range[1]) - 2, 0, 2, RULER);
   }
-  drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink, muted });
+  if (rows) hits = [];
+  else if (bands) drawSheet(g, bands, { x, from, to, scale, ink, soft: muted });
+  else drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink, muted });
   // The pitch in the registers: over the notes when zoomed in, alone until they are found.
-  if (!score || perCall > 0.7) drawPitch(g, { x, y, first, last, perCall, top, bottom });
+  if (!bands && !rows && (!score || perCall > 0.7)) drawPitch(g, { x, y, first, last, perCall, top, bottom });
   drawLanes(g, lanes, { x, from, to, first, last, perCall, w, muted });
 
   const at = GUTTER + (now - view[0]) * scale;   // where it is, not moved by whole pixels
   g.fillStyle = ink;
   g.fillRect(Math.round(at), 0, 1.5, h);
   g.beginPath(); g.moveTo(at - 5, 0); g.lineTo(at + 6, 0); g.lineTo(at + 0.75, 7); g.fill();
+  if (rows) drawTracker(g, { top, bottom: bottom + strip, w, now, ink, soft: muted });
   g.restore();
 
   for (const lane of Object.values(lanes)) {
@@ -3393,7 +3806,7 @@ function drawTimeline(now) {
   g.fillText('2047', GUTTER - 4, lanes.cutoff.top + 4); g.fillText('0', GUTTER - 4, lanes.cutoff.bottom - 4);
   g.fillText('15', GUTTER - 4, lanes.volume.top + 4); g.fillText('0', GUTTER - 4, lanes.volume.bottom - 4);
   g.fillText(Math.round(cpuScale() * 100) + '%', GUTTER - 4, lanes.cpu.top + 4); g.fillText('0', GUTTER - 4, lanes.cpu.bottom - 4);
-  if (strip) g.fillText('no note', GUTTER - 4, bottom + strip / 2);
+  if (strip && !bands && !rows) g.fillText('no note', GUTTER - 4, bottom + strip / 2);
   g.textAlign = 'left';
 }
 
@@ -3458,6 +3871,11 @@ function drawNotes(g, { x, y, from, to, rowHeight, bottom, strip, ink }) {
     hits.push([x0, y0, x1, y0 + tall, i]);
   }
   g.globalAlpha = 1;
+  drawBox(g, ink);
+}
+
+// The box being dragged to select notes.
+function drawBox(g, ink) {
   if (boxing) {
     const [a, b, c, d] = boxing;
     g.save(); g.strokeStyle = ink; g.fillStyle = ink; g.setLineDash([4, 3]);

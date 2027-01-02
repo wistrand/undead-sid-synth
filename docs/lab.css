@@ -19,6 +19,10 @@
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
 .bar.small { gap: 6px; }
+.bar.staffset { margin-bottom: 8px; flex-wrap: wrap; row-gap: 6px; }
+.bar.staffset { font-size: 0.85rem; color: var(--muted); }
+.bar.staffset label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.bar.staffset input { width: 4.6em; min-height: 34px; padding: 4px 8px; font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; }
 .bar .tune { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
 .tune #title { display: block; font-size: 1.1rem; }
 .tune #by { display: block; font-size: 0.85rem; }
@@ -53,6 +57,7 @@
 .segmented { gap: 0; }
 .segmented button:first-child { border-radius: 6px 0 0 6px; }
 .segmented button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.segmented button:not(:first-child):not(:last-child) { border-radius: 0; margin-left: -1px; }
 /* The chosen one's border lies over its neighbour's, all the way round. */
 .lab .segmented button[aria-pressed="true"] { position: relative; z-index: 1; }
 /* Text that changes while it plays is in boxes of a fixed size, cut off from the page: then
