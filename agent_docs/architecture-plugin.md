@@ -129,6 +129,10 @@ These are planned build commands. Packaging the native library into a VST3 bundl
 
 ## Releases
 
+**v2027.1.1 is published** (user, 2027-01-02, a pre-release): <https://github.com/wistrand/undead-sid-synth/releases/tag/v2027.1.1>, tested and built in 5 min 43 s from this repository at `80a19cb` and `undead-sid` at `8f299ad`. New: what `.github/release-notes/v2027.1.1.md` says. In the build and not in its notes, both `undead-sid`'s: tunes written in BASIC open (its BASIC host, `Tune::Basic`), and an 8580 note carries a level of its own at its gate (`VOICE_ZERO_8580` at 2400). What the user tried before publishing is not known here. The demo recordings in `docs/demo/` and the panel's pictures were not remade for it.
+
+**v2026.12.6 is published** (user, 2026-12-28, a pre-release): <https://github.com/wistrand/undead-sid-synth/releases/tag/v2026.12.6>, its second draft, tested and built in 5 min 14 s from this repository at `d4935ed` and `undead-sid` at `a298602`. New: what `.github/release-notes/v2026.12.6.md` says, most of it grains. Tried by the user before publishing: the draft's macOS plugin in Ableton Live on macOS ("Grains" above has the detail). Windows is untried.
+
 **v2026.12.5 is published** (user, 2026-12-21, a pre-release): <https://github.com/wistrand/undead-sid-synth/releases/tag/v2026.12.5>, from this repository at `6583544` and `undead-sid` at `9a91f7d`. New: what `.github/release-notes/v2026.12.5.md` says, most of it tunes for two or three SID chips. Tried by the user before publishing: the draft's macOS archive in Ableton Live on macOS, with a three-chip tune's exported Live set. The Linux plugin tried in REAPER the same day was a local build of the same code, not the draft's archive (inferred: no download of it was seen). Windows is untried.
 
 **v2026.12.4 is published** (user, 2026-12-20, a pre-release): what `.github/release-notes/v2026.12.4.md` says.

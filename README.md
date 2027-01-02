@@ -35,6 +35,8 @@ No installer, no account, no sample packs, no internet connection.
 - A tight switch that starts fast notes on time. Off, they can be up to 33 ms late, as on
   the chip
 - 6581 or 8580, selectable
+- Grains: a note of the patch played as up to 24 grains, each a whole chip, with a page of
+  the panel for them and fourteen patches written for it
 - Its own pixel-art interface with an oscilloscope, a keyboard and 40 factory patches, and
   a plugin build without it for hosts that show their own controls
 - Drop a `.sid` tune on the panel to play its instruments: each one as knob settings you
@@ -44,6 +46,10 @@ No installer, no account, no sample packs, no internet connection.
   the plugin's panel, the web page or the standalone program, to open in a DAW with one
   UndeadSID per track. A REAPER project and an Ableton Live set with every track set up
   can be included
+- Sidplayer music (`.mus`) opens as a `.sid` tune does
+- The SID Lab, a page of the web site that shows a tune on a timeline: its notes,
+  instruments, registers and filter, with an instrument editor, a MIDI keyboard and the
+  tune played as grains
 - Tools for an AI assistant (an MCP server): ask for a SID song and get it as sound, as a
   piano roll, as a `.sid` file, as one `.sidsong` file to keep and as a REAPER project or
   Live set. Installing it is on the web page (`docs/mcp.html`) and in
